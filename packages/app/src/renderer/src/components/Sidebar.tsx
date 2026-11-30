@@ -112,8 +112,10 @@ import {
   archivedTasks,
   clampSidebarWidth,
   groupRows,
+  importedNotStartedIds,
   matchesQuery,
   nestChildrenUnderParents,
+  nextDismissedImported,
   partitionPinned,
   pullRequestUrl,
   repoLabel,
@@ -129,6 +131,23 @@ import { SidebarNavItem } from "./ui/sidebar-nav";
 const WIDTH_KEY = "harbormaster.sidebar.width";
 const COLLAPSED_KEY = "harbormaster.sidebar.collapsed";
 const ARCHIVED_OPEN_KEY = "harbormaster.sidebar.archivedOpen";
+/** Imported, never-opened tasks the user took off the rail (docs/import.md "UI"). */
+const DISMISSED_IMPORTED_KEY = "harbormaster.sidebar.dismissedImported";
+
+function readDismissedImported(): Set<string> {
+  try {
+    const parsed: unknown = JSON.parse(
+      window.localStorage.getItem(DISMISSED_IMPORTED_KEY) ?? "[]",
+    );
+    return new Set(
+      Array.isArray(parsed)
+        ? parsed.filter((id): id is string => typeof id === "string")
+        : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
 /** Archived rows shown per "Show more" step (the sweep archives every Done task after 7 days). */
 const ARCHIVED_PAGE_SIZE = 10;
 
@@ -550,9 +569,37 @@ export function Sidebar({
     [],
   );
 
+  // Imported tasks show up right away, without starting anything; the user
+  // can take one off the rail without opening it.
+  const [dismissedImported, setDismissedImported] = useState(
+    readDismissedImported,
+  );
+  const notStartedIds = useMemo(
+    () => importedNotStartedIds(columns, openedTaskIds, dismissedImported),
+    [columns, openedTaskIds, dismissedImported],
+  );
+  const closeRow = useCallback(
+    (taskId: string): void => {
+      if (!notStartedIds.has(taskId)) {
+        onCloseTask(taskId);
+        return;
+      }
+      setDismissedImported((current) => {
+        const next = nextDismissedImported(
+          current,
+          taskId,
+          columns,
+          openedTaskIds,
+        );
+        store(DISMISSED_IMPORTED_KEY, JSON.stringify([...next]));
+        return next;
+      });
+    },
+    [notStartedIds, onCloseTask, columns, openedTaskIds],
+  );
   const rows = useMemo(
-    () => sidebarRows(columns, presence, openedTaskIds),
-    [columns, presence, openedTaskIds],
+    () => sidebarRows(columns, presence, openedTaskIds, notStartedIds),
+    [columns, presence, openedTaskIds, notStartedIds],
   );
   const groups = useMemo(
     () => groupRows(rows, taskOrder, groupOrder),
@@ -690,10 +737,14 @@ export function Sidebar({
   useEffect(
     () =>
       window.harbormaster.core.onCycleTask((direction) => {
-        const next = cycleTaskId(visibleOrder, focusedTaskId, direction);
+        // Cycling never starts a not-started imported task's agent.
+        const startedOrder = visibleOrder.filter(
+          (id) => !notStartedIds.has(id),
+        );
+        const next = cycleTaskId(startedOrder, focusedTaskId, direction);
         if (next) onSelectTask(next);
       }),
-    [visibleOrder, focusedTaskId, onSelectTask],
+    [visibleOrder, focusedTaskId, onSelectTask, notStartedIds],
   );
 
   // --- Inline rename (Orca polish item 4) -----------------------------------
@@ -751,8 +802,10 @@ export function Sidebar({
     const items: ContextMenuItem[] = [
       {
         key: "close",
-        label: "Close workspace",
-        onSelect: () => onCloseTask(task.id),
+        label: notStartedIds.has(task.id)
+          ? "Remove from sidebar"
+          : "Close workspace",
+        onSelect: () => closeRow(task.id),
       },
       {
         key: pinnedIds.has(task.id) ? "unpin" : "pin",
@@ -1128,7 +1181,7 @@ export function Sidebar({
           selected: focusedTaskId === row.task.id,
           now,
           onSelect: handleSelect,
-          onClose: onCloseTask,
+          onClose: closeRow,
           pinned: isPinned,
           unread: unreadTaskIds.has(row.task.id),
           isRenaming: renamingTaskId === row.task.id,

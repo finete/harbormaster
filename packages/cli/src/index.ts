@@ -11,6 +11,7 @@
 //   harbormaster hook codex --event session-start|user-prompt-submit|post-tool-use|stop   (X1-X3)
 //   harbormaster hook cursor --event session-start|before-submit-prompt|post-tool-use|stop   (C2-C5)
 //   harbormaster inbox claim --task <id> [--idle true|false]
+//   harbormaster import list|apply|undo ...   (onto the import_* catalog tools)
 //   harbormaster inbox list [--priority|--other] [--json]
 //   harbormaster inbox resolve <id> [<button>]
 //   harbormaster events [--task <id>] [--rule <id> [--file <f>]] [--since <time>] [--limit <n>] [--json]
@@ -168,6 +169,10 @@ function usage(): string {
     "  inbox claim --task <id> [--idle true|false]  Claim a task's inbox messages as JSON",
     "  inbox list [--priority|--other] [--json]  Items that need you (rule items, approvals)",
     "  inbox resolve <id> [<button>]             Press an item's button (default: dismiss)",
+    "  import list [--older] [--hidden] [--json]  The user's existing agent work that could come onto the board (only when asked)",
+    "  import apply <candidateId>... [--preselected] [--fork <id>]... [--older] [--json]",
+    "                                            Import listed items as tasks (titles/sessions: import_apply --json)",
+    "  import undo <batchId> [--json]            Undo an import batch (untouched tasks are removed, touched ones kept)",
     "  events [--task <id>] [--rule <id> [--file <f>]] [--since <t>] [--limit <n>] [--json]  The rules audit log",
     "  rules list [--json]                       Rules as loaded: label, last fired, problems",
     "  rules on | rules off                      Turn the rules on or off",
@@ -966,6 +971,76 @@ async function runReview(
   return 0;
 }
 
+const IMPORT_USAGE =
+  "usage: import list [--older] [--hidden] [--json] | import apply <candidateId>... [--preselected] [--fork <candidateId>]... [--older] [--json] | import undo <batchId> [--json]";
+
+/** `import list|apply|undo`: shapes flags into the `import_*` tool arguments (titles / sessions per item: `harbormaster import_apply --json '{…}'`). */
+async function runImport(
+  argv: readonly string[],
+  socketPath: string,
+  caller: ToolCaller,
+  io: CliIo,
+): Promise<number> {
+  const [verb, ...rest] = argv;
+  const positional: string[] = [];
+  const flags = new Set<string>();
+  const forks: string[] = [];
+  for (let index = 0; index < rest.length; index++) {
+    const token = rest[index] as string;
+    if (token === "--fork" && verb === "apply") {
+      const id = rest[++index];
+      if (!id) throw new UsageError("--fork needs a candidate id");
+      forks.push(id);
+    } else if (token.startsWith("--")) flags.add(token.slice(2));
+    else positional.push(token);
+  }
+  const allowed: Record<string, string[]> = {
+    list: ["older", "hidden", "json"],
+    apply: ["older", "preselected", "json"],
+    undo: ["json"],
+  };
+  const known = verb ? allowed[verb] : undefined;
+  const unknown = [...flags].find((flag) => !known?.includes(flag));
+  if (!known || unknown) {
+    throw new UsageError(
+      unknown && known ? `unknown flag --${unknown}` : IMPORT_USAGE,
+    );
+  }
+  const older = flags.has("older") ? { includeOlder: true } : {};
+  let tool: string;
+  let args: Record<string, unknown>;
+  if (verb === "list" && positional.length === 0) {
+    tool = "import_list";
+    args = {
+      ...older,
+      ...(flags.has("hidden") ? { includeHidden: true } : {}),
+    };
+  } else if (
+    verb === "apply" &&
+    (positional.length > 0 || flags.has("preselected"))
+  ) {
+    tool = "import_apply";
+    args = {
+      ...older,
+      ...(positional.length > 0 ? { candidateIds: positional } : {}),
+      ...(flags.has("preselected") ? { preselected: true } : {}),
+      ...(forks.length > 0 ? { forks } : {}),
+    };
+  } else if (verb === "undo" && positional.length === 1) {
+    tool = "import_undo";
+    args = { batchId: positional[0] };
+  } else {
+    throw new UsageError(IMPORT_USAGE);
+  }
+  const result = await callTool(socketPath, tool, args, caller);
+  io.stdout(
+    flags.has("json")
+      ? `${JSON.stringify(result.details ?? {}, null, 2)}\n`
+      : `${result.text}\n`,
+  );
+  return 0;
+}
+
 /** Runs one CLI invocation; resolves the exit code. */
 export async function main(
   argv: readonly string[],
@@ -1046,6 +1121,9 @@ export async function main(
       throw new UsageError(
         "usage: inbox claim|list|resolve (see harbormaster --help)",
       );
+    }
+    if (command === "import") {
+      return await runImport(rest, socketPath, caller, io);
     }
     if (command === "events") {
       const flags = parseFlags(rest);

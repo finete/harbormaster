@@ -5,9 +5,11 @@
 // default agent is Claude Code (a fake `claude --version`); the code
 // review step (its own screen, no longer on the agent step) shows the
 // Plannotator settings for the chosen agent; the GitHub screen shows the account from a stubbed `gh auth status` and leaves the
-// source on with the default rules written; Start lands in the workspace
-// with the New task composer open on the picked repository, and the first
-// task is created on Claude Code. Along the way: the primary button sits
+// source on with the default rules written; the import step brings in one
+// recorded Pi session, so Start lands on the board with it highlighted and
+// listed on the rail as not started (an import-less Start opens the New task
+// composer on the picked repository instead), and the first task is created
+// on Claude Code. Along the way: the primary button sits
 // inside the card, Enter in the typed path advances, Esc goes back, the
 // stepper checks off done steps, and the agent step offers exactly Pi and
 // Claude Code (Pi missing, with its install command). A relaunch goes
@@ -39,9 +41,10 @@ import {
   type Page,
   test,
 } from "@playwright/test";
-import { submitAs } from "./composer";
+import { chooseWhere, submitAs } from "./composer";
 import { writeFakeClaude } from "./fake-claude";
 import { writeVersionPi } from "./fake-pi";
+import { materializeFixture, seedWorktreeRepo } from "./import-fixtures";
 
 const mainEntry = path.join(__dirname, "..", "out", "main", "index.js");
 
@@ -143,8 +146,16 @@ test.beforeAll(() => {
   seedRepository("alpha");
   seedRepository("beta");
   fakeClaude = writeFakeClaude(root);
+  // The import step's one item: a recorded Pi session in a linked worktree
+  // (fixture copies; the packaged app and every other spec see no sessions).
+  const importHome = path.join(root, "import-home");
+  const importRoot = path.join(root, "import-work");
+  mkdirSync(importHome, { recursive: true });
+  seedWorktreeRepo(importRoot, "gamma", "feature/gamma");
+  materializeFixture("pi", importHome, importRoot);
   env = {
     ...(process.env as Record<string, string>),
+    HARBORMASTER_IMPORT_HOME: importHome,
     HOME: home,
     HARBORMASTER_SKIP_ONBOARDING: "0",
     HARBORMASTER_STATE_DIR: stateDir,
@@ -165,7 +176,7 @@ test.afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("fresh state dir: the five-screen wizard sets everything up, Start opens the composer, and a relaunch skips it", async () => {
+test("fresh state dir: the six-screen wizard sets everything up, Start opens the composer, and a relaunch skips it", async () => {
   const first = await launch();
   const { window } = first;
   try {
@@ -269,7 +280,7 @@ test("fresh state dir: the five-screen wizard sets everything up, Start opens th
       defaultHarness: "claude-code",
       bypassPermissions: true,
     });
-    await expect(stepper).toHaveCount(5);
+    await expect(stepper).toHaveCount(6);
     await expect(stepper.nth(2)).toHaveAttribute("data-state", "current");
 
     // Screen 3: code review, for the agent just chosen (Claude Code).
@@ -288,11 +299,26 @@ test("fresh state dir: the five-screen wizard sets everything up, Start opens th
       window.getByTestId("onboarding-github-enabled"),
     ).toHaveAttribute("aria-checked", "true");
     await window.getByTestId("onboarding-next").click();
-    await expect(wizard).toHaveAttribute("data-step", "concepts");
+    await expect(wizard).toHaveAttribute("data-step", "import");
     expect(readConfig().sources?.github?.enabled).toBe(true);
     expect(existsSync(path.join(stateDir, "rules", "rules.yaml"))).toBe(true);
 
-    // Screen 5 → Start: the workspace with the composer open on beta.
+    // Import step ("Bring in your recent work?"): the recorded Pi session is
+    // listed and pre-ticked; the primary button imports it, Skip is there.
+    await expect(window.getByTestId("onboarding-import")).toContainText(
+      "Your Claude Code / Codex setup works as-is.",
+    );
+    const importRows = window.locator('[data-testid^="import-row-"]');
+    await expect(importRows).toHaveCount(1);
+    await expect(importRows).toHaveAttribute("data-checked", "true");
+    await expect(window.getByTestId("onboarding-import-skip")).toBeVisible();
+    await expect(window.getByTestId("onboarding-next")).toHaveText(
+      /Import 1 task/,
+    );
+    await window.getByTestId("onboarding-next").click();
+    await expect(wizard).toHaveAttribute("data-step", "concepts");
+
+    // Screen 5 → Start (after an import: the board, see below).
     await expect(window.getByTestId("onboarding-concepts")).toContainText(
       "rules.yaml",
     );
@@ -307,15 +333,20 @@ test("fresh state dir: the five-screen wizard sets everything up, Start opens th
     );
     await window.getByTestId("onboarding-start").click();
     await expect(wizard).toHaveCount(0);
-    await expect(window.getByTestId("workspace-view")).toBeVisible();
-    await expect(window.getByTestId("new-task-composer")).toBeVisible();
-    await expect(window.getByTestId("new-task-where")).toHaveAttribute(
-      "data-where",
-      "repo:github.com/acme/beta",
-    );
+    // Work came in through the import step: the app opens on the board with
+    // it highlighted, and the rail lists it as not started (nothing ran);
+    // no empty New task composer.
+    await expect(window.locator('[data-highlighted="true"]')).toHaveCount(1);
+    await expect(
+      window.getByTestId("sidebar").getByTestId("sidebar-row-not-started"),
+    ).toHaveCount(1);
+    await expect(window.getByTestId("new-task-composer")).toHaveCount(0);
     expect(readConfig().onboardingCompletedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 
     // The first task: on beta, on the default agent (Claude Code).
+    await window.getByTestId("board-new-task-button").click();
+    await expect(window.getByTestId("new-task-composer")).toBeVisible();
+    await chooseWhere(window, "github.com/acme/beta");
     await window.getByTestId("new-task-title-input").fill("First task");
     await window.getByTestId("new-task-prompt-input").fill("Say hello");
     await submitAs(window, "park");
@@ -334,6 +365,18 @@ test("fresh state dir: the five-screen wizard sets everything up, Start opens th
       repositoryId: "github.com/acme/beta",
       harness: "claude-code",
     });
+    // The wizard's import landed as a task bound to the Pi session.
+    const board = await core.commands.listBoard();
+    const imported = board
+      .flatMap((column) => column.groups.flatMap((group) => group.tasks))
+      .filter((entry) => entry.imported);
+    expect(imported).toHaveLength(1);
+    expect(imported[0]).toMatchObject({
+      repositoryId: "github.com/acme/gamma",
+      harness: "pi",
+    });
+    // The doctor check below assumes no active task: drop the imported one.
+    await core.commands.deleteTask((imported[0] as Task).id);
   } finally {
     await first.app.close().catch(() => {});
   }
@@ -358,8 +401,13 @@ test("fresh state dir: the five-screen wizard sets everything up, Start opens th
     );
 
     // Setup screen → "Check setup": grouped doctor checks with statuses.
-    for (const step of ["agent", "review", "github", "concepts"]) {
-      await second.window.getByTestId("onboarding-next").click();
+    for (const step of ["agent", "review", "github", "import", "concepts"]) {
+      // Skip on the import step: nothing is imported again.
+      await second.window
+        .getByTestId(
+          step === "concepts" ? "onboarding-import-skip" : "onboarding-next",
+        )
+        .click();
       await expect(second.window.getByTestId("onboarding")).toHaveAttribute(
         "data-step",
         step,
@@ -392,9 +440,34 @@ test("fresh state dir: the five-screen wizard sets everything up, Start opens th
       second.window.getByTestId("setup-check-running-repos"),
     ).toContainText("probing remotes (up to 20 s)");
     await expect(pi).toHaveAttribute("data-status", "warn");
+    // Back to the import step (re-entering it lists again), import the
+    // recorded session over the running app, then close the wizard: the
+    // app shows it on the board, highlighted, and on the rail as not
+    // started; no New task composer.
+    await second.window.getByTestId("onboarding-back").click();
+    await expect(second.window.getByTestId("onboarding")).toHaveAttribute(
+      "data-step",
+      "import",
+    );
+    await expect(second.window.getByTestId("onboarding-next")).toHaveText(
+      /Import 1 task/,
+    );
+    await second.window.getByTestId("onboarding-next").click();
+    await expect(second.window.getByTestId("onboarding")).toHaveAttribute(
+      "data-step",
+      "concepts",
+    );
     await second.window.getByTestId("onboarding-close").click();
     await expect(second.window.getByTestId("onboarding")).toHaveCount(0);
-    await expect(second.window.getByTestId("workspace-view")).toBeVisible();
+    await expect(
+      second.window.locator('[data-highlighted="true"]'),
+    ).toHaveCount(1);
+    await expect(
+      second.window
+        .getByTestId("sidebar")
+        .getByTestId("sidebar-row-not-started"),
+    ).toHaveCount(1);
+    await expect(second.window.getByTestId("new-task-composer")).toHaveCount(0);
   } finally {
     await second.app.close().catch(() => {});
   }

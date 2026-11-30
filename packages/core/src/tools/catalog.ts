@@ -11,11 +11,17 @@
 // travels as `ToolCaller` next to the arguments.
 
 import type { CoreCommands, LaunchTaskInput } from "../contracts/commands.js";
+import type { ImportItemSelection } from "../contracts/import.js";
 import {
   buildChildStatusEntry,
   countActiveTasks,
   formatChildStatusText,
 } from "./child-status.js";
+import {
+  formatImportListText,
+  formatImportResultText,
+  formatUndoImportText,
+} from "./import-format.js";
 import {
   type FormattedInboxMessage,
   formatInboxMessage,
@@ -140,6 +146,22 @@ function readStringArray(
     throw new Error(`${key} must be an array of strings`);
   }
   return value as string[];
+}
+
+function readStringMap(
+  args: Record<string, unknown>,
+  key: string,
+): Record<string, string> {
+  const value = args[key];
+  if (value === undefined || value === null) return {};
+  if (
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.values(value as object).some((item) => typeof item !== "string")
+  ) {
+    throw new Error(`${key} must be an object of strings`);
+  }
+  return value as Record<string, string>;
 }
 
 function requireTaskCaller(caller: ToolCaller, tool: string): string {
@@ -600,6 +622,136 @@ const inboxClaim: ToolDefinition = {
   },
 };
 
+const IMPORT_WARNING =
+  "This brings the USER's existing agent sessions (Claude Code, Codex, Pi, Cursor, herdr workspaces) onto the board as tasks. Only run it when the user asked you to import their existing work.";
+
+const importList: ToolDefinition = {
+  name: "import_list",
+  title: "Harbormaster import: list existing work",
+  description: `List the user's existing agent work that could be imported into Harbormaster, grouped by repository, newest first: one item per folder (worktree or checkout) with its sessions, branch, PR, and why an item is blocked (already on the board, running elsewhere) or hidden. Read-only. ${IMPORT_WARNING} Items are listed for the last 30 days (includeOlder for more); hidden items (tiny sessions, missing folders) only show with includeHidden.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      includeOlder: {
+        type: "boolean",
+        description: "Also list items last active more than 30 days ago.",
+      },
+      includeHidden: {
+        type: "boolean",
+        description:
+          "Also show hidden items (tiny sessions, missing folders, ...).",
+      },
+    },
+    additionalProperties: false,
+  },
+  async handler(args, { commands }) {
+    const includeOlder = readBoolean(args, "includeOlder");
+    const includeHidden = readBoolean(args, "includeHidden");
+    const listing = await commands.listImportCandidates(
+      includeOlder ? { includeOlder: true } : {},
+    );
+    return {
+      text: formatImportListText(listing, { includeHidden: !!includeHidden }),
+      details: listing,
+    };
+  },
+};
+
+const importApply: ToolDefinition = {
+  name: "import_apply",
+  title: "Harbormaster import: import existing work as tasks",
+  description: `Import items from import_list as tasks (one folder + its sessions = one task; nothing is launched, the session resumes when the user opens the task). ${IMPORT_WARNING} Pass candidateIds (the ids import_list shows) and/or preselected=true (every pre-ticked item). Optional: titles and sessions map a candidateId to a title / the session id to bind (default: the most recent); forks lists candidateIds to import as a fork of their session (for one running elsewhere; not every agent can fork). The result names a batch id for import_undo.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      candidateIds: {
+        type: "array",
+        items: { type: "string" },
+        description: "Candidate ids from import_list.",
+      },
+      preselected: {
+        type: "boolean",
+        description: "Also import every pre-ticked candidate.",
+      },
+      titles: {
+        type: "object",
+        additionalProperties: { type: "string" },
+        description: "candidateId → title.",
+      },
+      sessions: {
+        type: "object",
+        additionalProperties: { type: "string" },
+        description: "candidateId → session id to bind.",
+      },
+      forks: {
+        type: "array",
+        items: { type: "string" },
+        description: "candidateIds to import as a fork of their session.",
+      },
+      includeOlder: {
+        type: "boolean",
+        description: "Resolve ids among items older than 30 days too.",
+      },
+    },
+    additionalProperties: false,
+  },
+  async handler(args, { commands }) {
+    const ids = new Set(readStringArray(args, "candidateIds") ?? []);
+    const includeOlder = readBoolean(args, "includeOlder") === true;
+    const titles = readStringMap(args, "titles");
+    const sessions = readStringMap(args, "sessions");
+    const forks = new Set(readStringArray(args, "forks") ?? []);
+    const listing = await commands.listImportCandidates(
+      includeOlder ? { includeOlder: true } : {},
+    );
+    const all = listing.groups.flatMap((group) => group.candidates);
+    if (readBoolean(args, "preselected") === true) {
+      for (const candidate of all)
+        if (candidate.preselected) ids.add(candidate.id);
+    }
+    if (ids.size === 0)
+      throw new Error("pass candidateIds and/or preselected=true");
+    // core's importItems validates every selection (blocked, missing, fork).
+    const items: ImportItemSelection[] = [...ids].map((id) => {
+      const candidate = all.find((entry) => entry.id === id);
+      return {
+        candidateId: id,
+        sessionId: sessions[id] ?? candidate?.defaultSessionId ?? "",
+        title: titles[id]?.trim() || candidate?.title || id,
+        ...(forks.has(id) ? { fork: true } : {}),
+      };
+    });
+    const result = await commands.importItems({
+      items,
+      ...(includeOlder ? { includeOlder: true } : {}),
+    });
+    return { text: formatImportResultText(result), details: result };
+  },
+};
+
+const importUndo: ToolDefinition = {
+  name: "import_undo",
+  title: "Harbormaster import: undo an import batch",
+  description:
+    "Undo an import batch (the batch id import_apply printed): tasks not opened or changed since are removed (folders, branches and sessions are never touched); touched ones are kept and listed. Only run it when the user asked to undo an import.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      batchId: {
+        type: "string",
+        description: "The batch id from import_apply.",
+      },
+    },
+    required: ["batchId"],
+    additionalProperties: false,
+  },
+  async handler(args, { commands }) {
+    const batchId = readString(args, "batchId", true);
+    const result = await commands.undoImport(batchId);
+    return { text: formatUndoImportText(result), details: result };
+  },
+};
+
 /** Every tool, in display order. The MCP server and the CLI enumerate exactly this. */
 export const TOOL_CATALOG: readonly ToolDefinition[] = [
   reportStatus,
@@ -609,6 +761,9 @@ export const TOOL_CATALOG: readonly ToolDefinition[] = [
   findTasks,
   sendToTask,
   inboxClaim,
+  importList,
+  importApply,
+  importUndo,
 ];
 
 export function findTool(name: string): ToolDefinition | undefined {

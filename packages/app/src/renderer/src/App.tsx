@@ -7,11 +7,13 @@ import { Board } from "./components/Board";
 import { ConfirmHost } from "./components/ConfirmHost";
 import { ConnectivityBanner } from "./components/ConnectivityBanner";
 import { CostsView } from "./components/CostsView";
+import { ImportDialogHost } from "./components/ImportDialog";
 import { InboxHeaderButton, InboxView } from "./components/InboxView";
 import {
   NewTaskComposer,
   type NewTaskOutcome,
 } from "./components/NewTaskComposer";
+import { NewTaskMenu } from "./components/NewTaskMenu";
 import {
   INITIAL_RULES_PAGE,
   type RulesPageMemory,
@@ -29,7 +31,6 @@ import { TakeoverDialog } from "./components/TakeoverDialog";
 import { ToastHost } from "./components/ToastHost";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { Button } from "./components/ui/button";
-import { Kbd } from "./components/ui/kbd";
 import { WorkspaceView } from "./components/WorkspaceView";
 import { requestConfirm } from "./confirm";
 import {
@@ -39,6 +40,8 @@ import {
   useTaskNotifications,
   useUnreadTaskIds,
 } from "./core-client";
+import { highlightTasks } from "./lib/board-highlight";
+import { subscribeImported } from "./lib/import-dialog";
 import { isTypingTarget } from "./lib/keyboard-guard";
 import {
   applyDraftPrefill,
@@ -58,7 +61,6 @@ import {
   dismissOrphanWarning,
   shouldShowOrphanWarning,
 } from "./lib/orphan-warning";
-import { modKeyLabel } from "./lib/platform";
 import {
   setAppFocus,
   startRendererDiagnostics,
@@ -649,6 +651,18 @@ export function App({
     [selectTask],
   );
 
+  // Tasks just imported (the Import… dialog or the wizard step, docs/import.md
+  // "UI"): show them on the board, highlighted. They are on the rail too, as
+  // not-started rows; nothing was opened or started.
+  useEffect(
+    () =>
+      subscribeImported((taskIds) => {
+        setView("board");
+        highlightTasks(taskIds);
+      }),
+    [],
+  );
+
   // A launched task (agent tool or the composer's launch mode) whose
   // background session just started: add it to the rail so it is one click
   // away, but never steal focus or the view (/docs/design-decisions.md
@@ -793,14 +807,7 @@ export function App({
                   count={inbox.priorityCount}
                   onClick={openInbox}
                 />
-                <Button
-                  size="sm"
-                  data-testid="board-new-task-button"
-                  onClick={openDraft}
-                >
-                  + New task
-                  <Kbd>{`${modKeyLabel()}N`}</Kbd>
-                </Button>
+                <NewTaskMenu onNewTask={openDraft} />
               </div>
             </header>
             <AutomationPausedBanner onOpenRules={openRules} />
@@ -830,6 +837,10 @@ export function App({
                 onOpenTask={(taskId) => {
                   selectTask(taskId);
                   setView("workspace");
+                }}
+                onShowBoard={(taskIds) => {
+                  setView("board");
+                  highlightTasks(taskIds);
                 }}
                 onBack={leavePage}
               />
@@ -915,6 +926,7 @@ export function App({
           <UpdateBanner />
         </ToastHost>
         <ConfirmHost />
+        <ImportDialogHost />
       </div>
     </div>
   );

@@ -1323,3 +1323,95 @@ describe("harbormaster mcp", () => {
     await client.close();
   });
 });
+
+describe("harbormaster import", () => {
+  it("maps list / apply / undo and their flags onto the import_* tools", async () => {
+    const calls: { name: string; args: unknown }[] = [];
+    const fakeDir = await mkdtemp(join(tmpdir(), "hm-cli-import-"));
+    const cand = {
+      id: "c1",
+      title: "T",
+      defaultSessionId: "s1",
+      preselected: true,
+      sessions: [{ sessionId: "s1" }],
+    };
+    const fakeServer = await startToolSocketServer({
+      socketPath: resolveSocketPath(fakeDir),
+      commands: {
+        listImportCandidates: async (input: unknown) => {
+          calls.push({ name: "list", args: input });
+          return {
+            groups: [{ id: "g", label: "g", candidates: [cand] }],
+            sources: [],
+            scannedAt: "2026-11-25T00:00:00.000Z",
+          };
+        },
+        importItems: async (input: unknown) => {
+          calls.push({ name: "apply", args: input });
+          return { batchId: "b9", imported: [], skipped: [], leftOut: {} };
+        },
+        undoImport: async (id: string) => {
+          calls.push({ name: "undo", args: id });
+          return { batchId: id, removed: ["t1"], kept: [] };
+        },
+      } as never,
+    });
+    const run = (...argv: string[]) => {
+      const out = io({ HARBORMASTER_STATE_DIR: fakeDir });
+      return main(argv, out).then((code) => ({
+        code,
+        out: out.out(),
+        err: out.err(),
+      }));
+    };
+    try {
+      await run("import", "list", "--older", "--hidden");
+      expect(calls.at(-1)).toEqual({
+        name: "list",
+        args: { includeOlder: true },
+      });
+      const json = await run("import", "list", "--json");
+      expect(JSON.parse(json.out).groups).toHaveLength(1);
+
+      const applied = await run(
+        "import",
+        "apply",
+        "x2",
+        "--preselected",
+        "--fork",
+        "c1",
+      );
+      expect(calls.at(-1)).toEqual({
+        name: "apply",
+        args: {
+          items: [
+            { candidateId: "x2", sessionId: "", title: "x2" },
+            { candidateId: "c1", sessionId: "s1", title: "T", fork: true },
+          ],
+        },
+      });
+      expect(applied.out).toContain("Undo with: harbormaster import undo b9");
+
+      const undo = await run("import", "undo", "b9");
+      expect(undo.out).toContain("Removed 1 task.");
+      expect(calls.at(-1)).toEqual({ name: "undo", args: "b9" });
+
+      expect((await run("import", "apply")).code).toBe(64);
+      expect((await run("import", "apply", "a", "--bogus")).err).toContain(
+        "unknown flag --bogus",
+      );
+      expect((await run("import", "undo")).code).toBe(64);
+      expect((await run("import")).code).toBe(64);
+    } finally {
+      await fakeServer.close();
+      await rm(fakeDir, { recursive: true, force: true });
+    }
+  });
+
+  it("is in --help and exposed by the MCP server", async () => {
+    const out = io();
+    await main(["--help"], out);
+    expect(out.out()).toContain("import apply <candidateId>...");
+    expect(out.out()).toContain("import_apply");
+  });
+});

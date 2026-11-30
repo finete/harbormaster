@@ -35,6 +35,7 @@ import type {
   OnboardingState,
 } from "../../../preload/api";
 import { DEFAULT_HARNESS_ID, loadHarnessDescriptors } from "../lib/harnesses";
+import { importButtonLabel } from "../lib/import-list";
 import type { DraftPrefill } from "../lib/new-task-draft";
 import {
   type AgentChoice,
@@ -47,9 +48,11 @@ import {
 } from "../lib/onboarding";
 import { modKeyLabel } from "../lib/platform";
 import { rulesEditRequest, rulesFolder } from "../lib/rules-format";
+import { type ImportListModel, useImportList } from "../lib/use-import-list";
 import { cn } from "../lib/utils";
 import { describeThrown, pushToast } from "../toast";
 import { CodeReviewSettings } from "./CodeReviewSettings";
+import { ImportList } from "./ImportList";
 import { SetupCheckResults, useSetupCheck } from "./SetupCheck";
 import { SettingRow, SettingsCard } from "./settings/SettingRow";
 import { Button } from "./ui/button";
@@ -71,6 +74,30 @@ const stepLabel = (id: StepId): string =>
   ONBOARDING_STEPS.find((entry) => entry.id === id)?.label ?? "";
 
 /**
+ * The import step (docs/import.md I4, I12): the same ImportList as the
+ * Import… dialog. The primary button lives in the wizard footer (it reads the
+ * count from `model`); nothing found = "No recent sessions found".
+ */
+function ImportStep({
+  model,
+  onSubmit,
+}: {
+  model: ImportListModel;
+  onSubmit(): void;
+}): JSX.Element {
+  return (
+    <div className="flex flex-col gap-3" data-testid="onboarding-import">
+      <StepHeader title={stepLabel("import")}>
+        Sessions you already have in Claude Code, Codex, Pi, Cursor and herdr
+        can come onto the board as tasks, opened where they are. Your Claude
+        Code / Codex setup works as-is.
+      </StepHeader>
+      <ImportList model={model} onSubmit={onSubmit} className="max-h-[22rem]" />
+    </div>
+  );
+}
+
+/**
  * What "Start" hands back: the first composer's prefill. Start gives the
  * Where picked in the wizard (`repo:<id>` / `folder:<path>`), when one was;
  * "Write your first rule with your agent" gives `rulesEditRequest(folder)`.
@@ -80,8 +107,10 @@ export type OnboardingResult = DraftPrefill;
 interface OnboardingProps {
   /** Shown from the menu over a running app: offers a close button (and Esc on step 1). */
   closable: boolean;
-  onFinish(result: OnboardingResult): void;
-  onClose(): void;
+  /** `imported`: task ids the import step brought in (the app then shows them on the board instead of a composer). */
+  onFinish(result: OnboardingResult, imported?: string[]): void;
+  /** `imported`: as for `onFinish` (an import step done before closing). */
+  onClose(imported?: string[]): void;
 }
 
 function errorText(error: unknown): string {
@@ -1100,17 +1129,35 @@ export function Onboarding({
     }
   };
 
+  const importModel = useImportList(stepId(step) === "import");
+  const importedIds = useRef<string[]>([]);
+  const importModelRef = useRef(importModel);
+  importModelRef.current = importModel;
+
   const next = async (): Promise<void> => {
     if (busy || !state) return;
     setBusy(true);
     try {
       await saveStep();
+      if (stepId(step) === "import" && importModelRef.current.count > 0) {
+        const result = await importModelRef.current.importSelected();
+        if (result && result.imported.length === 0) {
+          importModelRef.current.refresh();
+          throw new Error("Nothing could be imported: check the list again");
+        }
+        // Announced when the wizard finishes (OnboardingGate), never behind it.
+        if (result) {
+          importedIds.current.push(
+            ...result.imported.map((entry) => entry.taskId),
+          );
+        }
+      }
       if (step < STEP_COUNT - 1) {
         setStep(step + 1);
         return;
       }
       await api.complete();
-      onFinish(preselect ? { where: preselect } : {});
+      onFinish(preselect ? { where: preselect } : {}, importedIds.current);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -1165,6 +1212,13 @@ export function Onboarding({
     }
   };
 
+  /** "Skip" on the import step: on without importing anything. */
+  const skipImport = (): void => {
+    if (busy) return;
+    setError("");
+    setStep(step + 1);
+  };
+
   const goTo = (index: number): void => {
     if (busy || index < 0 || index >= step) return;
     setError("");
@@ -1173,10 +1227,11 @@ export function Onboarding({
 
   // Keyboard: one window-level listener (capture, so it sees keys even
   // when focus fell to <body>) reading the latest render through a ref.
+  const close = (): void => onClose(importedIds.current);
   const keys = useRef({
     next,
     goTo,
-    onClose,
+    onClose: close,
     step,
     closable,
     scanning: false,
@@ -1185,7 +1240,7 @@ export function Onboarding({
   keys.current = {
     next,
     goTo,
-    onClose,
+    onClose: close,
     step,
     closable,
     scanning,
@@ -1282,6 +1337,14 @@ export function Onboarding({
   }, [ghReady]);
 
   const last = step === STEP_COUNT - 1;
+  const onImportStep = stepId(step) === "import";
+  const primaryLabel = last
+    ? "Start Harbormaster"
+    : onImportStep && importModel.count > 0
+      ? importButtonLabel(importModel.count)
+      : onImportStep
+        ? "Continue"
+        : "Next";
   return (
     <div
       ref={wizardRef}
@@ -1356,6 +1419,8 @@ export function Onboarding({
                 }}
                 onRecheck={checkGithub}
               />
+            ) : stepId(step) === "import" ? (
+              <ImportStep model={importModel} onSubmit={() => void next()} />
             ) : (
               <ConceptsStep
                 busy={busy || !state}
@@ -1388,15 +1453,27 @@ export function Onboarding({
                 Back
               </Button>
             )}
+            {onImportStep && (
+              <Button
+                variant="ghost"
+                className="ml-auto"
+                data-testid="onboarding-import-skip"
+                disabled={busy}
+                title="Skip: nothing is imported"
+                onClick={skipImport}
+              >
+                Skip
+              </Button>
+            )}
             <Button
               ref={primaryRef}
-              className="ml-auto"
+              className={onImportStep ? undefined : "ml-auto"}
               data-testid={last ? "onboarding-start" : "onboarding-next"}
               disabled={busy || !state}
-              title={`${last ? "Start Harbormaster" : "Next"} (Enter)`}
+              title={`${primaryLabel} (Enter)`}
               onClick={() => void next()}
             >
-              {last ? "Start Harbormaster" : "Next"}
+              {primaryLabel}
               <Kbd>↵</Kbd>
             </Button>
           </footer>
@@ -1408,7 +1485,7 @@ export function Onboarding({
             className="absolute right-2 top-2 w-7 p-0"
             data-testid="onboarding-close"
             title="Close (Esc)"
-            onClick={onClose}
+            onClick={close}
           >
             <X className="h-4 w-4" />
           </Button>

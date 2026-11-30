@@ -23,6 +23,8 @@ export interface PrimaryLaunchCore {
   getTaskWorkspace(taskId: string): Promise<WorkspaceBinding | undefined>;
   claimSessionLaunch(taskId: string): Promise<SessionLaunch | undefined>;
   claimInitialPrompt(taskId: string): Promise<string | undefined>;
+  /** Decision I3 at an imported task's first open (docs/import.md); absent = never busy. */
+  importedSessionBusy?(taskId: string): Promise<string | undefined>;
 }
 
 /** The slice of `HarnessAdapter` this module needs. */
@@ -88,6 +90,11 @@ export interface PrimaryLaunchResolution {
   sessionMode?: SessionLaunch["mode"];
   /** This launch claimed the task's initial prompt (its spec carries it). */
   carriesInitialPrompt?: boolean;
+  /**
+   * An imported task's session is held outside Harbormaster (docs/import.md
+   * I3): nothing was claimed and the agent must not start; this says why.
+   */
+  sessionBusy?: string;
 }
 
 /**
@@ -156,6 +163,20 @@ export async function resolvePrimaryLaunch(
   // background launch, must not burn either claim): core decides which
   // conversation the pane opens and hands out the task's initial prompt
   // exactly once.
+  // Never attach to a foreign live session (docs/import.md I3): asked before
+  // the one-shot claims, so a refused open burns neither.
+  const sessionBusy = await core
+    .importedSessionBusy?.(taskId)
+    .catch(() => undefined);
+  if (sessionBusy) {
+    return {
+      binding,
+      spec: undefined,
+      commandMissing: false,
+      worktreeMissing: false,
+      sessionBusy,
+    };
+  }
   const session = await core.claimSessionLaunch(taskId).catch(() => undefined);
   const initialPrompt = await core
     .claimInitialPrompt(taskId)

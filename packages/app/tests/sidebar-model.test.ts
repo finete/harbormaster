@@ -5,8 +5,10 @@ import {
   archivedTasks,
   clampSidebarWidth,
   groupRows,
+  importedNotStartedIds,
   matchesQuery,
   nestChildrenUnderParents,
+  nextDismissedImported,
   partitionPinned,
   pullRequestUrl,
   relativeTime,
@@ -482,5 +484,79 @@ describe("nestChildrenUnderParents", () => {
         g.rows.map((r) => r.task.id),
       ]),
     ).toEqual([["beta", ["kid"]]]);
+  });
+});
+
+describe("imported tasks before their first open (docs/import.md UI)", () => {
+  const imported = (id: string, extra: Partial<Task> = {}) =>
+    task({
+      id,
+      imported: { batchId: "b1", at: T0, sources: ["claude-code"] },
+      ...extra,
+    });
+  const columns: BoardColumn[] = [
+    {
+      state: "working",
+      title: "Working",
+      groups: [
+        {
+          id: "g",
+          tasks: [
+            imported("fresh"),
+            imported("opened"),
+            imported("touched", {
+              imported: {
+                batchId: "b1",
+                at: T0,
+                sources: ["pi"],
+                touchedAt: T0,
+              },
+            }),
+            imported("dismissed"),
+            imported("archived", { archivedAt: T0 }),
+            task({ id: "plain" }),
+          ],
+        },
+      ],
+    },
+  ];
+
+  it("lists untouched, unopened, unarchived, undismissed imported tasks as not-started rows after the open ones", () => {
+    const opened = new Set(["opened", "plain"]);
+    const ids = importedNotStartedIds(columns, opened, new Set(["dismissed"]));
+    expect([...ids]).toEqual(["fresh"]);
+    const rows = sidebarRows(columns, {}, opened, ids);
+    expect(rows.map((r) => [r.task.id, r.notStarted ?? false])).toEqual([
+      ["opened", false],
+      ["plain", false],
+      ["fresh", true],
+    ]);
+    // a Done imported task (a rule landed its merged PR) is not waiting to start
+    const withDone: BoardColumn[] = [
+      ...columns,
+      {
+        state: "done",
+        title: "Done",
+        groups: [{ id: "d", tasks: [imported("landed", { state: "done" })] }],
+      },
+    ];
+    expect([...importedNotStartedIds(withDone, opened, new Set())]).toEqual([
+      "fresh",
+      "dismissed",
+    ]);
+    // the stored dismissed set keeps only ids that could still show
+    expect([
+      ...nextDismissedImported(
+        new Set(["opened", "landed", "gone", "dismissed"]),
+        "fresh",
+        withDone,
+        opened,
+      ),
+    ]).toEqual(["dismissed", "fresh"]);
+    // once opened it is an ordinary row (never listed twice)
+    const later = sidebarRows(columns, {}, new Set(["fresh"]), ids);
+    expect(later.map((r) => [r.task.id, r.notStarted ?? false])).toEqual([
+      ["fresh", false],
+    ]);
   });
 });
