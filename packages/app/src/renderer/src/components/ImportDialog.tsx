@@ -1,6 +1,10 @@
 import type { JSX } from "react";
 import { useEffect, useState } from "react";
-import { closeImportDialog, subscribeImportDialog } from "../lib/import-dialog";
+import {
+  announceImported,
+  closeImportDialog,
+  subscribeImportDialog,
+} from "../lib/import-dialog";
 import { importButtonLabel } from "../lib/import-list";
 import { useImportList } from "../lib/use-import-list";
 import { describeThrown, pushToast } from "../toast";
@@ -32,6 +36,8 @@ function ImportDialog(): JSX.Element {
         return;
       }
       closeImportDialog();
+      // Land on the board with the new cards highlighted (they are also on the rail, not started).
+      announceImported(result.imported.map((entry) => entry.taskId));
     } catch (thrown) {
       pushToast(describeThrown(thrown), "error");
     }

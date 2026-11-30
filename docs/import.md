@@ -201,6 +201,14 @@ batched per repository and bounded in concurrency.
   (re-lists) and **Fork instead** when `canFork`. Footer toggles "Show
   older" and "Show hidden (n)", and the Import button. Keyboard: Space
   toggles a row, Enter imports.
+- **Right after an import** (the dialog or the wizard): the app shows the
+  board with the new cards highlighted (the wizard skips its New task
+  composer then), and the sidebar rail lists every imported task that was
+  never opened as a **not started** row (derived from the task data:
+  imported, untouched, not archived). No agent runs until the row (or the
+  card) is clicked, which opens it like any task; a row's × only takes it
+  off the rail; keyboard cycling skips such rows; a restart starts nothing;
+  Undo import's removed tasks drop off.
 - **Inbox:** the summary item with its two buttons.
 - **Task actions:** **Remove worktree…** on Done/archived External tasks,
   through the existing confirm host; Done's question shows the External

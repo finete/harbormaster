@@ -9,6 +9,7 @@
 import type { JSX } from "react";
 import { useEffect, useState } from "react";
 import { App, type ComposerRequest } from "../App";
+import { hasPendingImported } from "../lib/import-dialog";
 import { Onboarding, type OnboardingResult } from "./Onboarding";
 
 type Phase = "checking" | "wizard" | "app";
@@ -37,10 +38,14 @@ export function OnboardingGate(): JSX.Element {
   }, []);
 
   const finish = (result: OnboardingResult): void => {
-    setComposerRequest((previous) => ({
-      id: (previous?.id ?? 0) + 1,
-      ...result,
-    }));
+    // Work just came in: the app opens on the board showing it, not on an
+    // empty New task composer.
+    if (!hasPendingImported()) {
+      setComposerRequest((previous) => ({
+        id: (previous?.id ?? 0) + 1,
+        ...result,
+      }));
+    }
     setOverlay(false);
     setPhase("app");
   };

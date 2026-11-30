@@ -5,9 +5,11 @@
 // default agent is Claude Code (a fake `claude --version`); the code
 // review step (its own screen, no longer on the agent step) shows the
 // Plannotator settings for the chosen agent; the GitHub screen shows the account from a stubbed `gh auth status` and leaves the
-// source on with the default rules written; Start lands in the workspace
-// with the New task composer open on the picked repository, and the first
-// task is created on Claude Code. Along the way: the primary button sits
+// source on with the default rules written; the import step brings in one
+// recorded Pi session, so Start lands on the board with it highlighted and
+// listed on the rail as not started (an import-less Start opens the New task
+// composer on the picked repository instead), and the first task is created
+// on Claude Code. Along the way: the primary button sits
 // inside the card, Enter in the typed path advances, Esc goes back, the
 // stepper checks off done steps, and the agent step offers exactly Pi and
 // Claude Code (Pi missing, with its install command). A relaunch goes
@@ -39,7 +41,7 @@ import {
   type Page,
   test,
 } from "@playwright/test";
-import { submitAs } from "./composer";
+import { chooseWhere, submitAs } from "./composer";
 import { writeFakeClaude } from "./fake-claude";
 import { writeVersionPi } from "./fake-pi";
 import { materializeFixture, seedWorktreeRepo } from "./import-fixtures";
@@ -316,7 +318,7 @@ test("fresh state dir: the six-screen wizard sets everything up, Start opens the
     await window.getByTestId("onboarding-next").click();
     await expect(wizard).toHaveAttribute("data-step", "concepts");
 
-    // Screen 5 → Start: the workspace with the composer open on beta.
+    // Screen 5 → Start (after an import: the board, see below).
     await expect(window.getByTestId("onboarding-concepts")).toContainText(
       "rules.yaml",
     );
@@ -331,15 +333,20 @@ test("fresh state dir: the six-screen wizard sets everything up, Start opens the
     );
     await window.getByTestId("onboarding-start").click();
     await expect(wizard).toHaveCount(0);
-    await expect(window.getByTestId("workspace-view")).toBeVisible();
-    await expect(window.getByTestId("new-task-composer")).toBeVisible();
-    await expect(window.getByTestId("new-task-where")).toHaveAttribute(
-      "data-where",
-      "repo:github.com/acme/beta",
-    );
+    // Work came in through the import step: the app opens on the board with
+    // it highlighted, and the rail lists it as not started (nothing ran);
+    // no empty New task composer.
+    await expect(window.locator('[data-highlighted="true"]')).toHaveCount(1);
+    await expect(
+      window.getByTestId("sidebar").getByTestId("sidebar-row-not-started"),
+    ).toHaveCount(1);
+    await expect(window.getByTestId("new-task-composer")).toHaveCount(0);
     expect(readConfig().onboardingCompletedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 
     // The first task: on beta, on the default agent (Claude Code).
+    await window.getByTestId("board-new-task-button").click();
+    await expect(window.getByTestId("new-task-composer")).toBeVisible();
+    await chooseWhere(window, "github.com/acme/beta");
     await window.getByTestId("new-task-title-input").fill("First task");
     await window.getByTestId("new-task-prompt-input").fill("Say hello");
     await submitAs(window, "park");

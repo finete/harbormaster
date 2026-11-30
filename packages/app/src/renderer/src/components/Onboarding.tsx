@@ -35,6 +35,7 @@ import type {
   OnboardingState,
 } from "../../../preload/api";
 import { DEFAULT_HARNESS_ID, loadHarnessDescriptors } from "../lib/harnesses";
+import { announceImported } from "../lib/import-dialog";
 import { importButtonLabel } from "../lib/import-list";
 import type { DraftPrefill } from "../lib/new-task-draft";
 import {
@@ -1142,6 +1143,9 @@ export function Onboarding({
           importModelRef.current.refresh();
           throw new Error("Nothing could be imported: check the list again");
         }
+        // The app opens on the board with them highlighted (lib/import-dialog.ts).
+        if (result)
+          announceImported(result.imported.map((entry) => entry.taskId));
       }
       if (step < STEP_COUNT - 1) {
         setStep(step + 1);

@@ -30,6 +30,11 @@ export interface SidebarRow {
   task: Task;
   state: TaskState;
   presence: PresenceBadge | undefined;
+  /**
+   * An imported task listed before it was ever opened (docs/import.md "UI"):
+   * no workspace is mounted, so no agent runs; clicking the row opens it.
+   */
+  notStarted?: boolean;
 }
 
 /** One collapsible repository section of the sidebar. */
@@ -55,6 +60,8 @@ export function sidebarRows(
   columns: BoardColumn[],
   presence: Record<string, PresenceBadge | undefined>,
   openedTaskIds: ReadonlySet<string>,
+  /** Imported tasks listed without a workspace ({@link importedNotStartedIds}). */
+  notStartedIds: ReadonlySet<string> = new Set(),
 ): SidebarRow[] {
   const byId = new Map<string, { task: Task; state: TaskState }>();
   for (const column of columns) {
@@ -72,7 +79,44 @@ export function sidebarRows(
     const hit = byId.get(id);
     if (hit) rows.push({ ...hit, presence: presence[id] });
   }
+  for (const id of notStartedIds) {
+    const hit = byId.get(id);
+    if (hit && !openedTaskIds.has(id)) {
+      rows.push({ ...hit, presence: presence[id], notStarted: true });
+    }
+  }
   return rows;
+}
+
+/**
+ * Imported tasks the rail lists before they were ever opened (docs/import.md
+ * "UI"): imported, untouched (`imported.touchedAt` unset: never opened or
+ * changed), not archived, not already open, not dismissed from the rail.
+ * Derived from core's task data, so it survives a restart without starting
+ * anything, and an undone import's rows simply disappear.
+ */
+export function importedNotStartedIds(
+  columns: BoardColumn[],
+  openedTaskIds: ReadonlySet<string>,
+  dismissed: ReadonlySet<string>,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const column of columns) {
+    for (const group of column.groups) {
+      for (const task of group.tasks) {
+        if (
+          task.imported &&
+          !task.imported.touchedAt &&
+          !task.archivedAt &&
+          !openedTaskIds.has(task.id) &&
+          !dismissed.has(task.id)
+        ) {
+          ids.add(task.id);
+        }
+      }
+    }
+  }
+  return ids;
 }
 
 /** Case-insensitive substring match over title, branch, and repository. */

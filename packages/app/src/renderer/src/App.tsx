@@ -41,6 +41,7 @@ import {
   useUnreadTaskIds,
 } from "./core-client";
 import { highlightTasks } from "./lib/board-highlight";
+import { subscribeImported } from "./lib/import-dialog";
 import { isTypingTarget } from "./lib/keyboard-guard";
 import {
   applyDraftPrefill,
@@ -648,6 +649,18 @@ export function App({
         setView("workspace");
       }),
     [selectTask],
+  );
+
+  // Tasks just imported (the Import… dialog or the wizard step, docs/import.md
+  // "UI"): show them on the board, highlighted. They are on the rail too, as
+  // not-started rows; nothing was opened or started.
+  useEffect(
+    () =>
+      subscribeImported((taskIds) => {
+        setView("board");
+        highlightTasks(taskIds);
+      }),
+    [],
   );
 
   // A launched task (agent tool or the composer's launch mode) whose

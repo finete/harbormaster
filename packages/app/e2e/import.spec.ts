@@ -6,7 +6,9 @@
 // says is running: disabled with its reason, Check again, Fork instead).
 // Tick, edit a title, pick the Pi session, fork beta → Import → both tasks
 // are on the board → the inbox summary's Undo import removes them (nothing was opened) and the list offers them
-// again. A second import of alpha: Show on board highlights it; marked Done: its External worktree is
+// again. Right after an import the board highlights the new cards and the rail lists them as
+// "not started" (nothing launched). A second import of alpha: Show on board highlights it, its rail
+// row opens it; marked Done: its External worktree is
 // kept ("isn't Harbormaster's"), then "Remove worktree…" removes the folder
 // and keeps the branch.
 import { execFileSync } from "node:child_process";
@@ -150,10 +152,16 @@ test("Import… lists, imports, shows on the board, and Undo import removes the 
   await window.getByTestId("import-submit").click();
   await expect(window.getByTestId("import-dialog")).toHaveCount(0);
 
-  // Both are Working cards; no toast, the inbox item is the summary.
+  // Both are Working cards, highlighted on the board; no toast, the inbox
+  // item is the summary. The rail lists them too, not started (no agent ran).
   const working = window.getByTestId("column-working-cards");
   await expect(working).toContainText("Alpha work");
   await expect(working).toContainText("Import fixture thread");
+  await expect(window.locator('[data-highlighted="true"]')).toHaveCount(2);
+  const notStarted = window
+    .getByTestId("sidebar")
+    .getByTestId("sidebar-row-not-started");
+  await expect(notStarted).toHaveCount(2);
 
   // Inbox: the summary item.
   await window.getByTestId("board-inbox-button").click();
@@ -169,6 +177,7 @@ test("Import… lists, imports, shows on the board, and Undo import removes the 
     .click();
   await window.getByTestId("board-button").click();
   await expect(window.locator("[data-selected]")).toHaveCount(0);
+  await expect(notStarted).toHaveCount(0);
   expect(existsSync(path.join(alpha, "wt"))).toBe(true);
   expect(existsSync(path.join(beta, "wt"))).toBe(true);
 });
@@ -196,8 +205,15 @@ test("a Done External task keeps its worktree; Remove worktree… removes the fo
     .getByRole("button", { name: "Show on board" })
     .click();
   await expect(window.locator('[data-highlighted="true"]')).toHaveCount(1);
-  const card = window.locator("[data-selected]").first();
-  await card.click();
+  // Its not-started rail row opens it like any row (the chip goes away).
+  await window
+    .locator(
+      '[data-testid^="sidebar-task-row-"]:has([data-testid="sidebar-row-not-started"])',
+    )
+    .click();
+  await expect(
+    window.getByTestId("sidebar").getByTestId("sidebar-row-not-started"),
+  ).toHaveCount(0);
   await window.locator('[data-testid^="to-done-button-"]').click();
   const confirm = window.getByTestId("confirm-dialog");
   await expect(confirm).toContainText("isn't Harbormaster's and will be kept");

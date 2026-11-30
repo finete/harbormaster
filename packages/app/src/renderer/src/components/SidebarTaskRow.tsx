@@ -548,6 +548,15 @@ export function SidebarTaskRow({
               message cap reached
             </span>
           )}
+          {row.notStarted && (
+            <span
+              data-testid="sidebar-row-not-started"
+              title="Imported: its agent starts when you open it"
+              className={cn(CHIP_BASE, NEUTRAL_CHIP)}
+            >
+              not started
+            </span>
+          )}
           {launchMarker === "queued" && (
             <span
               data-testid="sidebar-row-launch-queued"
