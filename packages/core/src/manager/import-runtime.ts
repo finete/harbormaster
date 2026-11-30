@@ -26,6 +26,7 @@ import {
   type ImportSourceReader,
   type ImportSourceReading,
   type ListImportCandidatesInput,
+  type RunningAgentProcess,
   type UndoImportResult,
 } from "../contracts/import.js";
 import type { CoreLogger } from "../contracts/logger.js";
@@ -46,8 +47,10 @@ import type {
 import {
   buildImportCandidates,
   countLeftOut,
+  DEFAULT_BRANCHES,
   type ImportBoardFacts,
   type ImportFolderFacts,
+  importCandidateId,
   summarizeImport,
 } from "../engines/import.js";
 import { repositoryLabel } from "../engines/repository-label.js";
@@ -136,6 +139,8 @@ export class ImportRuntime {
 
   async list(
     input: ListImportCandidatesInput = {},
+    /** Candidate ids whose folder gets git facts even when tiny (an import of a row ticked under Show hidden). */
+    inspect: ReadonlySet<string> = new Set(),
   ): Promise<ImportCandidateListing> {
     const { deps } = this;
     const now = deps.clock.now();
@@ -161,9 +166,15 @@ export class ImportRuntime {
       (reading) => reading.orchestrations,
     );
     const canFork = await deps.forkCapability();
+    // A failed process scan is "unknown", never "nothing runs" (I13): the
+    // engine then marks every session running until Check again succeeds.
+    let runningUnknown: string | undefined;
     const running = await (
       deps.processes?.listRunningAgents() ?? Promise.resolve([])
-    ).catch(() => []);
+    ).catch((error: unknown) => {
+      runningUnknown = error instanceof Error ? error.message : String(error);
+      return [];
+    });
 
     // Canonical (realpath) spellings of every folder the engine will compare.
     const tasks = await deps.tasks.listTasks();
@@ -190,13 +201,18 @@ export class ImportRuntime {
         Math.max(prompts.get(folder) ?? 0, session.userPrompts),
       );
     }
-    const folderFacts = await this.gatherFacts([...prompts.keys()], prompts);
+    const folderFacts = await this.gatherFacts(
+      [...prompts.keys()],
+      prompts,
+      inspect,
+    );
     const pullRequests = await this.gatherPullRequests(folderFacts, board);
 
     const groups = buildImportCandidates({
       sessions,
       orchestrations,
       running,
+      ...(runningUnknown ? { runningUnknown } : {}),
       canonical: canon,
       facts: (folder) => folderFacts.get(folder)?.facts,
       board,
@@ -254,6 +270,7 @@ export class ImportRuntime {
   private async gatherFacts(
     folders: readonly string[],
     prompts: ReadonlyMap<string, number>,
+    inspect: ReadonlySet<string> = new Set(),
   ): Promise<
     Map<string, { facts: ImportFolderFacts; inspection?: GitFolderInspection }>
   > {
@@ -275,7 +292,9 @@ export class ImportRuntime {
         : true;
       let facts: ImportFolderFacts = { exists, kind: "folder" };
       let inspection: GitFolderInspection | undefined;
-      const tiny = (prompts.get(folder) ?? 0) < IMPORT_TINY_PROMPTS;
+      const tiny =
+        (prompts.get(folder) ?? 0) < IMPORT_TINY_PROMPTS &&
+        !inspect.has(importCandidateId(folder));
       if (exists && !tiny && deps.repositories.inspectFolder) {
         inspection = await deps.repositories.inspectFolder(folder);
         if (inspection.kind !== "folder") {
@@ -322,7 +341,7 @@ export class ImportRuntime {
         !branch ||
         board.folders.has(folder) ||
         !GITHUB_STYLE_ID.test(repositoryId) ||
-        ["main", "master"].includes(branch)
+        DEFAULT_BRANCHES.has(branch)
       ) {
         continue;
       }
@@ -361,12 +380,62 @@ export class ImportRuntime {
     return result;
   }
 
-  async importItems(input: ImportItemsInput): Promise<ImportItemsResult> {
+  /**
+   * Whether an imported task's own session is held by an agent outside
+   * Harbormaster right now (decision I3 at first open): the same rules as
+   * the listing (session-exact for Claude, conservative per folder and
+   * harness otherwise; a failed scan is busy too).
+   */
+  async sessionBusy(
+    harness: string,
+    folder: string,
+    sessionId: string | undefined,
+  ): Promise<string | undefined> {
+    const { deps } = this;
+    if (!deps.processes) return undefined;
+    let running: RunningAgentProcess[];
+    try {
+      running = await deps.processes.listRunningAgents();
+    } catch (error) {
+      return `Couldn't check whether this session runs outside Harbormaster (${error instanceof Error ? error.message : String(error)}): try again.`;
+    }
+    const target = await deps.worktrees.canonicalPath(folder);
+    for (const process of running) {
+      if (process.harness !== harness) continue;
+      const holds = process.sessionId
+        ? process.sessionId === sessionId
+        : (await deps.worktrees.canonicalPath(process.cwd)) === target;
+      if (holds) {
+        return "This session is running outside Harbormaster: close it there, then open the task again.";
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * One import at a time (the dialog and the CLI, or a double submit): each
+   * re-lists after the previous one created its tasks, so a folder is
+   * on-board by then and cannot land twice.
+   */
+  importItems(input: ImportItemsInput): Promise<ImportItemsResult> {
+    const next = this.importing.then(() => this.importItemsNow(input));
+    this.importing = next.catch(() => undefined);
+    return next;
+  }
+
+  private importing: Promise<unknown> = Promise.resolve();
+
+  private async importItemsNow(
+    input: ImportItemsInput,
+  ): Promise<ImportItemsResult> {
     const { deps } = this;
     // State may have moved since the user's listing: never trust cached git facts here.
     this.facts.clear();
     const listing = await this.list(
       input.includeOlder ? { includeOlder: true } : {},
+      // A tiny row ticked under Show hidden still gets its git facts, so a
+      // linked worktree imports as one (External), not as a plain folder.
+      new Set(input.items.map((item) => item.candidateId)),
     );
     const candidates = new Map<string, ImportCandidate>();
     for (const group of listing.groups) {
@@ -403,6 +472,11 @@ export class ImportRuntime {
       }
       if (candidate.hidden === "folder-missing") {
         skip(candidate.id, "folder-missing");
+        continue;
+      }
+      if (candidate.hidden === "harbormaster-leftover") {
+        // Harbormaster's own orphan worktree: the orphan scan owns it.
+        skip(candidate.id, "error", "a Harbormaster leftover worktree");
         continue;
       }
       const session = candidate.sessions.find(

@@ -2081,7 +2081,10 @@ export class CoreManager implements CoreCommands {
   async updateTaskState(id: string, patch: UpdateTaskInput): Promise<Task> {
     const task = await this.requireTask(id);
     const now = this.deps.clock.now().toISOString();
-    const next: Task = withTouch({ ...task, ...patch, updatedAt: now }, now);
+    const merged: Task = { ...task, ...patch, updatedAt: now };
+    // The app reporting a launch error is not the user changing the task.
+    const onlyError = Object.keys(patch).every((key) => key === "lastError");
+    const next: Task = onlyError ? merged : withTouch(merged, now);
     await this.deps.tasks.replaceTask(next);
     await this.publishTaskChange(next);
     return next;
@@ -3951,6 +3954,19 @@ export class CoreManager implements CoreCommands {
 
   async undoImport(batchId: string): Promise<UndoImportResult> {
     return this.importer.undo(batchId);
+  }
+
+  async importedSessionBusy(taskId: string): Promise<string | undefined> {
+    const task = await this.deps.tasks.getTask(taskId);
+    if (!task?.imported || task.imported.touchedAt) return undefined;
+    const binding = await this.deps.bindings.getBindingForTask(taskId);
+    // A fork never attaches to the foreign session.
+    if (!binding?.worktreePath || binding.forkFromSessionPath) return undefined;
+    return this.importer.sessionBusy(
+      task.harness ?? DEFAULT_HARNESS_ID,
+      binding.worktreePath,
+      binding.sessionId,
+    );
   }
 
   /**

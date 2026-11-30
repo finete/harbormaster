@@ -197,6 +197,9 @@ export class AgentProcessAccess implements ImportProcessAccess {
     const rows = parsePs(
       await output("ps", ["-axo", "pid=,lstart=,comm=,args="]),
     );
+    // `ps` always lists at least itself: nothing means it failed or timed
+    // out, which must read as "unknown", never as "nothing runs" (I13).
+    if (rows.length === 0) throw new Error("ps returned no processes");
     const agents = rows.filter((row) => classifyAgentProcess(row.tokens));
     if (agents.length === 0) return [];
     // One batched lsof for every agent pid.

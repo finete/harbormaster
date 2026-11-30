@@ -11,6 +11,7 @@ import {
   forkInstead,
   groupState,
   hiddenCount,
+  hiddenReasonLabel,
   importButtonLabel,
   initialChoices,
   mergeChoices,
@@ -221,6 +222,28 @@ describe("hidden rows and re-listing", () => {
     expect(visibleGroups(groups, false)[0]?.candidates).toHaveLength(1);
     expect(visibleGroups(groups, true)).toHaveLength(2);
     expect(hiddenCount(groups)).toBe(2);
+  });
+
+  it("says why a row is hidden, and blocks the hidden rows core never imports", () => {
+    const missing = candidate("m", {
+      hidden: "folder-missing",
+      preselected: false,
+    });
+    const leftover = candidate("l", {
+      hidden: "harbormaster-leftover",
+      preselected: false,
+    });
+    expect(rowBlock(missing, EMPTY_CHOICES)).toBe("not-importable");
+    expect(rowBlock(leftover, EMPTY_CHOICES)).toBe("not-importable");
+    expect(toggleRow(EMPTY_CHOICES, missing).selected.has("m")).toBe(false);
+    // tiny and the home folder stay a deliberate tick away
+    expect(rowBlock(hiddenOne, EMPTY_CHOICES)).toBeUndefined();
+    expect(
+      rowBlock(candidate("home", { hidden: "not-a-project" }), EMPTY_CHOICES),
+    ).toBeUndefined();
+    expect(hiddenReasonLabel("tiny")).toBe("fewer than 3 prompts");
+    expect(hiddenReasonLabel("folder-missing")).toBe("folder no longer exists");
+    expect(hiddenReasonLabel(undefined)).toBeUndefined();
   });
 
   it("keeps the user's edits across a re-list, ticks only new preselected rows, drops rows that stopped being selectable", () => {

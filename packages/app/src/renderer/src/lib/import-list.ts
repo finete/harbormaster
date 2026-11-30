@@ -61,13 +61,37 @@ export function pickedSession(
 }
 
 /** Why a row cannot be ticked right now, or undefined when it can. */
-export type RowBlock = "on-board" | "running";
+export type RowBlock = "on-board" | "running" | "not-importable";
+
+/** Hidden reasons core never imports (a folder that is gone, Harbormaster's own leftover). */
+const NOT_IMPORTABLE = new Set(["folder-missing", "harbormaster-leftover"]);
+
+/** Why a hidden row is hidden, in the row's words. */
+export function hiddenReasonLabel(
+  reason: ImportCandidate["hidden"],
+): string | undefined {
+  switch (reason) {
+    case "tiny":
+      return "fewer than 3 prompts";
+    case "folder-missing":
+      return "folder no longer exists";
+    case "not-a-project":
+      return "home folder";
+    case "harbormaster-leftover":
+      return "Harbormaster leftover";
+    default:
+      return undefined;
+  }
+}
 
 export function rowBlock(
   candidate: ImportCandidate,
   choices: ImportChoices,
 ): RowBlock | undefined {
   if (candidate.blocked === "on-board") return "on-board";
+  if (candidate.hidden && NOT_IMPORTABLE.has(candidate.hidden)) {
+    return "not-importable";
+  }
   const session = pickedSession(candidate, choices);
   if (session.running) {
     // A running session can only come in as a fork, and only where the agent can fork.

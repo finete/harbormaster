@@ -129,14 +129,18 @@ export function useImportList(enabled = true): ImportListModel {
     if (items.length === 0) return undefined;
     setImporting(true);
     try {
-      return await window.harbormaster.core.importItems({
+      const result = await window.harbormaster.core.importItems({
         items,
         ...(includeOlder ? { includeOlder: true } : {}),
       });
+      // Imported rows are on the board now: re-list so they read "already in
+      // Harbormaster" and a second Continue (wizard Back/Next) sends nothing.
+      if (result.imported.length > 0) void load(includeOlder);
+      return result;
     } finally {
       setImporting(false);
     }
-  }, [listing, choices, includeOlder, importing]);
+  }, [listing, choices, includeOlder, importing, load]);
 
   return {
     listing,

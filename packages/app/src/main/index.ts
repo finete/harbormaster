@@ -1002,6 +1002,15 @@ async function startBackgroundLaunch(taskId: string): Promise<boolean> {
       .catch(() => {});
     return false;
   }
+  if (resolution.sessionBusy) {
+    console.error(
+      `[background-launcher] task ${taskId}: ${resolution.sessionBusy}`,
+    );
+    await core.commands
+      .updateTaskState(taskId, { lastError: resolution.sessionBusy })
+      .catch(() => {});
+    return false;
+  }
   if (resolution.commandMissing || !resolution.spec) {
     console.error(
       `[background-launcher] task ${taskId}: harness command not found; refusing to fall back to a shell for a background launch`,
@@ -2161,9 +2170,9 @@ function registerPtyIpc(): void {
               { permissions: "default", ...(await openUrlLaunchOptions()) },
             )
           : undefined;
-      const launchRefused = resolution?.spec
-        ? launchRefusal(resolution.spec)
-        : undefined;
+      const launchRefused =
+        resolution?.sessionBusy ??
+        (resolution?.spec ? launchRefusal(resolution.spec) : undefined);
       if (launchRefused && options.taskId) {
         console.error(
           `[primary-launch] task ${options.taskId}: ${launchRefused}`,

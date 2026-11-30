@@ -1150,6 +1150,14 @@ export interface CoreCommands {
    */
   undoImport(batchId: string): Promise<UndoImportResult>;
   /**
+   * Decision I3 at the first open of an imported task (still untouched, not
+   * a fork): why its session must not be resumed now (it runs outside
+   * Harbormaster, or the process scan failed), else `undefined`. The app's
+   * primary launch asks before it claims the session and opens nothing when
+   * this answers. Always `undefined` once the task was opened or changed.
+   */
+  importedSessionBusy(taskId: string): Promise<string | undefined>;
+  /**
    * Remove an imported External worktree (decision I15) of a Done/archived
    * task. Same question/confirm protocol as `toDone`: without
    * `force.confirmed` it returns the confirmation lines and changes nothing.

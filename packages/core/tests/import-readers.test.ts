@@ -204,6 +204,26 @@ describe("Codex reader", () => {
     expect(reading.sessions[0]?.sessionPath).toMatch(/rollout-.*\.jsonl$/);
   });
 
+  it("a rollout in an old day directory still counts when its file changed recently (a resumed thread)", async () => {
+    const { home } = fixture("codex");
+    const [session] = (await new CodexSessionsReader({ home }).read(ALL))
+      .sessions;
+    const { readFileSync, renameSync } = await import("node:fs");
+    const oldDay = join(home, ".codex", "sessions", "2020", "01", "01");
+    mkdirSync(oldDay, { recursive: true });
+    const original = session?.sessionPath ?? "";
+    const moved = join(oldDay, original.split("/").at(-1) ?? "rollout.jsonl");
+    renameSync(original, moved);
+    expect(readFileSync(moved, "utf8").length).toBeGreaterThan(0);
+    const fresh = new Date();
+    utimesSync(moved, fresh, fresh);
+    // a window long after 2020-01-01 but before the recording's last entry
+    const reading = await new CodexSessionsReader({ home }).read({
+      since: new Date("2026-01-01T00:00:00Z"),
+    });
+    expect(reading.sessions.map((s) => s.sessionPath)).toEqual([moved]);
+  });
+
   it("skips non-interactive exec sessions (I17)", async () => {
     const { home } = fixture("codex");
     const [session] = (await new CodexSessionsReader({ home }).read(ALL))

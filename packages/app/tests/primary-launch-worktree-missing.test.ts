@@ -186,3 +186,25 @@ describe("resolvePrimaryLaunch worktree existence", () => {
     expect(result.spec).toBeUndefined();
   });
 });
+
+describe("resolvePrimaryLaunch: an imported session held outside Harbormaster (docs/import.md I3)", () => {
+  it("starts nothing and claims neither one-shot slot while core says the session is busy; launches once it is free", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "harbormaster-busy-"));
+    tempDirs.push(dir);
+    const { core, claims } = fakeCore(dir);
+    let busy: string | undefined =
+      "This session is running outside Harbormaster: close it there, then open the task again.";
+    core.importedSessionBusy = async () => busy;
+
+    const refused = await resolvePrimaryLaunch("t1", "/state", core, harness);
+    expect(refused.sessionBusy).toBe(busy);
+    expect(refused.spec).toBeUndefined();
+    expect(claims).toEqual({ session: 0, prompt: 0 });
+
+    busy = undefined;
+    const launched = await resolvePrimaryLaunch("t1", "/state", core, harness);
+    expect(launched.sessionBusy).toBeUndefined();
+    expect(launched.spec).toBeDefined();
+    expect(claims.session).toBe(1);
+  });
+});

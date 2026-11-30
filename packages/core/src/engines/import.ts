@@ -50,6 +50,8 @@ export interface ImportEngineInput {
   sessions: readonly ImportSessionRecord[];
   orchestrations: readonly ImportOrchestratorRecord[];
   running: readonly RunningAgentProcess[];
+  /** Why the process scan failed: then every session counts as running (I13: unknown is never "free"). */
+  runningUnknown?: string;
   /** Realpath of a folder (pure lookup the manager prepared). */
   canonical(path: string): string;
   facts(folder: string): ImportFolderFacts | undefined;
@@ -67,7 +69,8 @@ export interface ImportEngineInput {
 }
 
 const DAY_MS = 86_400_000;
-const DEFAULT_BRANCHES = new Set([
+/** Branches that name no piece of work (no title from them, no PR lookup). */
+export const DEFAULT_BRANCHES: ReadonlySet<string> = new Set([
   "main",
   "master",
   "develop",
@@ -124,9 +127,14 @@ export function proposeTitle(parts: {
 interface Mark {
   where: "herdr" | "terminal";
   precision: "session" | "folder";
+  /** The process scan failed with this: running is unknown, not seen. */
+  unknown?: string;
 }
 
 function runningMessage(mark: Mark, canFork: boolean): string {
+  if (mark.unknown) {
+    return `Couldn't check whether this runs elsewhere (${mark.unknown}): Check again${canFork ? ", or fork it" : ""}.`;
+  }
   const where = mark.where === "herdr" ? "herdr" : "a terminal";
   const folder =
     mark.precision === "folder"
@@ -282,12 +290,27 @@ export function buildImportCandidates(
       input.running,
       input.canonical,
     );
+    if (input.runningUnknown) {
+      for (const session of sessions) {
+        if (!marks.has(session.sessionId)) {
+          marks.set(session.sessionId, {
+            where: "terminal",
+            precision: "folder",
+            unknown: input.runningUnknown,
+          });
+        }
+      }
+    }
     const candidateSessions: ImportCandidateSession[] = sessions.map(
       (session) => {
         const mark = marks.get(session.sessionId);
         const canFork = input.canFork(session.harness);
         const running: ImportRunningInfo | undefined = mark
-          ? { ...mark, message: runningMessage(mark, canFork) }
+          ? {
+              where: mark.where,
+              precision: mark.precision,
+              message: runningMessage(mark, canFork),
+            }
           : undefined;
         return {
           harness: session.harness,

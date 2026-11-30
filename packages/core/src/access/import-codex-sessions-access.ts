@@ -37,8 +37,6 @@ export interface CodexSessionsReaderOptions extends ImportReaderOptions {
   codexHome?: string;
 }
 
-const DAY = 86_400_000;
-
 export class CodexSessionsReader implements ImportSourceReader {
   readonly id = "codex" as const;
   readonly label = "Codex";
@@ -60,20 +58,15 @@ export class CodexSessionsReader implements ImportSourceReader {
     const home = this.codexHome();
     const root = join(home, "sessions");
     const files: { path: string; mtimeMs: number; size: number }[] = [];
-    // YYYY/MM/DD directories: skip days that end before `since` (by name).
-    const floor = since.getTime() - 2 * DAY;
+    // YYYY/MM/DD is the day a thread started; a resumed thread may append to
+    // its old rollout (unverified either way), so only the file's mtime
+    // decides, never the directory's date.
     for (const year of await listDir(root)) {
       if (!year.isDirectory || !/^\d{4}$/.test(year.name)) continue;
       for (const month of await listDir(join(root, year.name))) {
         if (!month.isDirectory || !/^\d\d$/.test(month.name)) continue;
         for (const day of await listDir(join(root, year.name, month.name))) {
           if (!day.isDirectory || !/^\d\d$/.test(day.name)) continue;
-          const dayStart = Date.UTC(
-            Number(year.name),
-            Number(month.name) - 1,
-            Number(day.name),
-          );
-          if (dayStart + DAY < floor) continue;
           const dir = join(root, year.name, month.name, day.name);
           for (const entry of await listDir(dir)) {
             if (

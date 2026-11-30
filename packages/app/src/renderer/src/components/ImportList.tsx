@@ -10,6 +10,7 @@ import {
   canOfferFork,
   groupState,
   hiddenCount,
+  hiddenReasonLabel,
   otherSessionsLabel,
   pickedSession,
   rowBlock,
@@ -195,6 +196,14 @@ function Row({
             {candidate.branch ?? candidate.folderPath}
           </span>
           <span>{ago(candidate.lastActiveAt, now)}</span>
+          {candidate.hidden && (
+            <span
+              data-testid="import-hidden-reason"
+              className="text-[11px] italic"
+            >
+              hidden: {hiddenReasonLabel(candidate.hidden)}
+            </span>
+          )}
           {labels.map((label) => (
             <span
               key={label}

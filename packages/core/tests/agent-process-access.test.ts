@@ -146,16 +146,26 @@ describe("AgentProcessAccess", () => {
     expect(agents.length).toBeGreaterThan(5);
   });
 
-  it("no agents: no lsof at all", async () => {
+  it('no agents: no lsof at all; a failed ps (no output) is an error, never "nothing runs"', async () => {
     const calls: string[] = [];
-    const access = new AgentProcessAccess({
-      home: "/nonexistent-home",
-      output: async (command) => {
-        calls.push(command);
-        return "";
-      },
-    });
-    expect(await access.listRunningAgents()).toEqual([]);
+    const shellOnly = ps
+      .split("\n")
+      .filter(
+        (line) => line && !classifyAgentProcess(parsePs(line)[0]?.tokens ?? []),
+      )
+      .join("\n");
+    const access = (psOutput: string) =>
+      new AgentProcessAccess({
+        home: "/nonexistent-home",
+        output: async (command) => {
+          calls.push(command);
+          return command === "ps" ? psOutput : "";
+        },
+      });
+    expect(await access(shellOnly).listRunningAgents()).toEqual([]);
     expect(calls).toEqual(["ps"]);
+    await expect(access("").listRunningAgents()).rejects.toThrow(
+      /ps returned no processes/,
+    );
   });
 });

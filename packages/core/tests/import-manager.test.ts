@@ -136,7 +136,11 @@ async function build(
     ],
   );
   const registered: string[] = [];
-  const state = {
+  const state: {
+    sessions: ImportSessionRecord[];
+    running: RunningAgentProcess[];
+    scanError?: string;
+  } = {
     sessions: options.sessions ?? [record()],
     running: options.running ?? [],
   };
@@ -240,7 +244,12 @@ async function build(
     harnesses: createHarnessRegistry({ stateDir: dir }),
     inbox,
     importReaders: [reader],
-    importProcesses: { listRunningAgents: async () => state.running },
+    importProcesses: {
+      listRunningAgents: async () => {
+        if (state.scanError) throw new Error(state.scanError);
+        return state.running;
+      },
+    },
     importHome: "/home/me",
     worktreesRoot: "/state/worktrees",
     rules: {
@@ -949,5 +958,138 @@ describe("External worktrees are never removed (I9, I14, I15)", () => {
         /not an imported worktree/,
       );
     });
+  });
+});
+
+describe("what moved between the listing and the import, or the first open", () => {
+  it("a tiny linked worktree ticked under Show hidden still imports as an External worktree of its repository", async () => {
+    const h = await build({ sessions: [record({ userPrompts: 1 })] });
+    const candidate = await h.candidateFor(WT);
+    expect(candidate).toMatchObject({ hidden: "tiny", kind: "folder" });
+    const result = await h.manager.importItems({
+      items: [
+        {
+          candidateId: candidate?.id as string,
+          sessionId: "sess-1",
+          title: "T",
+        },
+      ],
+    });
+    const taskId = result.imported[0]?.taskId as string;
+    expect((await h.tasks.getTask(taskId))?.repositoryId).toBe(REPO.id);
+    expect((await h.bindings.getBindingForTask(taskId))?.external).toBe(true);
+  });
+
+  it("a Harbormaster leftover is refused; the home folder (a deliberate tick) imports as a folder task", async () => {
+    const leftover = "/state/worktrees/app/old";
+    const h = await build({
+      sessions: [
+        record({ cwd: leftover, sessionId: "l1" }),
+        record({ cwd: "/home/me", sessionId: "h1" }),
+      ],
+      existing: [leftover, "/home/me"],
+    });
+    const all = (await h.listing()).groups.flatMap((g) => g.candidates);
+    const result = await h.manager.importItems({
+      items: all.map((c) => ({
+        candidateId: c.id,
+        sessionId: c.defaultSessionId,
+        title: c.title,
+      })),
+    });
+    expect(result.skipped).toEqual([
+      {
+        candidateId: all.find((c) => c.folderPath === leftover)?.id,
+        reason: "error",
+        detail: "a Harbormaster leftover worktree",
+      },
+    ]);
+    expect(result.imported).toHaveLength(1);
+  });
+
+  it("two overlapping imports of the same row create one task", async () => {
+    const h = await build();
+    const candidate = await h.candidateFor(WT);
+    const item = {
+      candidateId: candidate?.id as string,
+      sessionId: "sess-1",
+      title: "T",
+    };
+    const [a, b] = await Promise.all([
+      h.manager.importItems({ items: [item] }),
+      h.manager.importItems({ items: [item] }),
+    ]);
+    expect(a.imported.length + b.imported.length).toBe(1);
+    expect(b.skipped[0]?.reason).toBe("on-board");
+    expect(await h.tasks.listTasks()).toHaveLength(1);
+  });
+
+  it("a failed process scan blocks every row as unknown, never as free (I13)", async () => {
+    const h = await build();
+    h.state.scanError = "ps returned no processes";
+    const candidate = await h.candidateFor(WT);
+    expect(candidate?.blocked).toBe("running");
+    expect(candidate?.sessions[0]?.running?.message).toContain(
+      "Couldn't check whether this runs elsewhere (ps returned no processes)",
+    );
+  });
+
+  it("the first open of an imported task refuses a session now running outside Harbormaster; once opened, or for a fork, it never asks", async () => {
+    const h = await build();
+    const { taskId } = await importWorktree(h);
+    expect(await h.manager.importedSessionBusy(taskId)).toBeUndefined();
+    // the user reopened it in a terminal after the import
+    h.state.running = [
+      {
+        harness: "claude-code",
+        pid: 7,
+        cwd: "/elsewhere",
+        sessionId: "sess-1",
+      },
+    ];
+    expect(await h.manager.importedSessionBusy(taskId)).toMatch(
+      /running outside Harbormaster/,
+    );
+    // another Claude session, or another agent in the folder, is not this one
+    h.state.running = [
+      { harness: "claude-code", pid: 7, cwd: WT, sessionId: "other" },
+      { harness: "pi", pid: 8, cwd: WT },
+    ];
+    expect(await h.manager.importedSessionBusy(taskId)).toBeUndefined();
+    // folder-level for a Claude without its registry; a failed scan is busy too
+    h.state.running = [{ harness: "claude-code", pid: 9, cwd: WT }];
+    expect(await h.manager.importedSessionBusy(taskId)).toBeDefined();
+    h.state.scanError = "ps returned no processes";
+    expect(await h.manager.importedSessionBusy(taskId)).toMatch(
+      /Couldn't check/,
+    );
+    // the app reporting that refusal is not the user touching the task
+    await h.manager.updateTaskState(taskId, { lastError: "refused" });
+    expect(await h.manager.importedSessionBusy(taskId)).toBeDefined();
+    // once opened it is the task's session: never asked again
+    await h.manager.claimSessionLaunch(taskId);
+    expect(await h.manager.importedSessionBusy(taskId)).toBeUndefined();
+
+    const fork = await build({
+      running: [
+        { harness: "claude-code", pid: 3, cwd: WT, sessionId: "sess-1" },
+      ],
+    });
+    const row = await fork.candidateFor(WT);
+    const forked = await fork.manager.importItems({
+      items: [
+        {
+          candidateId: row?.id as string,
+          sessionId: "sess-1",
+          title: "T",
+          fork: true,
+        },
+      ],
+    });
+    expect(
+      await fork.manager.importedSessionBusy(
+        forked.imported[0]?.taskId as string,
+      ),
+    ).toBeUndefined();
   });
 });
