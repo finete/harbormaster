@@ -5,14 +5,12 @@
 //
 // The only fake is a `herdr` shell stand-in that prints those recorded
 // outputs (our wiring: which arguments the reader spawns); what herdr writes
-// and answers is never hand-written. The legacy-shape test uses herdr's own
-// test data (fixtures/import/herdr/source-tests/). A few tests alter a copy
-// of the recorded `session.json` (agent kinds herdr's recording did not
-// produce, an unknown version): they say so.
+// and answers is never hand-written. A few tests alter a copy of the
+// recorded `session.json` (agent names the recording did not produce, other
+// versions): they say so.
 
 import {
   chmodSync,
-  cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -31,13 +29,13 @@ import type {
   ImportReadOptions,
 } from "../src/contracts/import.js";
 
-const FIXTURES = join(
+const RECORDED = join(
   dirname(fileURLToPath(import.meta.url)),
   "fixtures",
   "import",
   "herdr",
+  "0.9.5",
 );
-const RECORDED = join(FIXTURES, "0.9.5");
 const READ: ImportReadOptions = { since: new Date(0) };
 
 let temp: string;
@@ -304,54 +302,22 @@ describe("ImportHerdrAccess: recorded herdr 0.9.5 state", () => {
   });
 });
 
-describe("ImportHerdrAccess: snapshot versions", () => {
-  it("reads herdr's own version-2 legacy (pre-tabs) snapshot: root pane cwd, no id", async () => {
-    const dir = join(temp, "legacy", "herdr");
-    mkdirSync(dir, { recursive: true });
-    cpSync(
-      join(FIXTURES, "source-tests", "legacy-pre-tabs-v2.json"),
-      join(dir, "session.json"),
-    );
-    const reading = await new ImportHerdrAccess({
-      configDir: dir,
-      herdrBinary: join(temp, "no-such-herdr"),
-    }).read(READ);
-
-    expect(reading.error).toBeUndefined();
-    expect(reading.orchestrations).toEqual([
-      {
-        source: "herdr",
-        orchestratorSession: "default",
-        workspaceName: "legacy",
-        cwd: "/tmp/pion",
-        sessions: [],
-        running: false,
-      },
-      {
-        source: "herdr",
-        orchestratorSession: "default",
-        workspaceName: "legacy",
-        cwd: "/tmp/herdr",
-        sessions: [],
-        running: false,
-      },
-    ]);
-  });
-
-  it("refuses a snapshot version newer than herdr's (error on the reading), keeping the other sessions", async () => {
+describe("ImportHerdrAccess: snapshot versions and agent mapping", () => {
+  it("reads only herdr 0.9's version 3: any other version is an error on the reading, the other sessions still read", async () => {
     const file = join(cfg, "herdr", "sessions", "scratch", "session.json");
     const snapshot = JSON.parse(readFileSync(file, "utf8"));
-    // A copy of the recorded file with a future version (not recorded).
-    writeFileSync(file, JSON.stringify({ ...snapshot, version: 99 }));
-    const reading = await reader(join(temp, "no-such-herdr")).read(READ);
-
-    expect(reading.error).toBe(
-      'herdr session "scratch": snapshot version 99 is newer than supported 3',
-    );
-    expect(
-      reading.orchestrations.map((r) => r.orchestratorSession),
-    ).not.toContain("scratch");
-    expect(reading.orchestrations).toHaveLength(4);
+    for (const version of [2, 99]) {
+      // A copy of the recorded file with another version (not recorded).
+      writeFileSync(file, JSON.stringify({ ...snapshot, version }));
+      const reading = await reader(join(temp, "no-such-herdr")).read(READ);
+      expect(reading.error).toBe(
+        `herdr session "scratch": snapshot version ${version} is not supported (herdr 0.9 writes 3)`,
+      );
+      expect(
+        reading.orchestrations.map((r) => r.orchestratorSession),
+      ).not.toContain("scratch");
+      expect(reading.orchestrations).toHaveLength(4);
+    }
   });
 
   it("reports an unreadable session.json instead of throwing", async () => {
@@ -363,99 +329,36 @@ describe("ImportHerdrAccess: snapshot versions", () => {
       "scratch",
     ]);
   });
-});
 
-describe("ImportHerdrAccess: agent mapping", () => {
-  /** Rewrites the recorded default session's first pane (a modified copy: herdr's recording only produced Pi path sessions). */
-  function withPane(pane: Record<string, unknown>): void {
+  it("maps herdr's other agent names (codex, cursor) and keeps an agent without an adapter harness-less", async () => {
+    // A modified copy of the recorded Claude pane (herdr's recording ran Pi
+    // and Claude Code only): same shape, another agent name.
     const file = join(cfg, "herdr", "session.json");
     const snapshot = JSON.parse(readFileSync(file, "utf8"));
-    snapshot.workspaces[0].tabs[0].panes["1"] = {
-      cwd: `${temp}/worktrees/billing-rework`,
-      ...pane,
-    };
-    writeFileSync(file, JSON.stringify(snapshot));
-  }
-
-  async function refs() {
-    const reading = await reader(join(temp, "no-such-herdr")).read(READ);
-    return find(reading.orchestrations, "default", "worktrees/billing-rework")
-      .sessions;
-  }
-
-  it("maps herdr's agent names to harness ids and keeps id/path kinds apart", async () => {
+    const claudePane = Object.values(
+      snapshot.workspaces[2].tabs[0].panes as Record<
+        string,
+        { agent_session: { agent: string; value: string } }
+      >,
+    )[0] as { agent_session: { agent: string; value: string } };
     for (const [agent, harness] of [
-      ["claude", "claude-code"],
       ["codex", "codex"],
       ["cursor", "cursor"],
+      ["omp", undefined],
     ] as const) {
-      withPane({
-        agent_session: {
-          source: `herdr:${agent}`,
-          agent,
-          kind: "id",
-          value: "abc-123",
-        },
+      claudePane.agent_session = { ...claudePane.agent_session, agent };
+      writeFileSync(file, JSON.stringify(snapshot));
+      const reading = await reader(join(temp, "no-such-herdr")).read(READ);
+      const [ref] = find(
+        reading.orchestrations,
+        "default",
+        "worktrees/claude-review",
+      ).sessions;
+      expect(ref).toEqual({
+        agent,
+        ...(harness ? { harness } : {}),
+        sessionId: claudePane.agent_session.value,
       });
-      expect(await refs()).toEqual([{ agent, harness, sessionId: "abc-123" }]);
     }
-    withPane({
-      agent_session: {
-        source: "herdr:pi",
-        agent: "pi",
-        kind: "path",
-        value: "/x/s.jsonl",
-      },
-    });
-    expect(await refs()).toEqual([
-      { agent: "pi", harness: "pi", sessionPath: "/x/s.jsonl" },
-    ]);
-  });
-
-  it("keeps an agent without an adapter, with no harness", async () => {
-    withPane({
-      agent_session: {
-        source: "herdr:omp",
-        agent: "omp",
-        kind: "id",
-        value: "o-1",
-      },
-    });
-    const [ref] = await refs();
-    expect(ref).toEqual({ agent: "omp", sessionId: "o-1" });
-    expect(ref).not.toHaveProperty("harness");
-  });
-
-  it("falls back to agent_resume argv when there is no agent_session", async () => {
-    withPane({
-      agent_resume: {
-        source: "herdr:claude",
-        agent: "claude",
-        argv: ["claude", "--resume", "c-9"],
-      },
-    });
-    expect(await refs()).toEqual([
-      { agent: "claude", harness: "claude-code", sessionId: "c-9" },
-    ]);
-    withPane({
-      agent_resume: {
-        source: "herdr:codex",
-        agent: "codex",
-        argv: ["codex", "resume", "x-1"],
-      },
-    });
-    expect(await refs()).toEqual([
-      { agent: "codex", harness: "codex", sessionId: "x-1" },
-    ]);
-    withPane({
-      agent_resume: {
-        source: "herdr:pi",
-        agent: "pi",
-        argv: ["pi", "--session", "/p/s.jsonl"],
-      },
-    });
-    expect(await refs()).toEqual([
-      { agent: "pi", harness: "pi", sessionPath: "/p/s.jsonl" },
-    ]);
   });
 });

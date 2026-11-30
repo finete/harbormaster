@@ -18,11 +18,9 @@ import {
   formatChildStatusText,
 } from "./child-status.js";
 import {
-  formatImportDryRunText,
   formatImportListText,
   formatImportResultText,
   formatUndoImportText,
-  type ResolvedImportSelection,
 } from "./import-format.js";
 import {
   type FormattedInboxMessage,
@@ -662,14 +660,14 @@ const importList: ToolDefinition = {
 const importApply: ToolDefinition = {
   name: "import_apply",
   title: "Harbormaster import: import existing work as tasks",
-  description: `Import items from import_list as tasks (one folder + its sessions = one task; nothing is launched, the session resumes when the user opens the task). ${IMPORT_WARNING} Pass candidateIds (the ids import_list shows) and/or preselected=true (every pre-ticked item: active in the last 7 days, not blocked, PR not merged/closed). titles maps candidateId to a title override; sessions maps candidateId to the session id to bind (default: the most recent); forks lists candidateIds to import as a fork of the session (for a session running elsewhere; not every agent can fork). dryRun=true lists what would be created and left out without importing. The result names a batch id; import_undo reverses it.`,
+  description: `Import items from import_list as tasks (one folder + its sessions = one task; nothing is launched, the session resumes when the user opens the task). ${IMPORT_WARNING} Pass candidateIds (the ids import_list shows) and/or preselected=true (every pre-ticked item). Optional: titles and sessions map a candidateId to a title / the session id to bind (default: the most recent); forks lists candidateIds to import as a fork of their session (for one running elsewhere; not every agent can fork). The result names a batch id for import_undo.`,
   inputSchema: {
     type: "object",
     properties: {
       candidateIds: {
         type: "array",
         items: { type: "string" },
-        description: "Candidate ids from import_list to import.",
+        description: "Candidate ids from import_list.",
       },
       preselected: {
         type: "boolean",
@@ -678,7 +676,7 @@ const importApply: ToolDefinition = {
       titles: {
         type: "object",
         additionalProperties: { type: "string" },
-        description: "candidateId → title override.",
+        description: "candidateId → title.",
       },
       sessions: {
         type: "object",
@@ -688,11 +686,7 @@ const importApply: ToolDefinition = {
       forks: {
         type: "array",
         items: { type: "string" },
-        description: "candidateIds to import as a fork instead of the session.",
-      },
-      dryRun: {
-        type: "boolean",
-        description: "Show what would be created and left out; import nothing.",
+        description: "candidateIds to import as a fork of their session.",
       },
       includeOlder: {
         type: "boolean",
@@ -702,79 +696,36 @@ const importApply: ToolDefinition = {
     additionalProperties: false,
   },
   async handler(args, { commands }) {
-    const ids = readStringArray(args, "candidateIds") ?? [];
-    const preselected = readBoolean(args, "preselected") === true;
-    const dryRun = readBoolean(args, "dryRun") === true;
+    const ids = new Set(readStringArray(args, "candidateIds") ?? []);
     const includeOlder = readBoolean(args, "includeOlder") === true;
     const titles = readStringMap(args, "titles");
     const sessions = readStringMap(args, "sessions");
     const forks = new Set(readStringArray(args, "forks") ?? []);
-    if (ids.length === 0 && !preselected) {
-      throw new Error("pass candidateIds and/or preselected=true");
-    }
     const listing = await commands.listImportCandidates(
       includeOlder ? { includeOlder: true } : {},
     );
     const all = listing.groups.flatMap((group) => group.candidates);
-    const byId = new Map(all.map((candidate) => [candidate.id, candidate]));
-    const wanted = [...ids];
-    if (preselected) {
-      for (const candidate of all) {
-        if (candidate.preselected && !candidate.blocked) {
-          wanted.push(candidate.id);
-        }
-      }
+    if (readBoolean(args, "preselected") === true) {
+      for (const candidate of all)
+        if (candidate.preselected) ids.add(candidate.id);
     }
-    for (const key of [
-      ...Object.keys(titles),
-      ...Object.keys(sessions),
-      ...forks,
-    ]) {
-      if (!wanted.includes(key)) {
-        throw new Error(`${key} is not among the candidates being imported`);
-      }
-    }
-    const resolved: ResolvedImportSelection[] = [];
-    for (const id of new Set(wanted)) {
-      const candidate = byId.get(id);
-      if (!candidate) {
-        throw new Error(
-          `Unknown candidate "${id}". Run import_list first${includeOlder ? "" : " (older items need includeOlder)"}.`,
-        );
-      }
-      const sessionId = sessions[id] ?? candidate.defaultSessionId;
-      if (!candidate.sessions.some((s) => s.sessionId === sessionId)) {
-        throw new Error(
-          `Candidate ${id} has no session "${sessionId}". Its sessions: ${candidate.sessions.map((s) => s.sessionId).join(", ")}`,
-        );
-      }
-      const selection: ImportItemSelection = {
+    if (ids.size === 0)
+      throw new Error("pass candidateIds and/or preselected=true");
+    // core's importItems validates every selection (blocked, missing, fork).
+    const items: ImportItemSelection[] = [...ids].map((id) => {
+      const candidate = all.find((entry) => entry.id === id);
+      return {
         candidateId: id,
-        sessionId,
-        title: titles[id]?.trim() || candidate.title,
+        sessionId: sessions[id] ?? candidate?.defaultSessionId ?? "",
+        title: titles[id]?.trim() || candidate?.title || id,
         ...(forks.has(id) ? { fork: true } : {}),
       };
-      resolved.push({ selection, candidate });
-    }
-    if (dryRun) {
-      return {
-        text: formatImportDryRunText(listing, resolved),
-        details: { dryRun: true, items: resolved.map((r) => r.selection) },
-      };
-    }
+    });
     const result = await commands.importItems({
-      items: resolved.map((r) => r.selection),
+      items,
       ...(includeOlder ? { includeOlder: true } : {}),
     });
-    return {
-      text: formatImportResultText(
-        result,
-        new Map(
-          resolved.map((r) => [r.selection.candidateId, r.selection.title]),
-        ),
-      ),
-      details: result,
-    };
+    return { text: formatImportResultText(result), details: result };
   },
 };
 

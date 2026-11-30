@@ -1,6 +1,6 @@
 // The import tools (docs/import.md "CLI / MCP"): arg shaping onto the core
-// commands, and the text for grouped / blocked / hidden / forkable items,
-// dry run and undo. A fake `CoreCommands` (the contract), not the stores.
+// commands, and the text for grouped / blocked / hidden / forkable items
+// and undo. A fake `CoreCommands` (the contract), not the stores.
 
 import { describe, expect, it } from "vitest";
 import type { CoreCommands } from "../src/contracts/commands.js";
@@ -14,7 +14,6 @@ import type {
 import {
   dispatchToolCall,
   formatImportListText,
-  formatImportResultText,
   formatUndoImportText,
   TOOL_CATALOG,
 } from "../src/tools/index.js";
@@ -168,215 +167,114 @@ describe("catalog", () => {
   });
 });
 
+/** One tool call against the fake core. */
+const call = (
+  name: string,
+  args: Record<string, unknown>,
+  commands: CoreCommands = fake(),
+) => dispatchToolCall(commands, name, args, {});
+
 describe("import_list", () => {
-  it("groups by repository, shows source hint, PR label, other sessions, blocked reasons and the hidden footer", async () => {
-    let seen: unknown;
-    const result = await dispatchToolCall(
-      fake({
-        listImportCandidates: async (input) => {
-          seen = input;
-          return listing;
-        },
-      }),
-      "import_list",
-      { includeOlder: true },
-      {},
-    );
-    expect(seen).toEqual({ includeOlder: true });
+  it("groups by repository with markers, PR state, other sessions, blocked reasons (fork hint only when possible), hidden count and source errors", async () => {
+    const result = await call("import_list", {});
     const text = result.text;
-    expect(text.indexOf("acme/app (3)")).toBeLessThan(
-      text.indexOf("scratch (1)"),
-    );
-    expect(text).toContain("[x] a1  Title a1 (from Claude Code session title)");
-    expect(text).toContain(
-      "worktree · branch feat/x · PR #12 merged · last active 3d ago · +1 other session",
-    );
+    expect(text).toContain("acme/app (3)");
+    expect(text).toContain("scratch (1)");
+    expect(text.indexOf("acme/app")).toBeLessThan(text.indexOf("scratch"));
+    expect(text).toContain("[x] a1  Title a1 (from session)");
+    expect(text).toContain("PR #12 merged");
+    expect(text).toContain("+1 other sessions");
+    expect(text).toContain("3d ago");
     expect(text).toContain("[-] a2");
-    expect(text).toContain("blocked: already in Harbormaster (task t-9)");
+    expect(text).toContain("already in Harbormaster (task t-9)");
     expect(text).toContain(
-      "blocked: Running in herdr: close it there, or fork it. Fork is possible: import it with --fork run1.",
-    );
-    expect(text).toContain("(from herdr workspace name)");
-    expect(text).toContain(
-      "3 hidden: tiny 2, folder missing 1 (--hidden to show)",
+      "Running in herdr: close it there, or fork it. (fork: --fork run1)",
     );
     expect(text).not.toContain("h1");
-    expect(text).toContain(
-      "Note: Cursor could not be fully read: unknown format v9",
-    );
-    expect(result.details).toBe(listing);
-  });
+    expect(text).toContain("3 hidden (--hidden to show).");
+    expect(text).toContain("Note: Cursor: unknown format v9");
 
-  it("says a running item that cannot fork must be closed there, and shows hidden items on request", () => {
-    const text = formatImportListText(
-      {
-        ...listing,
-        groups: [
-          {
-            id: "g",
-            label: "g",
-            candidates: [running, candidate({ id: "h1", hidden: "tiny" })],
-          },
-        ],
-      },
-      { includeHidden: true },
-    );
-    expect(text).toContain("This agent cannot fork");
-    expect(text).toContain("hidden: tiny");
-    expect(text).not.toContain("--hidden to show");
+    // a running item that cannot fork gets no fork hint; hidden items on request
+    const solo: ImportCandidateListing = {
+      ...listing,
+      groups: [{ id: "r", label: "r", candidates: [running] }],
+    };
+    expect(formatImportListText(solo)).not.toContain("--fork");
+    const all = await call("import_list", { includeHidden: true });
+    expect(all.text).toContain("hidden: folder-missing");
   });
 });
 
 describe("import_apply", () => {
-  const ok: ImportItemsResult = {
-    batchId: "b1",
-    imported: [{ candidateId: "a1", taskId: "t-1" }],
-    skipped: [{ candidateId: "c1", reason: "running", detail: "now live" }],
-    leftOut: { running: 2, "folder-missing": 1 },
-  };
-
-  it("shapes preselected, titles, sessions and forks into importItems and prints the batch and undo command", async () => {
-    let input: ImportItemsInput | undefined;
-    const result = await dispatchToolCall(
-      fake({
-        importItems: async (i) => {
-          input = i;
-          return ok;
-        },
-      }),
+  it("shapes ids, preselected, titles, sessions and forks into one importItems call and prints the undo command", async () => {
+    let sent: ImportItemsInput | undefined;
+    const answer: ImportItemsResult = {
+      batchId: "b-1",
+      imported: [{ candidateId: "a1", taskId: "t-1" }],
+      skipped: [{ candidateId: "run1", reason: "running", detail: "in herdr" }],
+      leftOut: { running: 1, "folder-missing": 1 },
+    };
+    const result = await call(
       "import_apply",
       {
-        candidateIds: ["c1", "run1"],
+        candidateIds: ["c1"],
         preselected: true,
-        titles: { c1: " Renamed " },
+        titles: { a1: "  Better title  " },
         sessions: { a1: "other" },
-        forks: ["run1"],
+        forks: ["c1"],
       },
-      {},
-    );
-    expect(input).toEqual({
-      items: [
-        { candidateId: "c1", sessionId: "s-c1", title: "Renamed" },
-        {
-          candidateId: "run1",
-          sessionId: "s-run1",
-          title: "Title run1",
-          fork: true,
-        },
-        { candidateId: "a1", sessionId: "other", title: "Title a1" },
-      ],
-    });
-    expect(result.text).toContain("Imported 1 task.");
-    expect(result.text).toContain("Title a1 → task t-1");
-    expect(result.text).toContain("Skipped 1:");
-    expect(result.text).toContain("running elsewhere: now live");
-    expect(result.text).toContain(
-      "Left out: running elsewhere: 2, folder missing: 1.",
-    );
-    expect(result.text).toContain("Undo with: harbormaster import undo b1");
-  });
-
-  it("preselected alone picks only unblocked pre-ticked candidates", async () => {
-    let input: ImportItemsInput | undefined;
-    await dispatchToolCall(
       fake({
-        importItems: async (i) => {
-          input = i;
-          return ok;
+        importItems: async (input) => {
+          sent = input;
+          return answer;
         },
       }),
-      "import_apply",
-      { preselected: true },
-      {},
     );
-    expect(input?.items.map((i) => i.candidateId)).toEqual(["a1"]);
-  });
-
-  it("dry run never calls importItems and states what would be created and left out", async () => {
-    const result = await dispatchToolCall(
-      fake(),
-      "import_apply",
-      { candidateIds: ["a1", "a2", "run1"], dryRun: true },
-      {},
+    // preselected adds a1 and run1; core validates (run1 is blocked: it skips it)
+    expect(sent?.items).toEqual([
+      { candidateId: "c1", sessionId: "s-c1", title: "Title c1", fork: true },
+      { candidateId: "a1", sessionId: "other", title: "Better title" },
+      { candidateId: "run1", sessionId: "s-run1", title: "Title run1" },
+    ]);
+    expect(result.text).toBe(
+      [
+        "Imported 1 task.",
+        "  + a1 → task t-1",
+        "  - run1: running elsewhere (in herdr)",
+        "Left out: running elsewhere: 1, folder missing: 1.",
+        "Undo with: harbormaster import undo b-1",
+      ].join("\n"),
     );
-    expect(result.text).toContain("Dry run: would import 1 task.");
-    expect(result.text).toContain("+ a1  Title a1 (worktree, Claude Code)");
-    expect(result.text).toContain("Would be left out:");
-    expect(result.text).toContain("- a2  Title a2: already in Harbormaster");
-    expect(result.text).toContain("- run1");
-    expect(result.text).toContain("Nothing was imported");
-  });
-
-  it("dry run with fork imports a running forkable item", async () => {
-    const result = await dispatchToolCall(
-      fake(),
-      "import_apply",
-      { candidateIds: ["run1"], forks: ["run1"], dryRun: true },
-      {},
+    await expect(call("import_apply", {})).rejects.toThrow(
+      /candidateIds and\/or preselected/,
     );
-    expect(result.text).toContain("would import 1 task");
-    expect(result.text).toContain("fork of the session");
-  });
-
-  it("rejects missing selection, unknown ids, unknown sessions and stray overrides", async () => {
-    await expect(
-      dispatchToolCall(fake(), "import_apply", {}, {}),
-    ).rejects.toThrow(/candidateIds/);
-    await expect(
-      dispatchToolCall(fake(), "import_apply", { candidateIds: ["nope"] }, {}),
-    ).rejects.toThrow(/Unknown candidate "nope"/);
-    await expect(
-      dispatchToolCall(
-        fake(),
-        "import_apply",
-        { candidateIds: ["a1"], sessions: { a1: "zzz" } },
-        {},
-      ),
-    ).rejects.toThrow(/no session "zzz"/);
-    await expect(
-      dispatchToolCall(
-        fake(),
-        "import_apply",
-        { candidateIds: ["a1"], titles: { c1: "x" } },
-        {},
-      ),
-    ).rejects.toThrow(/not among/);
   });
 });
 
 describe("import_undo", () => {
-  it("forwards the batch id and lists removed and kept tasks", async () => {
-    let batch: string | undefined;
-    const result = await dispatchToolCall(
+  it("forwards the batch id and lists what was removed and kept, or that there was nothing", async () => {
+    let asked: string | undefined;
+    const answer: UndoImportResult = {
+      batchId: "b-1",
+      removed: ["t-1", "t-2"],
+      kept: [{ taskId: "t-3", title: "Opened one" }],
+    };
+    const result = await call(
+      "import_undo",
+      { batchId: "b-1" },
       fake({
-        undoImport: async (id): Promise<UndoImportResult> => {
-          batch = id;
-          return {
-            batchId: id,
-            removed: ["t-1", "t-2"],
-            kept: [{ taskId: "t-3", title: "Opened one" }],
-          };
+        undoImport: async (batchId) => {
+          asked = batchId;
+          return answer;
         },
       }),
-      "import_undo",
-      { batchId: "b1" },
-      {},
     );
-    expect(batch).toBe("b1");
-    expect(result.text).toContain("removed 2 tasks");
-    expect(result.text).toContain("removed task t-1");
-    expect(result.text).toContain("kept task t-3: Opened one");
-  });
-
-  it("says when there is nothing to undo", () => {
+    expect(asked).toBe("b-1");
+    expect(result.text).toBe(
+      "Removed 2 tasks.\n  kept t-3 (opened or changed since): Opened one",
+    );
     expect(
       formatUndoImportText({ batchId: "b", removed: [], kept: [] }),
     ).toContain("Nothing to undo");
-    expect(
-      formatImportResultText(
-        { imported: [], skipped: [], leftOut: {} },
-        new Map(),
-      ),
-    ).toBe("Imported 0 tasks.");
   });
 });

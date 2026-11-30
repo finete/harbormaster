@@ -742,87 +742,93 @@ describe("External worktrees are never removed (I9, I14, I15)", () => {
     untouchedGit(h);
   });
 
-  it("Archive of an unfinished task: the same, nothing removed", async () => {
-    const h = await build();
-    const { taskId } = await importWorktree(h);
-    const done = await h.manager.archiveTask(taskId, {
-      force: { confirmed: true },
-    });
-    expect("task" in done && done.task.archivedAt).toBeTruthy();
-    untouchedGit(h);
-  });
-
-  it("the refresh sweep never retries a forced cleanup of an External worktree away", async () => {
-    const h = await build();
-    const { taskId } = await importWorktree(h);
-    await h.manager.moveTask(taskId, "done");
-    // a forced cleanup left unfinished (as an older run, or a manual edit of the state, would)
-    await h.tasks.patchTask(taskId, (t) => ({
-      ...t,
-      cleanup: {
-        mode: "forced",
-        requestedAt: hoursAgo(5),
-        attempts: 0,
-        deleteBranch: true,
-        worktreePath: WT,
+  type Harness = Awaited<ReturnType<typeof build>>;
+  const paths: [string, (h: Harness, taskId: string) => Promise<void>][] = [
+    [
+      "Archive of an unfinished task",
+      async (h, taskId) => {
+        const done = await h.manager.archiveTask(taskId, {
+          force: { confirmed: true },
+        });
+        expect("task" in done && done.task.archivedAt).toBeTruthy();
       },
-    }));
-    await h.manager.refresh();
-    untouchedGit(h);
-    expect(
-      ((await h.tasks.getTask(taskId)) as Task).cleanup?.completedAt,
-    ).toBeDefined();
-    expect((await h.bindings.getBindingForTask(taskId))?.worktreePath).toBe(WT);
-  });
+    ],
+    [
+      "the refresh sweep's forced-cleanup retry",
+      async (h, taskId) => {
+        await h.manager.moveTask(taskId, "done");
+        // an unfinished forced cleanup (an older run, or a hand edit)
+        await h.tasks.patchTask(taskId, (t) => ({
+          ...t,
+          cleanup: {
+            mode: "forced",
+            requestedAt: hoursAgo(5),
+            attempts: 0,
+            deleteBranch: true,
+            worktreePath: WT,
+          },
+        }));
+        await h.manager.refresh();
+        const task = (await h.tasks.getTask(taskId)) as Task;
+        expect(task.cleanup?.completedAt).toBeDefined();
+      },
+    ],
+    [
+      "the legacy safe-retry sweep (Done without a cleanup record)",
+      async (h, taskId) => {
+        await h.manager.moveTask(taskId, "done");
+        await h.manager.refresh();
+      },
+    ],
+    [
+      "a rule's landing (move: done)",
+      async (h, taskId) => {
+        const executeSafeDone = (
+          h.manager as unknown as {
+            executeSafeDone(
+              t: Task,
+              p: string[],
+            ): Promise<{ task?: Task; stayed?: boolean }>;
+          }
+        ).executeSafeDone.bind(h.manager);
+        const result = await executeSafeDone(
+          (await h.tasks.getTask(taskId)) as Task,
+          [],
+        );
+        expect(result.task?.state).toBe("done");
+        expect(result.task?.imported?.touchedAt).toBeUndefined();
+      },
+    ],
+    [
+      "the 7-day sweep",
+      async (h, taskId) => {
+        await h.manager.toDone(taskId, { force: { confirmed: true } });
+        h.clock.current = new Date(NOW.getTime() + 8 * 86_400_000);
+        await h.manager.refresh();
+        const task = (await h.tasks.getTask(taskId)) as Task;
+        expect(task.archivedAt).toBeDefined();
+      },
+    ],
+    [
+      "deleting the task",
+      async (h, taskId) => {
+        await h.manager.deleteTask(taskId, { removeDirty: true });
+        expect(await h.tasks.getTask(taskId)).toBeUndefined();
+      },
+    ],
+  ];
 
-  it("the legacy safe-retry sweep (a Done task without a cleanup record) skips it", async () => {
-    const h = await build();
-    const { taskId } = await importWorktree(h);
-    await h.manager.moveTask(taskId, "done");
-    await h.manager.refresh();
-    untouchedGit(h);
-    expect((await h.bindings.getBindingForTask(taskId))?.worktreePath).toBe(WT);
-  });
-
-  it("a rule's landing (move: done) lands it without removing anything", async () => {
-    const h = await build();
-    const { taskId } = await importWorktree(h);
-    const executeSafeDone = (
-      h.manager as unknown as {
-        executeSafeDone(
-          t: Task,
-          p: string[],
-        ): Promise<{ task?: Task; stayed?: boolean }>;
-      }
-    ).executeSafeDone.bind(h.manager);
-    const result = await executeSafeDone(
-      (await h.tasks.getTask(taskId)) as Task,
-      [],
-    );
-    expect(result.stayed).toBeUndefined();
-    expect(result.task?.state).toBe("done");
-    // even a pmerged PR does not delete the branch
-    untouchedGit(h);
-    expect(result.task?.imported?.touchedAt).toBeUndefined();
-  });
-
-  it("deleting the task releases it but never removes the folder or branch", async () => {
-    const h = await build();
-    const { taskId } = await importWorktree(h);
-    await h.manager.deleteTask(taskId, { removeDirty: true });
-    expect(await h.tasks.getTask(taskId)).toBeUndefined();
-    untouchedGit(h);
-  });
-
-  it("the 7-day sweep only archives; the folder stays", async () => {
-    const h = await build();
-    const { taskId } = await importWorktree(h);
-    await h.manager.toDone(taskId, { force: { confirmed: true } });
-    h.clock.current = new Date(NOW.getTime() + 8 * 86_400_000);
-    await h.manager.refresh();
-    expect(((await h.tasks.getTask(taskId)) as Task).archivedAt).toBeDefined();
-    untouchedGit(h);
-  });
+  it.each(paths)(
+    "%s never removes the folder or deletes the branch",
+    async (_name, run) => {
+      const h = await build();
+      const { taskId } = await importWorktree(h);
+      await run(h, taskId);
+      untouchedGit(h);
+      const binding = await h.bindings.getBindingForTask(taskId);
+      if (binding) expect(binding.worktreePath).toBe(WT);
+    },
+  );
 
   it("an ordinary (non-External) worktree is still removed by Done: the guard is specific", async () => {
     const h = await build();

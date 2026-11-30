@@ -1,27 +1,14 @@
 // Text shaping for the import tools (docs/import.md "CLI / MCP"). Pure: the
-// catalog handlers fetch from the core commands, these functions only turn
-// the contract types into the text an agent or a terminal reads. No import
-// rules live here; "dry run" only restates what the listing already says.
+// catalog handlers call the core commands; these only turn the contract
+// types into the text an agent or a terminal reads.
 
 import type {
-  ImportBlockReason,
   ImportCandidate,
   ImportCandidateListing,
-  ImportCandidateSession,
-  ImportHiddenReason,
-  ImportItemSelection,
   ImportItemsResult,
   ImportSkipReason,
-  ImportTitleSource,
   UndoImportResult,
 } from "../contracts/import.js";
-
-const HIDDEN_LABEL: Record<ImportHiddenReason, string> = {
-  tiny: "tiny",
-  "folder-missing": "folder missing",
-  "not-a-project": "not a project",
-  "harbormaster-leftover": "Harbormaster leftover",
-};
 
 const SKIP_LABEL: Record<ImportSkipReason, string> = {
   running: "running elsewhere",
@@ -32,271 +19,108 @@ const SKIP_LABEL: Record<ImportSkipReason, string> = {
   error: "error",
 };
 
-/** How long ago `iso` was relative to `now` ("today", "3d ago", "2mo ago"). */
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+/** Days since `iso` at `now` ("today", "3d ago"). */
 export function formatAge(iso: string, now: string): string {
-  const ms = Date.parse(now) - Date.parse(iso);
-  if (!Number.isFinite(ms) || ms < 0) return "just now";
-  const hours = Math.floor(ms / 3_600_000);
-  if (hours < 1) return "just now";
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 60) return `${days}d ago`;
-  return `${Math.floor(days / 30)}mo ago`;
-}
-
-function sourceLabel(
-  listing: Pick<ImportCandidateListing, "sources">,
-  id: string,
-): string {
-  return listing.sources.find((source) => source.id === id)?.label ?? id;
-}
-
-function titleHint(
-  listing: Pick<ImportCandidateListing, "sources">,
-  candidate: ImportCandidate,
-): string {
-  const defaultSession = candidate.sessions.find(
-    (session) => session.sessionId === candidate.defaultSessionId,
-  );
-  const hints: Record<ImportTitleSource, string> = {
-    herdr: "herdr workspace name",
-    "pull-request": "PR title",
-    session: `${defaultSession ? sourceLabel(listing, defaultSession.harness) : "agent"} session title`,
-    branch: "branch",
-    folder: "folder name",
-  };
-  return `(from ${hints[candidate.titleSource]})`;
-}
-
-function runningSession(
-  candidate: ImportCandidate,
-): ImportCandidateSession | undefined {
-  const picked = candidate.sessions.find(
-    (session) => session.sessionId === candidate.defaultSessionId,
-  );
-  return picked?.running
-    ? picked
-    : candidate.sessions.find((session) => session.running);
-}
-
-function canFork(candidate: ImportCandidate): boolean {
-  return candidate.sessions.some((session) => session.canFork);
-}
-
-function blockedLine(candidate: ImportCandidate): string | undefined {
-  const reason: ImportBlockReason | undefined = candidate.blocked;
-  if (reason === "on-board") {
-    return `already in Harbormaster${candidate.onBoardTaskId ? ` (task ${candidate.onBoardTaskId})` : ""}`;
-  }
-  if (reason === "running") {
-    const running = runningSession(candidate)?.running;
-    const message = running?.message ?? "running elsewhere";
-    return `${message} ${
-      canFork(candidate)
-        ? `Fork is possible: import it with --fork ${candidate.id}.`
-        : "This agent cannot fork: close it there and list again."
-    }`;
-  }
-  return undefined;
-}
-
-function prLabel(candidate: ImportCandidate): string | undefined {
-  const pr = candidate.pullRequest;
-  if (!pr) return undefined;
-  return `PR #${pr.number}${pr.state === "merged" || pr.state === "closed" ? ` ${pr.state}` : ""}`;
+  const days = Math.floor((Date.parse(now) - Date.parse(iso)) / 86_400_000);
+  return Number.isFinite(days) && days > 0 ? `${days}d ago` : "today";
 }
 
 function candidateLines(
-  listing: ImportCandidateListing,
   candidate: ImportCandidate,
+  scannedAt: string,
 ): string[] {
-  const marker = candidate.blocked
-    ? "[-]"
-    : candidate.preselected
-      ? "[x]"
-      : "[ ]";
+  const marker = candidate.blocked ? "-" : candidate.preselected ? "x" : " ";
+  const pr = candidate.pullRequest;
   const details = [
     candidate.kind,
-    candidate.branch ? `branch ${candidate.branch}` : undefined,
-    prLabel(candidate),
-    `last active ${formatAge(candidate.lastActiveAt, listing.scannedAt)}`,
+    candidate.branch,
+    pr ? `PR #${pr.number} ${pr.state}` : undefined,
+    formatAge(candidate.lastActiveAt, scannedAt),
     candidate.sessions.length > 1
-      ? `+${candidate.sessions.length - 1} other session${candidate.sessions.length === 2 ? "" : "s"}`
+      ? `+${candidate.sessions.length - 1} other sessions`
       : undefined,
-  ].filter((part): part is string => part !== undefined);
+    candidate.hidden ? `hidden: ${candidate.hidden}` : undefined,
+  ].filter(Boolean);
   const lines = [
-    `  ${marker} ${candidate.id}  ${candidate.title} ${titleHint(listing, candidate)}`,
+    `  [${marker}] ${candidate.id}  ${candidate.title} (from ${candidate.titleSource})`,
     `        ${details.join(" · ")}`,
   ];
-  const blocked = blockedLine(candidate);
-  if (blocked) lines.push(`        blocked: ${blocked}`);
-  if (candidate.hidden) {
-    lines.push(`        hidden: ${HIDDEN_LABEL[candidate.hidden]}`);
+  if (candidate.blocked === "on-board") {
+    lines.push(
+      `        already in Harbormaster (task ${candidate.onBoardTaskId})`,
+    );
+  } else if (candidate.blocked === "running") {
+    const session =
+      candidate.sessions.find(
+        (s) => s.sessionId === candidate.defaultSessionId,
+      ) ?? candidate.sessions[0];
+    lines.push(
+      `        ${session?.running?.message ?? "running elsewhere"}${session?.canFork ? ` (fork: --fork ${candidate.id})` : ""}`,
+    );
   }
   return lines;
 }
 
-export interface ImportListFormatOptions {
-  includeHidden?: boolean;
-}
-
-/** `import_list` text: groups by repository, newest first, blocked/hidden reasons, footnotes. */
+/** `import_list` text: groups by repository, newest first; hidden items only with `includeHidden`. */
 export function formatImportListText(
   listing: ImportCandidateListing,
-  options: ImportListFormatOptions = {},
+  options: { includeHidden?: boolean } = {},
 ): string {
   const lines: string[] = [];
-  const hiddenCounts = new Map<ImportHiddenReason, number>();
-  let shown = 0;
+  let hidden = 0;
   for (const group of listing.groups) {
-    const visible = group.candidates.filter((candidate) => {
-      if (!candidate.hidden || options.includeHidden) return true;
-      hiddenCounts.set(
-        candidate.hidden,
-        (hiddenCounts.get(candidate.hidden) ?? 0) + 1,
-      );
-      return false;
-    });
+    const visible = group.candidates.filter(
+      (candidate) => options.includeHidden || !candidate.hidden,
+    );
+    hidden += group.candidates.length - visible.length;
     if (visible.length === 0) continue;
-    shown += visible.length;
-    if (lines.length > 0) lines.push("");
     lines.push(`${group.label} (${visible.length})`);
     for (const candidate of visible) {
-      lines.push(...candidateLines(listing, candidate));
+      lines.push(...candidateLines(candidate, listing.scannedAt));
     }
   }
-  if (shown === 0) lines.push("No importable work found.");
-  else {
-    lines.push(
-      "",
-      "[x] pre-ticked (--preselected picks these), [ ] selectable, [-] blocked.",
-    );
-  }
-  const hiddenTotal = [...hiddenCounts.values()].reduce((a, b) => a + b, 0);
-  if (hiddenTotal > 0) {
-    const parts = [...hiddenCounts].map(
-      ([reason, count]) => `${HIDDEN_LABEL[reason]} ${count}`,
-    );
-    lines.push(`${hiddenTotal} hidden: ${parts.join(", ")} (--hidden to show)`);
-  }
+  if (lines.length === 0) lines.push("No importable work found.");
+  else lines.push("[x] pre-ticked (--preselected), [-] blocked.");
+  if (hidden > 0) lines.push(`${hidden} hidden (--hidden to show).`);
   for (const source of listing.sources) {
-    if (source.error) {
-      lines.push(
-        `Note: ${source.label} could not be fully read: ${source.error}`,
-      );
-    }
+    if (source.error) lines.push(`Note: ${source.label}: ${source.error}`);
   }
   return lines.join("\n");
 }
 
-/** A selection that `apply` resolved, with the candidate it came from. */
-export interface ResolvedImportSelection {
-  selection: ImportItemSelection;
-  candidate: ImportCandidate;
-}
-
-function sessionOf(
-  candidate: ImportCandidate,
-  sessionId: string,
-): ImportCandidateSession | undefined {
-  return candidate.sessions.find((session) => session.sessionId === sessionId);
-}
-
-/** What `--dry-run` prints: what would be created and what would be left out (no import happens). */
-export function formatImportDryRunText(
-  listing: ImportCandidateListing,
-  resolved: readonly ResolvedImportSelection[],
-): string {
-  const lines: string[] = [];
-  const create = resolved.filter(({ candidate }) => !candidate.blocked);
-  const forkable = (r: ResolvedImportSelection): boolean =>
-    sessionOf(r.candidate, r.selection.sessionId)?.canFork ?? false;
-  const wouldSkip = resolved.filter(
-    (r) =>
-      r.candidate.blocked === "on-board" ||
-      (r.candidate.blocked === "running" && !(r.selection.fork && forkable(r))),
-  );
-  const creating = create.filter((r) => !wouldSkip.includes(r));
-  const forkRunning = resolved.filter(
-    (r) => r.candidate.blocked === "running" && r.selection.fork && forkable(r),
-  );
-  const all = [...creating, ...forkRunning];
-  lines.push(
-    `Dry run: would import ${all.length} task${all.length === 1 ? "" : "s"}.`,
-  );
-  for (const { candidate, selection } of all) {
-    const session = sessionOf(candidate, selection.sessionId);
-    const harness = session ? sourceLabel(listing, session.harness) : "agent";
-    lines.push(
-      `  + ${candidate.id}  ${selection.title} (${candidate.kind}, ${harness}${selection.fork ? ", fork of the session" : ""})`,
-    );
-  }
-  if (wouldSkip.length > 0) {
-    lines.push("Would be left out:");
-    for (const { candidate } of wouldSkip) {
-      lines.push(
-        `  - ${candidate.id}  ${candidate.title}: ${blockedLine(candidate)}`,
-      );
-    }
-  }
-  lines.push("Nothing was imported (--dry-run).");
-  return lines.join("\n");
-}
-
-function formatLeftOut(
-  leftOut: Partial<Record<ImportSkipReason, number>>,
-): string | undefined {
-  const parts = (Object.entries(leftOut) as [ImportSkipReason, number][])
-    .filter(([, count]) => count > 0)
-    .map(([reason, count]) => `${SKIP_LABEL[reason]}: ${count}`);
-  return parts.length > 0 ? parts.join(", ") : undefined;
-}
-
-/** `import_apply` result text. `titles` maps candidate id → the title that was sent. */
-export function formatImportResultText(
-  result: ImportItemsResult,
-  titles: ReadonlyMap<string, string>,
-): string {
-  const lines: string[] = [];
-  const n = result.imported.length;
-  lines.push(`Imported ${n} task${n === 1 ? "" : "s"}.`);
+/** `import_apply` result text. */
+export function formatImportResultText(result: ImportItemsResult): string {
+  const lines = [`Imported ${plural(result.imported.length, "task")}.`];
   for (const item of result.imported) {
+    lines.push(`  + ${item.candidateId} → task ${item.taskId}`);
+  }
+  for (const item of result.skipped) {
     lines.push(
-      `  + ${titles.get(item.candidateId) ?? item.candidateId} → task ${item.taskId}`,
+      `  - ${item.candidateId}: ${SKIP_LABEL[item.reason]}${item.detail ? ` (${item.detail})` : ""}`,
     );
   }
-  if (result.skipped.length > 0) {
-    lines.push(`Skipped ${result.skipped.length}:`);
-    for (const item of result.skipped) {
-      lines.push(
-        `  - ${titles.get(item.candidateId) ?? item.candidateId} (${item.candidateId}): ${SKIP_LABEL[item.reason]}${item.detail ? `: ${item.detail}` : ""}`,
-      );
-    }
-  }
-  const leftOut = formatLeftOut(result.leftOut);
-  if (leftOut) lines.push(`Left out: ${leftOut}.`);
+  const leftOut = Object.entries(result.leftOut)
+    .filter(([, count]) => (count ?? 0) > 0)
+    .map(
+      ([reason, count]) =>
+        `${SKIP_LABEL[reason as ImportSkipReason]}: ${count}`,
+    );
+  if (leftOut.length > 0) lines.push(`Left out: ${leftOut.join(", ")}.`);
   if (result.batchId) {
-    lines.push(
-      `Batch: ${result.batchId}`,
-      `Undo with: harbormaster import undo ${result.batchId}`,
-    );
+    lines.push(`Undo with: harbormaster import undo ${result.batchId}`);
   }
   return lines.join("\n");
 }
 
-/** `import_undo` result text: removed and kept tasks. */
+/** `import_undo` result text. */
 export function formatUndoImportText(result: UndoImportResult): string {
-  const lines = [
-    `Undid import ${result.batchId}: removed ${result.removed.length} task${result.removed.length === 1 ? "" : "s"}.`,
-  ];
-  for (const id of result.removed) lines.push(`  - removed task ${id}`);
-  if (result.kept.length > 0) {
+  const lines = [`Removed ${plural(result.removed.length, "task")}.`];
+  for (const task of result.kept) {
     lines.push(
-      `Kept ${result.kept.length} (opened or changed since the import):`,
+      `  kept ${task.taskId} (opened or changed since): ${task.title}`,
     );
-    for (const task of result.kept) {
-      lines.push(`  = kept task ${task.taskId}: ${task.title}`);
-    }
   }
   if (result.removed.length === 0 && result.kept.length === 0) {
     lines.push("Nothing to undo (already undone, or an unknown batch).");

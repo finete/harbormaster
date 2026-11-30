@@ -95,50 +95,38 @@ describe("merging per folder", () => {
     expect(candidate.branch).toBe("feature/add-login");
   });
 
-  it("an orchestrator record joins on cwd and gives the workspace title (I7)", () => {
-    const record: ImportOrchestratorRecord = {
+  it("an orchestrator record joins on cwd or on a session id and gives the workspace title (I7); alone it makes no candidate", () => {
+    const record = (
+      over: Partial<ImportOrchestratorRecord>,
+    ): ImportOrchestratorRecord => ({
       source: "herdr",
       orchestratorSession: "default",
       workspaceName: "Login rework",
       cwd: "/code/app-wt",
       sessions: [],
       running: false,
-    };
-    const candidate = only(
+      ...over,
+    });
+    const byCwd = only(
       run({
         sessions: [session({ title: "A session" })],
-        orchestrations: [record],
+        orchestrations: [record({})],
       }),
     );
-    expect(candidate).toMatchObject({
+    expect(byCwd).toMatchObject({
       title: "Login rework",
       titleSource: "herdr",
     });
-    expect(candidate.sources).toContain("herdr");
-  });
-
-  it("an orchestrator record joins on a session id even when its cwd differs", () => {
-    const record: ImportOrchestratorRecord = {
-      source: "herdr",
-      orchestratorSession: "default",
-      workspaceName: "Elsewhere",
+    expect(byCwd.sources).toContain("herdr");
+    const bySession = record({
       cwd: "/somewhere/else",
       sessions: [{ agent: "claude", harness: "claude-code", sessionId: "s1" }],
-      running: false,
-    };
-    const groups = run({ sessions: [session()], orchestrations: [record] });
-    expect(only(groups).titleSource).toBe("herdr");
-  });
-
-  it("an orchestrator record alone (no sessions) makes no candidate", () => {
-    const record: ImportOrchestratorRecord = {
-      source: "herdr",
-      orchestratorSession: "default",
-      cwd: "/x",
-      sessions: [],
-      running: false,
-    };
-    expect(run({ orchestrations: [record] })).toEqual([]);
+    });
+    expect(
+      only(run({ sessions: [session()], orchestrations: [bySession] }))
+        .titleSource,
+    ).toBe("herdr");
+    expect(run({ orchestrations: [record({ cwd: "/x" })] })).toEqual([]);
   });
 });
 
@@ -199,55 +187,34 @@ describe("titles (I7)", () => {
 });
 
 describe("dedupe against the board", () => {
-  it("a worktree already held by a task (any state, archived included) is on-board and not selectable", () => {
-    const candidate = only(
-      run({
-        sessions: [session()],
-        board: {
-          folders: new Map([["/code/app-wt", "task-1"]]),
-          sessionIds: new Map(),
-          sessionPaths: new Map(),
-        },
-      }),
-    );
-    expect(candidate).toMatchObject({
-      blocked: "on-board",
-      onBoardTaskId: "task-1",
-      preselected: false,
-    });
-  });
-
-  it("matches on session id and on session path too", () => {
-    const byId = only(
-      run({
-        sessions: [session()],
-        board: {
-          folders: new Map(),
-          sessionIds: new Map([["s1", "t2"]]),
-          sessionPaths: new Map(),
-        },
-      }),
-    );
-    expect(byId.onBoardTaskId).toBe("t2");
-    const byPath = only(
-      run({
-        sessions: [session()],
-        board: {
-          folders: new Map(),
-          sessionIds: new Map(),
-          sessionPaths: new Map([["/store/s1.jsonl", "t3"]]),
-        },
-      }),
-    );
-    expect(byPath.onBoardTaskId).toBe("t3");
+  it("a folder, session id or session path a task already holds (archived included) is on-board and not selectable", () => {
+    const empty = {
+      folders: new Map(),
+      sessionIds: new Map(),
+      sessionPaths: new Map(),
+    };
+    for (const [key, value] of [
+      ["folders", "/code/app-wt"],
+      ["sessionIds", "s1"],
+      ["sessionPaths", "/store/s1.jsonl"],
+    ] as const) {
+      const candidate = only(
+        run({
+          sessions: [session()],
+          board: { ...empty, [key]: new Map([[value, `t-${key}`]]) },
+        }),
+      );
+      expect(candidate).toMatchObject({
+        blocked: "on-board",
+        onBoardTaskId: `t-${key}`,
+        preselected: false,
+      });
+    }
   });
 });
 
 describe("hidden reasons and preselect (I5, I6)", () => {
-  it("tiny: every session under 3 prompts", () => {
-    expect(only(run({ sessions: [session({ userPrompts: 2 })] })).hidden).toBe(
-      "tiny",
-    );
+  it("tiny: every session under 3 prompts; a hidden item stays selectable but unticked, and tiny beats missing", () => {
     expect(
       only(
         run({
@@ -258,6 +225,14 @@ describe("hidden reasons and preselect (I5, I6)", () => {
         }),
       ).hidden,
     ).toBeUndefined();
+    const candidate = only(
+      run({
+        sessions: [session({ userPrompts: 1 })],
+        facts: () => ({ ...WORKTREE, exists: false }),
+      }),
+    );
+    expect(candidate).toMatchObject({ hidden: "tiny", preselected: false });
+    expect(candidate.blocked).toBeUndefined();
   });
   it("folder-missing, not-a-project, harbormaster-leftover", () => {
     expect(
@@ -294,16 +269,6 @@ describe("hidden reasons and preselect (I5, I6)", () => {
       }),
     );
     expect(held.hidden).toBeUndefined();
-  });
-  it("a hidden item stays selectable but is not preselected; tiny beats missing", () => {
-    const candidate = only(
-      run({
-        sessions: [session({ userPrompts: 1 })],
-        facts: () => ({ ...WORKTREE, exists: false }),
-      }),
-    );
-    expect(candidate).toMatchObject({ hidden: "tiny", preselected: false });
-    expect(candidate.blocked).toBeUndefined();
   });
   it("30-day window and `includeOlder`; 7-day preselect", () => {
     const sessions = [session({ lastActiveAt: daysAgo(40) })];
@@ -368,57 +333,32 @@ describe("running elsewhere (I3, I13)", () => {
     expect(candidate.blocked).toBeUndefined();
   });
 
-  it("Pi / Codex / Cursor are conservative: EVERY session of that harness in the folder is running", () => {
-    for (const harness of ["pi", "codex", "cursor"]) {
+  it("without a published session id (Pi, Codex, Cursor, a Claude without its registry) EVERY session of that harness in the folder is running; other folders are untouched", () => {
+    for (const harness of ["pi", "codex", "cursor", "claude-code"]) {
+      const other = harness === "claude-code" ? "pi" : "claude-code";
       const candidate = only(
         run({
           sessions: [
             session({ harness, sessionId: "a" }),
             session({ harness, sessionId: "b", lastActiveAt: daysAgo(4) }),
             session({
-              harness: "claude-code",
+              harness: other,
               sessionId: "c",
               lastActiveAt: daysAgo(2),
             }),
           ],
-          running: [proc({ harness })],
+          running: [
+            proc({ harness }),
+            proc({ harness: other, cwd: "/code/other" }),
+          ],
         }),
       );
-      const marked = candidate.sessions
-        .filter((s) => s.running)
-        .map((s) => s.sessionId)
-        .sort();
-      expect(marked).toEqual(["a", "b"]);
       expect(
-        candidate.sessions.find((s) => s.sessionId === "a")?.running?.precision,
-      ).toBe("folder");
+        candidate.sessions.filter((s) => s.running).map((s) => s.sessionId),
+      ).toEqual(["a", "b"]);
+      expect(candidate.sessions[0]?.running?.precision).toBe("folder");
       expect(candidate.blocked).toBe("running");
     }
-  });
-
-  it("a Claude process without a session id is folder-level for every Claude session there", () => {
-    const candidate = only(
-      run({
-        sessions: [
-          session({ sessionId: "a" }),
-          session({ sessionId: "b", lastActiveAt: daysAgo(2) }),
-        ],
-        running: [proc({ harness: "claude-code" })],
-      }),
-    );
-    expect(
-      candidate.sessions.every((s) => s.running?.precision === "folder"),
-    ).toBe(true);
-  });
-
-  it("a process in another folder marks nothing", () => {
-    const candidate = only(
-      run({
-        sessions: [session({ harness: "pi" })],
-        running: [proc({ cwd: "/code/other" })],
-      }),
-    );
-    expect(candidate.blocked).toBeUndefined();
   });
 
   it("herdr says running: a ref with the session id is session-exact, a bare agent is folder-level; herdr names the place", () => {
