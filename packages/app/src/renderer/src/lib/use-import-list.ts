@@ -97,18 +97,20 @@ export function useImportList(enabled = true): ImportListModel {
   }, []);
 
   const started = useRef(false);
+  // The first listing; later ones are explicit verbs. The cleanup drops an
+  // answer that arrives after unmount AND re-arms the start: React's
+  // StrictMode (dev) mounts, cleans up and mounts again, and the second
+  // mount must list again or the spinner never stops.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the first listing only; later ones are explicit verbs.
   useEffect(() => {
     if (!enabled || started.current) return;
     started.current = true;
     void load(false);
-  }, [enabled]);
-  useEffect(
-    () => () => {
+    return () => {
+      started.current = false;
       request.current += 1;
-    },
-    [],
-  );
+    };
+  }, [enabled]);
 
   const count = useMemo(
     () => selectedCount(listing, choices),
