@@ -89,14 +89,6 @@ export function sidebarRows(
 }
 
 /**
- * Imported tasks the rail lists before they were ever opened (docs/import.md
- * "UI"): imported, untouched (`imported.touchedAt` unset: never opened or
- * changed), not Done or archived, not already open, not dismissed from
- * the rail.
- * Derived from core's task data, so it survives a restart without starting
- * anything, and an undone import's rows simply disappear.
- */
-/**
  * The dismissed set after taking `taskId` off the rail: only ids that could
  * still show are kept (opened, undone, Done or archived ones never come
  * back), so the stored set never grows.
@@ -111,6 +103,14 @@ export function nextDismissedImported(
   return new Set([...current, taskId].filter((id) => eligible.has(id)));
 }
 
+/**
+ * Imported tasks the rail lists before they were ever opened (docs/import.md
+ * "UI"): imported, untouched (`imported.touchedAt` unset: never opened or
+ * changed), not Done or archived, not already open, not dismissed from
+ * the rail.
+ * Derived from core's task data, so it survives a restart without starting
+ * anything, and an undone import's rows simply disappear.
+ */
 export function importedNotStartedIds(
   columns: BoardColumn[],
   openedTaskIds: ReadonlySet<string>,
