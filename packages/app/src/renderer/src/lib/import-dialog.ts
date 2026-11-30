@@ -39,11 +39,6 @@ export function announceImported(taskIds: readonly string[]): void {
   for (const listener of importedListeners) listener(ids);
 }
 
-/** Whether an announcement is waiting for the app (the wizard skips its composer then). */
-export function hasPendingImported(): boolean {
-  return pendingImported !== undefined;
-}
-
 export function subscribeImported(
   listener: (taskIds: string[]) => void,
 ): () => void {

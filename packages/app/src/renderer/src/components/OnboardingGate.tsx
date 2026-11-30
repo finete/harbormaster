@@ -9,7 +9,7 @@
 import type { JSX } from "react";
 import { useEffect, useState } from "react";
 import { App, type ComposerRequest } from "../App";
-import { hasPendingImported } from "../lib/import-dialog";
+import { announceImported } from "../lib/import-dialog";
 import { Onboarding, type OnboardingResult } from "./Onboarding";
 
 type Phase = "checking" | "wizard" | "app";
@@ -37,10 +37,13 @@ export function OnboardingGate(): JSX.Element {
     };
   }, []);
 
-  const finish = (result: OnboardingResult): void => {
-    // Work just came in: the app opens on the board showing it, not on an
-    // empty New task composer.
-    if (!hasPendingImported()) {
+  const finish = (result: OnboardingResult, imported: string[] = []): void => {
+    if (imported.length > 0) {
+      // Work just came in: the app shows it on the board, highlighted, not an
+      // empty New task composer. Announced only now, so the highlight is seen
+      // (held until the app mounts on first run, at once over a running app).
+      announceImported(imported);
+    } else {
       setComposerRequest((previous) => ({
         id: (previous?.id ?? 0) + 1,
         ...result,
@@ -65,7 +68,10 @@ export function OnboardingGate(): JSX.Element {
         <Onboarding
           closable={phase === "app"}
           onFinish={finish}
-          onClose={() => setOverlay(false)}
+          onClose={(imported = []) => {
+            setOverlay(false);
+            if (imported.length > 0) announceImported(imported);
+          }}
         />
       )}
     </>

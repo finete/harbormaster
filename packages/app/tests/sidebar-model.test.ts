@@ -8,6 +8,7 @@ import {
   importedNotStartedIds,
   matchesQuery,
   nestChildrenUnderParents,
+  nextDismissedImported,
   partitionPinned,
   pullRequestUrl,
   relativeTime,
@@ -530,6 +531,28 @@ describe("imported tasks before their first open (docs/import.md UI)", () => {
       ["plain", false],
       ["fresh", true],
     ]);
+    // a Done imported task (a rule landed its merged PR) is not waiting to start
+    const withDone: BoardColumn[] = [
+      ...columns,
+      {
+        state: "done",
+        title: "Done",
+        groups: [{ id: "d", tasks: [imported("landed", { state: "done" })] }],
+      },
+    ];
+    expect([...importedNotStartedIds(withDone, opened, new Set())]).toEqual([
+      "fresh",
+      "dismissed",
+    ]);
+    // the stored dismissed set keeps only ids that could still show
+    expect([
+      ...nextDismissedImported(
+        new Set(["opened", "landed", "gone", "dismissed"]),
+        "fresh",
+        withDone,
+        opened,
+      ),
+    ]).toEqual(["dismissed", "fresh"]);
     // once opened it is an ordinary row (never listed twice)
     const later = sidebarRows(columns, {}, new Set(["fresh"]), ids);
     expect(later.map((r) => [r.task.id, r.notStarted ?? false])).toEqual([

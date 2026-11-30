@@ -440,9 +440,34 @@ test("fresh state dir: the six-screen wizard sets everything up, Start opens the
       second.window.getByTestId("setup-check-running-repos"),
     ).toContainText("probing remotes (up to 20 s)");
     await expect(pi).toHaveAttribute("data-status", "warn");
+    // Back to the import step (re-entering it lists again), import the
+    // recorded session over the running app, then close the wizard: the
+    // app shows it on the board, highlighted, and on the rail as not
+    // started; no New task composer.
+    await second.window.getByTestId("onboarding-back").click();
+    await expect(second.window.getByTestId("onboarding")).toHaveAttribute(
+      "data-step",
+      "import",
+    );
+    await expect(second.window.getByTestId("onboarding-next")).toHaveText(
+      /Import 1 task/,
+    );
+    await second.window.getByTestId("onboarding-next").click();
+    await expect(second.window.getByTestId("onboarding")).toHaveAttribute(
+      "data-step",
+      "concepts",
+    );
     await second.window.getByTestId("onboarding-close").click();
     await expect(second.window.getByTestId("onboarding")).toHaveCount(0);
-    await expect(second.window.getByTestId("workspace-view")).toBeVisible();
+    await expect(
+      second.window.locator('[data-highlighted="true"]'),
+    ).toHaveCount(1);
+    await expect(
+      second.window
+        .getByTestId("sidebar")
+        .getByTestId("sidebar-row-not-started"),
+    ).toHaveCount(1);
+    await expect(second.window.getByTestId("new-task-composer")).toHaveCount(0);
   } finally {
     await second.app.close().catch(() => {});
   }

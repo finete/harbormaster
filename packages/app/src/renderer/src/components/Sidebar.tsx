@@ -115,6 +115,7 @@ import {
   importedNotStartedIds,
   matchesQuery,
   nestChildrenUnderParents,
+  nextDismissedImported,
   partitionPinned,
   pullRequestUrl,
   repoLabel,
@@ -584,12 +585,17 @@ export function Sidebar({
         return;
       }
       setDismissedImported((current) => {
-        const next = new Set(current).add(taskId);
+        const next = nextDismissedImported(
+          current,
+          taskId,
+          columns,
+          openedTaskIds,
+        );
         store(DISMISSED_IMPORTED_KEY, JSON.stringify([...next]));
         return next;
       });
     },
-    [notStartedIds, onCloseTask],
+    [notStartedIds, onCloseTask, columns, openedTaskIds],
   );
   const rows = useMemo(
     () => sidebarRows(columns, presence, openedTaskIds, notStartedIds),

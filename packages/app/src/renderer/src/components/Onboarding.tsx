@@ -35,7 +35,6 @@ import type {
   OnboardingState,
 } from "../../../preload/api";
 import { DEFAULT_HARNESS_ID, loadHarnessDescriptors } from "../lib/harnesses";
-import { announceImported } from "../lib/import-dialog";
 import { importButtonLabel } from "../lib/import-list";
 import type { DraftPrefill } from "../lib/new-task-draft";
 import {
@@ -108,8 +107,10 @@ export type OnboardingResult = DraftPrefill;
 interface OnboardingProps {
   /** Shown from the menu over a running app: offers a close button (and Esc on step 1). */
   closable: boolean;
-  onFinish(result: OnboardingResult): void;
-  onClose(): void;
+  /** `imported`: task ids the import step brought in (the app then shows them on the board instead of a composer). */
+  onFinish(result: OnboardingResult, imported?: string[]): void;
+  /** `imported`: as for `onFinish` (an import step done before closing). */
+  onClose(imported?: string[]): void;
 }
 
 function errorText(error: unknown): string {
@@ -1129,6 +1130,7 @@ export function Onboarding({
   };
 
   const importModel = useImportList(stepId(step) === "import");
+  const importedIds = useRef<string[]>([]);
   const importModelRef = useRef(importModel);
   importModelRef.current = importModel;
 
@@ -1143,16 +1145,19 @@ export function Onboarding({
           importModelRef.current.refresh();
           throw new Error("Nothing could be imported: check the list again");
         }
-        // The app opens on the board with them highlighted (lib/import-dialog.ts).
-        if (result)
-          announceImported(result.imported.map((entry) => entry.taskId));
+        // Announced when the wizard finishes (OnboardingGate), never behind it.
+        if (result) {
+          importedIds.current.push(
+            ...result.imported.map((entry) => entry.taskId),
+          );
+        }
       }
       if (step < STEP_COUNT - 1) {
         setStep(step + 1);
         return;
       }
       await api.complete();
-      onFinish(preselect ? { where: preselect } : {});
+      onFinish(preselect ? { where: preselect } : {}, importedIds.current);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -1222,10 +1227,11 @@ export function Onboarding({
 
   // Keyboard: one window-level listener (capture, so it sees keys even
   // when focus fell to <body>) reading the latest render through a ref.
+  const close = (): void => onClose(importedIds.current);
   const keys = useRef({
     next,
     goTo,
-    onClose,
+    onClose: close,
     step,
     closable,
     scanning: false,
@@ -1234,7 +1240,7 @@ export function Onboarding({
   keys.current = {
     next,
     goTo,
-    onClose,
+    onClose: close,
     step,
     closable,
     scanning,
@@ -1479,7 +1485,7 @@ export function Onboarding({
             className="absolute right-2 top-2 w-7 p-0"
             data-testid="onboarding-close"
             title="Close (Esc)"
-            onClick={onClose}
+            onClick={close}
           >
             <X className="h-4 w-4" />
           </Button>

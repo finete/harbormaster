@@ -205,7 +205,9 @@ batched per repository and bounded in concurrency.
   board with the new cards highlighted (the wizard skips its New task
   composer then), and the sidebar rail lists every imported task that was
   never opened as a **not started** row (derived from the task data:
-  imported, untouched, not archived). No agent runs until the row (or the
+  imported, untouched, not Done, not archived). The wizard announces its
+  imports when it finishes or is closed, so a re-run from Settings shows
+  them too. No agent runs until the row (or the
   card) is clicked, which opens it like any task; a row's × only takes it
   off the rail; keyboard cycling skips such rows; a restart starts nothing;
   Undo import's removed tasks drop off.

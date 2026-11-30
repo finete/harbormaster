@@ -61,6 +61,8 @@ export function useImportList(enabled = true): ImportListModel {
   const [error, setError] = useState<string>();
   const [choices, setChoices] = useState<ImportChoices>(EMPTY_CHOICES);
   const [includeOlder, setIncludeOlderState] = useState(false);
+  const includeOlderRef = useRef(includeOlder);
+  includeOlderRef.current = includeOlder;
   const [showHidden, setShowHidden] = useState(false);
   const [importing, setImporting] = useState(false);
   const request = useRef(0);
@@ -105,7 +107,7 @@ export function useImportList(enabled = true): ImportListModel {
   useEffect(() => {
     if (!enabled || started.current) return;
     started.current = true;
-    void load(false);
+    void load(includeOlderRef.current);
     return () => {
       started.current = false;
       request.current += 1;
