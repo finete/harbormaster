@@ -3,8 +3,8 @@
 # rewrites `version` and `sha256` here and in the tap checkout on every
 # release. Install: brew install --cask finete/tap/harbormaster
 cask "harbormaster" do
-  version "0.8.0"
-  sha256 "f60550b39134477985b21d38423f9123c8a847efb77db17fac1edf438a8b5f20"
+  version "0.9.0"
+  sha256 "32b95618dabdbace04f9486fc9d40372ce3bdfe8cb0d210fcbef9b6c0db62421"
 
   url "https://github.com/finete/harbormaster/releases/download/v#{version}/Harbormaster-#{version}-arm64-mac.zip"
   name "Harbormaster"
