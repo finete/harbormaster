@@ -21,6 +21,7 @@ import type {
   StageDefinition,
   TaskTypeDefinition,
 } from "../../contracts/stages.js";
+import { RETIRED_PHASE_NAMES } from "../../utilities/legacy-task-state.js";
 import { GENERAL_FILE_SCHEMA, TYPE_FILE_SCHEMA } from "./automations-schema.js";
 import { automationConditionView } from "./outline.js";
 
@@ -403,14 +404,6 @@ export function matchesEventType(pattern: string, type: string): boolean {
 // match and the automation would silently stop firing. The migration
 // translates the old names (translate.ts); after it, the loader rejects them
 // with a pointer to the new ones (docs/automations.md A8, never silently).
-
-/** Phase names that were column names before the rename (and the older dev/await). */
-const RETIRED_PHASE_NAMES: Record<string, string> = {
-  working: "in-progress",
-  awaiting: "waiting",
-  dev: "in-progress",
-  await: "waiting",
-};
 
 const RETIRED_CEL_REFERENCES: ReadonlyArray<{
   pattern: RegExp;

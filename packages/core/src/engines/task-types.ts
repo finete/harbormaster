@@ -14,7 +14,11 @@ import type {
   TaskTypeId,
   TaskTypeNeed,
 } from "../contracts/stages.js";
-import { DEFAULT_TASK_TYPE_ID, TASK_PHASES } from "../contracts/stages.js";
+import {
+  DEFAULT_TASK_TYPE_ID,
+  TASK_PHASE_TITLES,
+  TASK_PHASES,
+} from "../contracts/stages.js";
 
 const DEVELOPMENT_TYPE: TaskTypeDefinition = {
   id: "development",
@@ -95,6 +99,35 @@ const CHAT_TYPE: TaskTypeDefinition = {
 /** A fresh copy of the three built-in types (Development, Review, Chat), in that order. */
 export function builtinTaskTypes(): TaskTypeDefinition[] {
   return structuredClone([DEVELOPMENT_TYPE, REVIEW_TYPE, CHAT_TYPE]);
+}
+
+/**
+ * The label of a task's stage among `types`: the stage's own label; for a
+ * type that no longer loads, the phase title when the stage id is a phase id
+ * (the migration names plain stages after their phase), else the id itself.
+ */
+export function stageLabelIn(
+  types: readonly TaskTypeDefinition[],
+  typeId: TaskTypeId | undefined,
+  stageId: string,
+): string {
+  const stage = findStage(findTaskType(types, typeId), stageId);
+  if (stage) return stage.label;
+  return Object.hasOwn(TASK_PHASE_TITLES, stageId)
+    ? TASK_PHASE_TITLES[stageId as TaskPhase]
+    : stageId;
+}
+
+/** The label of a type among `types`, falling back to the built-ins, then the id. */
+export function typeLabelIn(
+  types: readonly TaskTypeDefinition[],
+  typeId: TaskTypeId,
+): string {
+  return (
+    findTaskType(types, typeId)?.label ??
+    findTaskType(builtinTaskTypes(), typeId)?.label ??
+    typeId
+  );
 }
 
 /** Short type tag on the All tasks view ("Dev", "Review", "Chat"; a user type: its label). */

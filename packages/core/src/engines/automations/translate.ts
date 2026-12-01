@@ -23,29 +23,10 @@ import {
   parseDocument,
   type YAMLMap,
 } from "yaml";
-
-/** The built-in stage a retired awaiting kind became (an addon kind keeps its id). */
-export function stageForKind(kind: string): string {
-  switch (kind) {
-    case "review":
-      return "in-review";
-    case "slack":
-      return "waiting-on-reply";
-    case "deploy":
-      return "deploying";
-    case "author-response":
-      return "waiting-on-author";
-    default:
-      return kind;
-  }
-}
-
-const PHASE_FOR_STATE: Readonly<Record<string, string>> = {
-  backlog: "backlog",
-  working: "in-progress",
-  awaiting: "waiting",
-  done: "done",
-};
+import {
+  phaseOfLegacyState,
+  stageOfLegacyKind,
+} from "../../utilities/legacy-task-state.js";
 
 /** What a retired `harbormaster.task.*Changed` event's `event.data.to/from` carry. */
 type EventDataKind = "state" | "awaitingKind";
@@ -160,8 +141,8 @@ export function translateCelExpression(
     );
   };
 
-  const phaseOf = (value: string) => PHASE_FOR_STATE[value];
-  const stageOf = (value: string) => stageForKind(value);
+  const phaseOf = (value: string) => phaseOfLegacyState(value);
+  const stageOf = (value: string) => stageOfLegacyKind(value);
 
   // task.state / facts.harbormaster.state → phase (and their literals).
   rewrite("\\btask\\s*\\.\\s*state\\b", "task.phase", phaseOf, "a state name");
@@ -473,7 +454,7 @@ function translateMove(input: YAMLMap): string[] {
       problems.push("the awaiting kind is a template; name a stage id");
       return problems;
     }
-    if (isScalar(to)) to.value = stageForKind(kind ?? "review");
+    if (isScalar(to)) to.value = stageOfLegacyKind(kind ?? "review");
     if (kindNode !== undefined) input.delete("kind");
   } else if (kindNode !== undefined) {
     problems.push(`unknown move target "${toValue}"`);

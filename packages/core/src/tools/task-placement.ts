@@ -12,6 +12,7 @@ import {
   type TaskTypeDefinition,
   type TaskTypeId,
 } from "../contracts/stages.js";
+import { stageLabelIn, typeLabelIn } from "../engines/task-types.js";
 
 /** A task's placement: ids for machines, labels for the text agents read. */
 export interface TaskPlacement {
@@ -30,13 +31,6 @@ export interface TaskPlacement {
   ending?: TaskOutcome;
 }
 
-/** Labels of the built-in types, for a task whose type files did not load. */
-const BUILTIN_TYPE_LABELS: Readonly<Record<string, string>> = {
-  development: "Development",
-  review: "Review",
-  chat: "Chat",
-};
-
 /** The fields of a `Task` a placement reads. */
 export type PlacedTask = Pick<
   Task,
@@ -54,26 +48,13 @@ export function describePlacement(
   types: readonly TaskTypeDefinition[] = [],
 ): TaskPlacement {
   const typeId = task.type ?? "development";
-  const definition = types.find((candidate) => candidate.id === typeId);
   const phase = task.phase ?? "backlog";
   const stageId = task.stage ?? phase;
-  const stageDefinition = definition?.stages.find(
-    (candidate) => candidate.id === stageId,
-  );
   return {
     type: typeId,
-    typeLabel:
-      definition?.label ??
-      (Object.hasOwn(BUILTIN_TYPE_LABELS, typeId)
-        ? BUILTIN_TYPE_LABELS[typeId]
-        : undefined) ??
-      typeId,
+    typeLabel: typeLabelIn(types, typeId),
     stageId,
-    stage:
-      stageDefinition?.label ??
-      (Object.hasOwn(TASK_PHASE_TITLES, stageId)
-        ? TASK_PHASE_TITLES[stageId as TaskPhase]
-        : stageId),
+    stage: stageLabelIn(types, typeId, stageId),
     phase,
     ...(task.environment ? { environment: task.environment.label } : {}),
     ...(phase === "done" ? { ending: task.outcome ?? "completed" } : {}),

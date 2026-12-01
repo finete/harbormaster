@@ -10,42 +10,12 @@ import type {
   DeploymentStageConfig,
   GlobalConfig,
   Task,
-  TaskState,
 } from "../../contracts/model.js";
 import type { TaskPhase } from "../../contracts/stages.js";
 
 /** The task's phase (the load-time migration fills it for every task). */
 export function taskPhaseOf(task: Task): TaskPhase {
   return task.phase;
-}
-
-/** The legacy `TaskState` of a phase (the audit log's `from.state`, written for older readers). */
-export function legacyStateOf(phase: TaskPhase): TaskState {
-  switch (phase) {
-    case "in-progress":
-      return "working";
-    case "waiting":
-      return "awaiting";
-    default:
-      return phase;
-  }
-}
-
-/** The retired awaiting kind of a waiting stage (the audit log's `from.awaitingKind`). */
-export function legacyAwaitingKindOf(stage: string): string {
-  switch (stage) {
-    case "in-review":
-    case "approved":
-      return "review";
-    case "waiting-on-reply":
-      return "slack";
-    case "deploying":
-      return "deploy";
-    case "waiting-on-author":
-      return "author-response";
-    default:
-      return stage;
-  }
 }
 
 /** The task's type id (the load-time migration fills it for every task). */

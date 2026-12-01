@@ -24,6 +24,7 @@ import type {
   TaskPhase,
   TaskTypeDefinition,
 } from "../../contracts/stages.js";
+import { RETIRED_PHASE_NAMES } from "../../utilities/legacy-task-state.js";
 import { PRODUCTION_STAGE } from "../deployment.js";
 import { isAllowedTransition } from "../task-transitions.js";
 import { activeAutomations, matchesEventType } from "./automation-files.js";
@@ -393,14 +394,6 @@ export interface MoveLookup {
   environments: readonly DeploymentStageConfig[];
 }
 
-/** The replacement names for the phase ids that were column names before the rename. */
-const RETIRED_TARGETS: Readonly<Record<string, string>> = {
-  working: "in-progress",
-  awaiting: "waiting",
-  dev: "in-progress",
-  await: "waiting",
-};
-
 /**
  * Resolve a `move` input against the task (pure; throws on bad input).
  * `to` is a stage id of the task's own type, or a phase id meaning "the
@@ -421,7 +414,7 @@ export function resolveMove(
     type.stages.find((candidate) => candidate.id === to) ??
     type.stages.find((candidate) => candidate.phase === to);
   if (!stage) {
-    const retired = RETIRED_TARGETS[to];
+    const retired = RETIRED_PHASE_NAMES[to];
     throw new Error(
       `no stage ${to} in type ${typeId}${retired ? ` (${to} is now ${retired})` : ""}`,
     );

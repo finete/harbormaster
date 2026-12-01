@@ -13,11 +13,11 @@ import {
   shippedDefaultMovers,
 } from "../src/engines/automations/legacy-defaults.js";
 import {
-  stageForKind,
   translateCelExpression,
   translatePriorityFilter,
   translateRulesYaml,
 } from "../src/engines/automations/translate.js";
+import { stageOfLegacyKind } from "../src/utilities/legacy-task-state.js";
 
 interface Loaded {
   automations: Array<{
@@ -182,7 +182,7 @@ describe("translateCelExpression", () => {
       expect(cel(`task.awaiting.kind == "${kind}"`).expression).toBe(
         `task.stage == "${stage}"`,
       );
-      expect(stageForKind(kind)).toBe(stage);
+      expect(stageOfLegacyKind(kind)).toBe(stage);
     }
     expect(cel('task.awaiting.kind in ["review", "slack"]').expression).toBe(
       'task.stage in ["in-review", "waiting-on-reply"]',

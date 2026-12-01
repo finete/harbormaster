@@ -270,6 +270,7 @@ import {
   initialStage,
   isTaskPhase,
   stageForTypeChange,
+  stageLabelIn,
   taskNeedFacts,
   unmetNeed,
 } from "../engines/task-types.js";
@@ -724,11 +725,11 @@ export class CoreManager implements CoreCommands {
 
   /** The label of the task's stage in its type (the stage id when the type no longer loads). */
   private stageLabelOf(task: Pick<Task, "type" | "stage">): string {
-    const type = findTaskType(
+    return stageLabelIn(
       this.loadedTypes ?? builtinTaskTypes(),
       task.type,
+      task.stage,
     );
-    return findStage(type, task.stage)?.label ?? task.stage;
   }
 
   /** The id of the done stage of the task's type ("done" when the type no longer loads). */

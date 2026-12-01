@@ -91,8 +91,6 @@ import {
 } from "../engines/automations/type-registry.js";
 import {
   automationConfigProblems,
-  legacyAwaitingKindOf,
-  legacyStateOf,
   repositoryViews,
   taskPhaseOf,
   taskStageOf,
@@ -104,6 +102,7 @@ import {
   builtinSources,
 } from "../engines/sources/index.js";
 import { UuidGenerator } from "../utilities/defaults.js";
+import { legacyFieldsFor } from "../utilities/legacy-task-state.js";
 
 /** What executing one action did. */
 export interface ActionResult {
@@ -1134,15 +1133,12 @@ function logAutomationFileProblems(
 
 /** Where a move started (the audit's "In review → In progress"), with the legacy pair for older readers. */
 function movedFrom(task: Task): NonNullable<AuditActionEntry["from"]> {
-  const phase = taskPhaseOf(task);
-  const stage = taskStageOf(task);
+  const legacy = legacyFieldsFor(task);
   return {
-    phase,
-    stage,
-    state: legacyStateOf(phase),
-    ...(phase === "waiting"
-      ? { awaitingKind: legacyAwaitingKindOf(stage) }
-      : {}),
+    phase: taskPhaseOf(task),
+    stage: taskStageOf(task),
+    state: legacy.state,
+    ...(legacy.awaiting ? { awaitingKind: legacy.awaiting.kind } : {}),
   };
 }
 

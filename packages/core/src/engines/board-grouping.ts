@@ -11,7 +11,7 @@
 import type { BoardColumn, BoardGroup, Task } from "../contracts/model.js";
 import type { BoardView, TaskTypeDefinition } from "../contracts/stages.js";
 import { TASK_PHASE_TITLES, TASK_PHASES } from "../contracts/stages.js";
-import { findTaskType, typeTag } from "./task-types.js";
+import { findTaskType, stageLabelIn, typeTag } from "./task-types.js";
 
 function repoShortName(repositoryId: string): string {
   const segments = repositoryId.split("/").filter(Boolean);
@@ -49,8 +49,7 @@ function stageBucketFor(
   const stageIndex = type
     ? type.stages.findIndex((stage) => stage.id === task.stage)
     : -1;
-  const stage = stageIndex >= 0 ? type?.stages[stageIndex] : undefined;
-  const stageLabel = stage?.label ?? task.stage;
+  const stageLabel = stageLabelIn(types, task.type, task.stage);
   const environment = task.environment;
   return {
     order: [

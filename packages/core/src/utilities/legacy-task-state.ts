@@ -41,6 +41,23 @@ const STAGE_OF_LEGACY_KIND: Readonly<Record<string, string>> = {
   deploy: "deploying",
 };
 
+/** The built-in stage a retired awaiting kind became (an addon kind keeps its id). */
+export function stageOfLegacyKind(kind: string): string {
+  return STAGE_OF_LEGACY_KIND[kind] ?? kind;
+}
+
+/**
+ * Column names that are no longer phase names, and the phase that replaced
+ * each (`working` / `awaiting`, and the older `dev` / `await`): for the
+ * loader's pointers and the `move` target's error (docs/automations.md A8).
+ */
+export const RETIRED_PHASE_NAMES: Readonly<Record<string, TaskPhase>> = {
+  working: "in-progress",
+  awaiting: "waiting",
+  dev: "in-progress",
+  await: "waiting",
+};
+
 /**
  * The type a task of the legacy model has (docs/language.md "Persisted
  * state"): a reviewer PR is a Review; a task with no repository (a folder
