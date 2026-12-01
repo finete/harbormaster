@@ -16,6 +16,7 @@ const SKIP_LABEL: Record<ImportSkipReason, string> = {
   "folder-missing": "folder missing",
   "session-missing": "session missing",
   "cannot-fork": "cannot fork",
+  "cannot-move": "could not move from herdr",
   error: "error",
 };
 

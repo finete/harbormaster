@@ -68,6 +68,9 @@ import type {
   ImportProcessAccess,
   ImportSourceReader,
   ListImportCandidatesInput,
+  ResumableSessionListing,
+  ResumeSessionInput,
+  ResumeSessionResult,
   UndoImportResult,
 } from "../contracts/import.js";
 import type {
@@ -4371,6 +4374,19 @@ export class CoreManager implements CoreCommands {
 
   importItems(input: ImportItemsInput): Promise<ImportItemsResult> {
     return this.importer.importItems(input);
+  }
+
+  // docs/import.md R4: implemented by the core child (Revision 2 delivery B).
+  async listResumableSessions(
+    _input?: ListImportCandidatesInput,
+  ): Promise<ResumableSessionListing> {
+    throw new Error("listResumableSessions is not implemented yet");
+  }
+
+  async resumeSession(
+    _input: ResumeSessionInput,
+  ): Promise<ResumeSessionResult> {
+    throw new Error("resumeSession is not implemented yet");
   }
 
   async undoImport(batchId: string): Promise<UndoImportResult> {

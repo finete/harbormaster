@@ -475,6 +475,7 @@ export function summarizeImport(
     "folder-missing": "folder missing",
     "session-missing": "session missing",
     "cannot-fork": "cannot fork",
+    "cannot-move": "could not move from herdr",
     error: "failed",
   };
   const entries = (Object.keys(reasons) as ImportSkipReason[])

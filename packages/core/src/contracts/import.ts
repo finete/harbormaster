@@ -52,6 +52,14 @@ export interface ImportSessionRecord {
   title?: string;
   /** The branch the store recorded for the session (Claude `gitBranch`, Codex `session_meta.git.branch`), if any. A hint only: the engine reads the folder's current branch from git. */
   branch?: string;
+  /**
+   * Agent replies in the session (assistant messages: Pi `message` role
+   * `assistant`, Claude `type: "assistant"` entries, Codex `response_item`
+   * assistant messages and function calls, Cursor transcript `role:
+   * "assistant"`). With `userPrompts` it decides "tiny" (docs/import.md R6).
+   * Absent = not counted (treated as 0).
+   */
+  agentReplies?: number;
 }
 
 /** One session reference an orchestrator holds for a pane. */
@@ -64,6 +72,30 @@ export interface ImportOrchestratorSessionRef {
   sessionId?: string;
   /** Session file (herdr `agent_session.kind == "path"`). */
   sessionPath?: string;
+}
+
+/** herdr's agent lifecycle state of a live pane (`herdr --skill`, docs/import.md F14). */
+export type ImportPaneAgentStatus =
+  | "idle"
+  | "working"
+  | "blocked"
+  | "done"
+  | "unknown";
+
+/** One herdr pane of a record's folder (docs/import.md R2, R3). */
+export interface ImportOrchestratorPane {
+  /** herdr's public pane id (`w1:p2`), what `herdr pane close` takes. */
+  paneId: string;
+  /** herdr's agent name for the pane (`claude`, `pi`, `codex`, …), live or saved. Absent = no agent recognized. */
+  agent?: string;
+  /** Harness id mapped from `agent`; absent = an agent we have no adapter for (it cannot hold our sessions). */
+  harness?: string;
+  /** The session the pane's agent reported through herdr's integration (`agent_session`). Absent without the integration. */
+  session?: ImportOrchestratorSessionRef;
+  /** In a running herdr server right now (`herdr api snapshot`); false = only saved in `session.json` of a stopped session. */
+  live: boolean;
+  /** Live agent state (`agent_status`); absent when not live. */
+  agentStatus?: ImportPaneAgentStatus;
 }
 
 /** What an orchestrator (herdr) knows about one folder (decision I2). */
@@ -80,6 +112,15 @@ export interface ImportOrchestratorRecord {
   sessions: ImportOrchestratorSessionRef[];
   /** Live: an agent in one of this folder's panes is running right now (`herdr api snapshot`). */
   running: boolean;
+  /** The herdr session's server is running (`herdr session list --json`). Absent = unknown (older readers). */
+  serverRunning?: boolean;
+  /**
+   * The folder's panes, one entry per pane that has (or had) an agent: live
+   * ones with their status, saved ones (stopped server) with their session
+   * ref. The engine marks sessions from these (docs/import.md R2) and offers
+   * Move here for an exact, idle/done, live pane (R3).
+   */
+  panes?: ImportOrchestratorPane[];
 }
 
 /** One reading of one source. A reader never throws for a missing store: it returns empty. */
@@ -110,13 +151,52 @@ export interface RunningAgentProcess {
   pid: number;
   /** The process's current directory (`lsof -d cwd`). */
   cwd: string;
-  /** Exact session, when the agent publishes it (Claude `~/.claude/sessions/<pid>.json`). Absent = folder-level only. */
+  /** Exact session, when the agent publishes it (Claude `~/.claude/sessions/<pid>.json`, a held Codex `thread-writer-locks/<id>.lock`). Absent = folder-level only. An exact entry marks its session wherever its cwd is. */
   sessionId?: string;
+  /** `app-server`: the holder is the agent's app server (a Codex daemon behind the desktop app, an IDE or a TUI), not an interactive terminal agent. */
+  host?: "app-server";
 }
 
 /** Resource Access: agents running on this machine (process table + agent-published registries). */
 export interface ImportProcessAccess {
+  /**
+   * Every agent running outside Harbormaster's ptys, plus every Codex
+   * thread whose writer lock is held (docs/import.md R5). Throws when it
+   * cannot tell (a failed `ps` or lock scan): unknown is never "free".
+   */
   listRunningAgents(): Promise<RunningAgentProcess[]>;
+  /** The subset of `pids` still alive (`ps -p`). Throws when it cannot tell. */
+  alivePids?(pids: readonly number[]): Promise<number[]>;
+}
+
+/** One herdr pane to act on (Move here, docs/import.md R3). */
+export interface ImportPaneTarget {
+  /** herdr session name (`default` or a named one). */
+  orchestratorSession: string;
+  paneId: string;
+}
+
+/** A pane as herdr reports it right now. */
+export interface ImportPaneState {
+  agent?: string;
+  agentStatus?: ImportPaneAgentStatus;
+  session?: ImportOrchestratorSessionRef;
+  /** The pane's foreground process ids (`herdr pane process-info`: the agent and its children). */
+  pids: number[];
+  /** The pane is the last one of its workspace: closing it closes the workspace (F14). */
+  lastInWorkspace?: boolean;
+}
+
+/**
+ * Resource Access: the ONE change Harbormaster makes to another tool
+ * (docs/import.md R3): close one herdr pane through herdr's own CLI. Never
+ * kills a process, never writes herdr's config or state files.
+ */
+export interface ImportPaneControl {
+  /** The pane now, or `undefined` when it (or its server) is gone. */
+  inspectPane(target: ImportPaneTarget): Promise<ImportPaneState | undefined>;
+  /** `herdr [--session <s>] pane close <pane>`; throws with herdr's error. */
+  closePane(target: ImportPaneTarget): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -161,11 +241,32 @@ export interface ImportCandidateSession {
   running?: ImportRunningInfo;
   /** Whether the harness can copy this session into a new one the adapter's `HarnessCapabilities.fork` (Cursor: no, docs/import.md F8). */
   canFork: boolean;
+  /** Agent replies (docs/import.md R6). */
+  agentReplies?: number;
+  /** Set when the only holder is one live herdr pane whose agent is idle/done (docs/import.md R3). */
+  moveHere?: ImportMoveOffer;
+}
+
+/** Move here (docs/import.md R3): what the confirmation names and what core closes. */
+export interface ImportMoveOffer {
+  orchestrator: "herdr";
+  orchestratorSession: string;
+  paneId: string;
+  workspaceName?: string;
+  /** The pane's agent state when listed (`idle` or `done`). */
+  agentStatus: "idle" | "done";
+  /** The confirmation's sentence: "This closes the pane w1:p2 (workspace “Billing rework”) in herdr." (+ "Its workspace closes with it." when it is the last pane, when known). */
+  confirm: string;
 }
 
 export interface ImportRunningInfo {
-  /** `herdr`: a herdr pane; `terminal`: a process found outside any orchestrator. */
-  where: "herdr" | "terminal";
+  /**
+   * `herdr`: a live herdr pane; `saved`: a pane saved in a stopped herdr
+   * session (herdr resumes it on start, F15); `terminal`: a process found
+   * outside any orchestrator; `app`: an agent's app server (a Codex daemon:
+   * desktop app, IDE, or a TUI's managed daemon, F16).
+   */
+  where: "herdr" | "saved" | "terminal" | "app";
   /** Session-exact (the agent published its session id) or folder-level (an agent of this harness runs in this folder: then EVERY session of that harness in the folder is marked running, docs/import.md I13). */
   precision: "session" | "folder";
   /** The row's sentence: "Running in herdr: close it there, or fork it." */
@@ -249,6 +350,12 @@ export interface ImportItemSelection {
   title: string;
   /** "Fork instead" (decision I3): bind a fork of the session instead of the session itself. */
   fork?: boolean;
+  /**
+   * "Move here" (docs/import.md R3), confirmed by the user: close the herdr
+   * pane that holds the session, wait until it let go, then bind the
+   * session itself. Never together with `fork`.
+   */
+  moveHere?: boolean;
 }
 
 export interface ImportItemsInput {
@@ -264,6 +371,8 @@ export type ImportSkipReason =
   | "folder-missing"
   | "session-missing"
   | "cannot-fork"
+  /** Move here was refused (no offer anymore, the pane changed, another holder) or the agent did not let go in time. */
+  | "cannot-move"
   | "error";
 
 export interface ImportItemsResult {
@@ -302,9 +411,66 @@ export interface TaskImportInfo {
   undoneAt?: string;
 }
 
+// ---------------------------------------------------------------------------
+// Resume… (docs/import.md R4): one row per conversation, from the same
+// listing as the import (the engine flattens the candidates).
+// ---------------------------------------------------------------------------
+
+/** One conversation the Resume… picker lists. */
+export interface ResumableSession extends ImportCandidateSession {
+  /** The import item it belongs to (what `resumeSession` takes back). */
+  candidateId: string;
+  /** Canonical folder the session ran in. */
+  folderPath: string;
+  folderKind: ImportFolderKind;
+  /** Repository label (or folder name). */
+  groupLabel: string;
+  branch?: string;
+  /** The task type picking it creates: a linked worktree → `development` (External), else `chat` (docs/language.md C10). */
+  taskType: "development" | "chat";
+  /** The title the new task gets (session title, else the item's title). */
+  displayTitle: string;
+  /** Already a task (this session is bound to it, or its worktree is that task): picking opens it. */
+  onBoardTaskId?: string;
+  /** Only `tiny` can appear here; other hidden reasons are not listed. */
+  hidden?: "tiny";
+}
+
+export interface ResumableSessionListing {
+  /** Newest first. */
+  sessions: ResumableSession[];
+  sources: ImportCandidateListing["sources"];
+  scannedAt: string;
+}
+
+export interface ResumeSessionInput {
+  candidateId: string;
+  sessionId: string;
+  /** Fork instead (I3). */
+  fork?: boolean;
+  /** Move here (R3), confirmed by the user. */
+  moveHere?: boolean;
+  /** Same window as the listing the user picked from. */
+  includeOlder?: boolean;
+}
+
+export type ResumeSessionResult =
+  /** A new task bound to the session (or its fork); the frontend opens and focuses it. */
+  | { status: "created"; taskId: string }
+  /** The session (or its worktree) already is this task; the frontend opens it. */
+  | { status: "existing"; taskId: string }
+  /** Nothing was created (running elsewhere, Move here refused, folder missing, …). */
+  | { status: "refused"; reason: ImportSkipReason; detail?: string };
+
 /** Items active within this many days are listed (decision I5); older ones behind "show older". */
 export const IMPORT_WINDOW_DAYS = 30;
 /** Items active within this many days are pre-ticked. */
 export const IMPORT_PRESELECT_DAYS = 7;
-/** Sessions with fewer human prompts than this are "tiny"; an item whose sessions are all tiny is hidden. */
+/** Sessions with fewer human prompts than this (and fewer than `IMPORT_TINY_REPLIES` agent replies) are "tiny"; an item whose sessions are all tiny is hidden. A session with no human prompt is always tiny (docs/import.md R6). */
 export const IMPORT_TINY_PROMPTS = 3;
+/** A session with this many agent replies is a real conversation even with 1-2 prompts (docs/import.md R6, F17). */
+export const IMPORT_TINY_REPLIES = 8;
+/** Per-session items (a checkout or plain folder, R1) pre-ticked per folder, newest first (R6). */
+export const IMPORT_PRESELECT_PER_FOLDER = 5;
+/** Move here: how long core waits for the pane's agent to let go of the session (R3, F16). */
+export const IMPORT_MOVE_WAIT_MS = 90_000;
