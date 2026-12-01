@@ -1153,7 +1153,10 @@ export function Onboarding({
         const result = await importModelRef.current.importSelected();
         if (result && result.imported.length === 0) {
           importModelRef.current.refresh();
-          throw new Error("Nothing could be imported: check the list again");
+          const why = result.skipped[0];
+          throw new Error(
+            `Nothing could be imported${why ? ` (${why.detail ?? why.reason})` : ""}: check the list again`,
+          );
         }
         // Announced when the wizard finishes (OnboardingGate), never behind it.
         if (result) {
