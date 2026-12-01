@@ -98,7 +98,7 @@ test("terminal panes render with the DOM renderer, keep no screen-reader mirror 
       "card-",
       "",
     );
-    await dragTo(window, card, window.getByTestId("column-working"));
+    await dragTo(window, card, window.getByTestId("column-in-progress"));
     await expect
       .poll(
         async () =>

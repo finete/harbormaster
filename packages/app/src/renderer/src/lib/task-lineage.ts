@@ -7,13 +7,13 @@
 //
 // 1. Grouping (`hoistChildrenIntoParentGroups`): lineage wins over
 //    repository within a column. A child whose parent sits in the same
-//    *scope* — the same board column (and, in Awaiting, the same awaiting
-//    kind), or the sidebar's open, unpinned rows — moves into its parent's
+//    *scope* — the same board column (and, in All tasks, the same stage
+//    group's type and stage), or the sidebar's open, unpinned rows — moves into its parent's
 //    repo group, whatever its own repository is. The parent's group hosts
 //    the family; a group's count is the rows it then holds.
 // 2. Layout (`layoutLineageRows`): within one rendering group, a child
 //    nests directly under its parent's row when both are present. Nesting
-//    never crosses a board-column / awaiting-kind boundary (and on the
+//    never crosses a board-column / stage boundary (and on the
 //    sidebar never reaches a parent that isn't open, or is pinned), so it
 //    can never fight the group-collapse / drag-and-drop /
 //    keyboard-selection grid, all of which stay scoped per group.
@@ -25,13 +25,13 @@
 // (`indent`, at most `MAX_LINEAGE_INDENT`), each parent collapsing on its
 // own (a collapsed parent hides everything below it).
 //
-// Everywhere else (a different column, a different awaiting kind, or —
+// Everywhere else (a different column, a different stage, or —
 // sidebar-only — a parent that isn't open or a user-detached child) the
 // child keeps its own repo group / position and gets a muted
 // "↳ <parent title>" line instead (`parentTitle` on its row). This also
 // gives "a Done parent's children stay attached to it" for free: the Done
 // parent still reports its full child count (`children.count`), even
-// though none of them render nested there once they're off in Working.
+// though none of them render nested there once they're off in In progress.
 import {
   depthOf,
   descendantsOf,
@@ -124,7 +124,7 @@ export interface LineageGroupAccess<G, T> {
   items(group: G): readonly T[];
   task(item: T): Task;
   withItems(group: G, items: T[]): G;
-  /** Groups with different scopes never exchange children (the Awaiting column's kind). Default: one scope. */
+  /** Groups with different scopes never exchange children (the stage heading's type and stage). Default: one scope. */
   scope?(group: G): string;
 }
 

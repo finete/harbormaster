@@ -12,7 +12,7 @@ import type {
   ReadyToLandEntry,
   Task,
   TaskMessage,
-  TaskState,
+  TaskPhase,
 } from "../../../preload/api";
 import { derivePresenceActivity } from "./task-status-lines";
 
@@ -65,7 +65,7 @@ export interface InboxEntry {
 }
 
 export interface InboxSources {
-  tasks: ReadonlyArray<{ task: Task; state: TaskState }>;
+  tasks: ReadonlyArray<{ task: Task; phase: TaskPhase }>;
   presence: PresenceChangedPayload;
   approvals: readonly TaskMessage[];
   items: readonly InboxItem[];
@@ -136,10 +136,10 @@ export function assembleInbox(sources: InboxSources): InboxEntry[] {
   }
 
   const ready = new Map(sources.readyToLand.map((e) => [e.taskId, e]));
-  for (const { task, state } of sources.tasks) {
-    const cleanup = cleanupFailure(task, state);
+  for (const { task, phase } of sources.tasks) {
+    const cleanup = cleanupFailure(task, phase);
     if (cleanup) entries.push(cleanup);
-    if (state === "done") continue;
+    if (phase === "done") continue;
     const landing = ready.get(task.id);
     if (landing) {
       entries.push({
@@ -194,10 +194,10 @@ export const CLEANUP_INBOX_AFTER_ATTEMPTS = 3;
  * cleanup succeeds; Dismiss gives up for good (core marks it abandoned).
  * Other tab: the task is Done, nothing is blocked on it.
  */
-function cleanupFailure(task: Task, state: TaskState): InboxEntry | undefined {
+function cleanupFailure(task: Task, phase: TaskPhase): InboxEntry | undefined {
   const cleanup = task.cleanup;
   if (
-    state !== "done" ||
+    phase !== "done" ||
     cleanup?.mode !== "forced" ||
     cleanup.completedAt ||
     !cleanup.lastError ||

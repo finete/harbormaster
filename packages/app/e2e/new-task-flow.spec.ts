@@ -1,7 +1,7 @@
 // New-task flow e2e lane (pi-home parity): the New Task dialog's
 // destination choice ("Start now" vs "Park in Backlog"), worktree timing
 // (parked tasks get no branch/worktree until started), starting a parked
-// card via its Start button or a Backlog -> Working drag, the initial prompt
+// card via its Start button or a Backlog -> In progress drag, the initial prompt
 // reaching the first pi pane as its launch argument, and the manual refresh
 // buttons. Real @harbormaster/core + a real git fixture repo; `pi` and `gh`
 // are tiny fakes (HARBORMASTER_PI_COMMAND / HARBORMASTER_GH_COMMAND), so
@@ -702,7 +702,7 @@ test("the composer layout at 1200px: the prompt box footer holds only the mode s
   await expect(window.getByTestId("board-view")).toBeVisible();
 });
 
-test("s on a selected parked card (cards carry no workflow buttons) creates its worktree and moves it to Working", async () => {
+test("s on a selected parked card (cards carry no workflow buttons) creates its worktree and moves it to In progress", async () => {
   const card = cardLocator("Parked Work");
   const taskId = await cardTaskId(card);
   await expect(
@@ -713,7 +713,7 @@ test("s on a selected parked card (cards carry no workflow buttons) creates its 
 
   await expect(
     window
-      .getByTestId("column-working-cards")
+      .getByTestId("column-in-progress-cards")
       .locator(`[data-testid="card-${taskId}"]`),
   ).toBeVisible();
   await expect(card).toContainText(/parked-work-[a-z0-9]{6}/);
@@ -721,13 +721,13 @@ test("s on a selected parked card (cards carry no workflow buttons) creates its 
   expect(taskWorktrees()[0]).toContain("parked-work-");
 });
 
-test("Start now lands in Working with a worktree, and the prompt reaches the first pi pane as its argument", async () => {
+test("Start now lands in In progress with a worktree, and the prompt reaches the first pi pane as its argument", async () => {
   const prompt = "Fix the 'flaky' test\nthen report $HOME";
   await submitNewTask({ title: "Started Work", destination: "start", prompt });
 
   const card = cardLocator("Started Work");
   await expect(
-    window.getByTestId("column-working-cards").filter({ has: card }),
+    window.getByTestId("column-in-progress-cards").filter({ has: card }),
   ).toBeVisible();
   await expect(card).toContainText(/started-work-[a-z0-9]{6}/);
   expect(
@@ -1010,7 +1010,7 @@ test("Review mode: a pasted PR URL resolves into a PR card, Repository / Base / 
             branch: task.branch,
             number: task.pr?.number,
             role: task.pr?.role,
-            state: task.state,
+            phase: task.phase,
           }
         : null;
     })
@@ -1019,7 +1019,7 @@ test("Review mode: a pasted PR URL resolves into a PR card, Repository / Base / 
       branch: "octo/parser",
       number: 7,
       role: "reviewer",
-      state: "working",
+      phase: "in-progress",
     });
   // Started: its worktree is on the PR head, detached (a reviewer never
   // takes the branch, which an author's worktree may hold).
@@ -1034,18 +1034,24 @@ test("Review mode: a pasted PR URL resolves into a PR card, Repository / Base / 
 });
 
 // Last in this file on purpose: it walks "Started Work" through the board.
-test("the refresh tick runs the default rules: a requested review moves the card to Awaiting, changes requested on the head sends it back to Working, a merge parks it in Production deploy", async () => {
+test("the refresh tick runs the default rules: a requested review moves the card to In review (Waiting), changes requested on the head sends it back to In progress, a merge parks it in Deploying", async () => {
   await window.getByTestId("board-button").click();
   await expect(window.getByTestId("board-view")).toBeVisible();
   const card = cardLocator("Started Work");
-  const inColumn = (state: string) =>
-    window.getByTestId(`column-${state}-cards`).filter({ has: card });
+  const inColumn = (column: string) =>
+    window.getByTestId(`column-${column}-cards`).filter({ has: card });
   const refresh = () =>
     window.evaluate(() => window.harbormaster.core.refresh());
 
   writePr(44, { reviewRequests: [{ login: "reviewer" }] });
   await refresh();
-  await expect(inColumn("awaiting")).toHaveCount(1);
+  await expect(inColumn("waiting")).toHaveCount(1);
+  await expect(
+    window
+      .getByTestId("column-waiting-cards")
+      .getByTestId("group-primary-label")
+      .filter({ hasText: "In review" }),
+  ).toBeVisible();
 
   writePr(44, {
     reviewDecision: "CHANGES_REQUESTED",
@@ -1059,15 +1065,15 @@ test("the refresh tick runs the default rules: a requested review moves the card
     ],
   });
   await refresh();
-  await expect(inColumn("working")).toHaveCount(1);
+  await expect(inColumn("in-progress")).toHaveCount(1);
 
   writePr(44, { state: "MERGED", mergeCommit: { oid: "fedcba9876543" } });
   await refresh();
-  await expect(inColumn("awaiting")).toHaveCount(1);
+  await expect(inColumn("waiting")).toHaveCount(1);
   await expect(
     window
-      .getByTestId("column-awaiting-cards")
+      .getByTestId("column-waiting-cards")
       .getByTestId("group-primary-label")
-      .filter({ hasText: "Production deploy" }),
+      .filter({ hasText: "Deploying" }),
   ).toBeVisible();
 });

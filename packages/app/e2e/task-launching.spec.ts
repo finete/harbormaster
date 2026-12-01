@@ -229,7 +229,7 @@ test.afterAll(async () => {
 });
 
 test("launching a subtask nests it under its parent, queued, starting in the background into the sidebar rail with no focus or view switch; opening it attaches with exactly one pi process", async () => {
-  // --- Seed: a repo-backed parent task, started now (Working + its own pi pane). ---
+  // --- Seed: a repo-backed parent task, started now (In progress + its own pi pane). ---
   await window.getByTestId("board-new-task-button").click();
   await window.getByTestId("new-task-title-input").fill("Parent Task");
   await chooseWhere(window, REPO_ID);
@@ -245,7 +245,7 @@ test("launching a subtask nests it under its parent, queued, starting in the bac
 
   const parentCard = cardLocator("Parent Task");
   await expect(
-    window.getByTestId("column-working-cards").filter({ has: parentCard }),
+    window.getByTestId("column-in-progress-cards").filter({ has: parentCard }),
   ).toBeVisible();
   const parentId = await cardTaskId(parentCard);
 

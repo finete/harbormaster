@@ -67,7 +67,10 @@ import {
 } from "./lib/renderer-diagnostics";
 import { startReviewRejectedListener } from "./lib/review";
 import { closeReview, reviewUrlFor } from "./lib/review-close";
-import { subscribeTaskPanesClosing } from "./lib/task-mutations";
+import {
+  subscribeOpenTaskRequests,
+  subscribeTaskPanesClosing,
+} from "./lib/task-mutations";
 import { startTaskUrlListener } from "./lib/task-urls";
 import { useInbox } from "./lib/use-inbox";
 import { useSidebarOrder } from "./lib/use-sidebar-order";
@@ -467,6 +470,10 @@ export function App({
     },
     [openedTaskIds, openTask],
   );
+
+  // "Continue as <type>" (Change type…) creates and starts a task from a
+  // header/rail action that has no handle on this shell: open and focus it.
+  useEffect(() => subscribeOpenTaskRequests(openTask), [openTask]);
 
   // The ONE way to create a task (Cmd/Ctrl+N, the sidebar button, the board
   // header button): leave the board, then open/focus THE draft. An existing

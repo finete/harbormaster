@@ -386,7 +386,7 @@ test("a presence change or column move never reorders the rail", async () => {
     await (
       globalThis as unknown as {
         harbormaster: {
-          core: { moveTask(id: string, state: string): Promise<unknown> };
+          core: { moveTask(id: string, stage: string): Promise<unknown> };
         };
       }
     ).harbormaster.core.moveTask(id, "backlog");
@@ -620,8 +620,10 @@ test("lineage wins over repo: a cross-repo child nests under its parent's repo g
   const card = window
     .locator('[data-testid^="card-"]')
     .filter({ hasText: "Kid Beta" });
-  const alphaWorking = window.getByTestId(
-    `group-working-github.com/test/${ALPHA}`,
+  // In All tasks the group sits under its stage heading, so its id carries
+  // the stage; match it by column and repository.
+  const alphaWorking = window.locator(
+    `[data-testid^="group-in-progress-"][data-testid$="github.com/test/${ALPHA}"]`,
   );
   await expect(alphaWorking.filter({ has: card })).toBeVisible();
   await expect(card.getByTestId("card-repo-chip")).toHaveText(BETA);
