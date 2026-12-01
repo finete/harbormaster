@@ -20,6 +20,8 @@ import type {
   VersionAccess,
 } from "../src/contracts/github.js";
 import type {
+  ImportOrchestratorRecord,
+  ImportPaneState,
   ImportSessionRecord,
   ImportSourceReader,
   RunningAgentProcess,
@@ -109,6 +111,7 @@ async function build(
     sessions?: ImportSessionRecord[];
     running?: RunningAgentProcess[];
     existing?: string[];
+    orchestrations?: ImportOrchestratorRecord[];
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), "harbormaster-import-"));
@@ -141,9 +144,23 @@ async function build(
     sessions: ImportSessionRecord[];
     running: RunningAgentProcess[];
     scanError?: string;
+    orchestrations: ImportOrchestratorRecord[];
+    /** What `inspectPane` answers (undefined = the pane is gone). */
+    pane: ImportPaneState | undefined;
+    /** Pids `ps -p` still sees alive. */
+    alive: number[];
+    /** Called after each fake sleep (tests release holders there). */
+    onSleep?: (polls: number) => void;
+    closed: string[];
+    sleeps: number;
   } = {
     sessions: options.sessions ?? [record()],
     running: options.running ?? [],
+    orchestrations: options.orchestrations ?? [],
+    pane: undefined,
+    alive: [],
+    closed: [],
+    sleeps: 0,
   };
   const inspections = new Map<string, GitFolderInspection>([
     [
@@ -220,7 +237,10 @@ async function build(
   const reader: ImportSourceReader = {
     id: "claude-code",
     label: "Claude Code",
-    read: async () => ({ sessions: state.sessions, orchestrations: [] }),
+    read: async () => ({
+      sessions: state.sessions,
+      orchestrations: state.orchestrations,
+    }),
   };
   const pullRequests = new FakePullRequests();
   const manager = new CoreManager({
@@ -250,7 +270,22 @@ async function build(
         if (state.scanError) throw new Error(state.scanError);
         return state.running;
       },
+      alivePids: async () => {
+        if (state.scanError) throw new Error(state.scanError);
+        return state.alive;
+      },
     },
+    importPaneControl: {
+      inspectPane: async () => state.pane,
+      closePane: async (target) => {
+        state.closed.push(`${target.orchestratorSession}/${target.paneId}`);
+      },
+    },
+    importSleep: async () => {
+      state.sleeps++;
+      state.onSleep?.(state.sleeps);
+    },
+    importMoveWaitMs: 5000,
     importHome: "/home/me",
     worktreesRoot: "/state/worktrees",
     rules: {
@@ -1108,5 +1143,467 @@ describe("what moved between the listing and the import, or the first open", () 
         forked.imported[0]?.taskId as string,
       ),
     ).toBeUndefined();
+  });
+});
+
+// --- Revision 2: Move here and Resume… ---------------------------------------
+
+const PANE_PIDS = [501, 502];
+const livePaneRecord = (
+  status: "idle" | "done" | "working" = "idle",
+): ImportOrchestratorRecord => ({
+  source: "herdr",
+  orchestratorSession: "default",
+  workspaceName: "Billing rework",
+  cwd: WT,
+  sessions: [],
+  running: true,
+  serverRunning: true,
+  panes: [
+    {
+      paneId: "w1:p2",
+      agent: "claude",
+      harness: "claude-code",
+      live: true,
+      agentStatus: status,
+      session: { agent: "claude", harness: "claude-code", sessionId: "sess-1" },
+    },
+  ],
+});
+const paneState = (over: Partial<ImportPaneState> = {}): ImportPaneState => ({
+  agent: "claude",
+  agentStatus: "idle",
+  session: { agent: "claude", harness: "claude-code", sessionId: "sess-1" },
+  pids: PANE_PIDS,
+  ...over,
+});
+const claudeHolder = (
+  pid: number,
+  over: Partial<RunningAgentProcess> = {},
+) => ({
+  harness: "claude-code",
+  pid,
+  cwd: WT,
+  sessionId: "sess-1",
+  ...over,
+});
+
+async function moveHarness(
+  status: "idle" | "done" | "working" = "idle",
+  over: Parameters<typeof build>[0] = {},
+) {
+  const h = await build({
+    orchestrations: [livePaneRecord(status)],
+    running: [claudeHolder(501)],
+    ...over,
+  });
+  h.state.pane = paneState();
+  const candidate = (await h.candidateFor(WT)) as NonNullable<
+    Awaited<ReturnType<typeof h.candidateFor>>
+  >;
+  const move = (extra: { fork?: boolean } = {}) =>
+    h.manager.importItems({
+      items: [
+        {
+          candidateId: candidate.id,
+          sessionId: "sess-1",
+          title: "T",
+          moveHere: true,
+          ...extra,
+        },
+      ],
+    });
+  return { h, candidate, move };
+}
+
+describe("Move here (R3)", () => {
+  it("lists the offer for an idle exact pane, and plain import still refuses the running row", async () => {
+    const { h, candidate } = await moveHarness();
+    expect(candidate.sessions[0]?.moveHere).toMatchObject({
+      paneId: "w1:p2",
+      agentStatus: "idle",
+    });
+    const plain = await h.manager.importItems({
+      items: [{ candidateId: candidate.id, sessionId: "sess-1", title: "T" }],
+    });
+    expect(plain.skipped[0]?.reason).toBe("running");
+    expect(h.state.closed).toEqual([]);
+  });
+
+  it("closes the pane, waits until its processes exit and the session is free, then binds it to resume", async () => {
+    const { h, move } = await moveHarness();
+    h.state.alive = [501];
+    // the pane's process lingers for two polls, then the pane's agent is gone
+    h.state.onSleep = (polls) => {
+      if (polls === 1) h.state.alive = [];
+      if (polls === 2) h.state.running = [];
+    };
+    const result = await move();
+    expect(h.state.closed).toEqual(["default/w1:p2"]);
+    expect(result.skipped).toEqual([]);
+    expect(h.state.sleeps).toBe(2);
+    const task = (await h.tasks.getTask(
+      result.imported[0]?.taskId as string,
+    )) as Task;
+    const binding = await h.bindings.getBindingForTask(task.id);
+    expect(binding).toMatchObject({ sessionId: "sess-1", external: true });
+    expect(binding?.forkFromSessionPath).toBeUndefined();
+  });
+
+  it("waits for the pane's processes to exit even when no holder shows in the scan", async () => {
+    const { h, move } = await moveHarness();
+    h.state.alive = [501];
+    h.state.onSleep = (polls) => {
+      h.state.running = [];
+      if (polls === 2) h.state.alive = [];
+    };
+    const result = await move();
+    expect(result.imported).toHaveLength(1);
+    expect(h.state.sleeps).toBe(2);
+  });
+
+  it("a Codex app-server holder is waited for, not refused", async () => {
+    const { h, move } = await moveHarness("idle", {
+      sessions: [record({ harness: "codex", sessionId: "sess-1" })],
+      orchestrations: [
+        {
+          ...livePaneRecord(),
+          panes: [
+            {
+              paneId: "w1:p2",
+              agent: "codex",
+              harness: "codex",
+              live: true,
+              agentStatus: "idle",
+              session: {
+                agent: "codex",
+                harness: "codex",
+                sessionId: "sess-1",
+              },
+            },
+          ],
+        },
+      ],
+      running: [
+        {
+          harness: "codex",
+          pid: 700,
+          cwd: "/",
+          sessionId: "sess-1",
+          host: "app-server",
+        },
+      ],
+    });
+    h.state.pane = paneState({
+      agent: "codex",
+      session: { agent: "codex", harness: "codex", sessionId: "sess-1" },
+    });
+    h.state.onSleep = (polls) => {
+      if (polls === 3) h.state.running = [];
+    };
+    const result = await move();
+    expect(h.state.closed).toHaveLength(1);
+    expect(h.state.sleeps).toBe(3);
+    expect(result.imported).toHaveLength(1);
+  });
+
+  it("times out as cannot-move after the close, naming the agent", async () => {
+    const { h, move } = await moveHarness("idle", {
+      running: [
+        claudeHolder(501),
+        claudeHolder(900, { host: "app-server", cwd: "/" }),
+      ],
+    });
+    const result = await move();
+    expect(h.state.closed).toHaveLength(1);
+    // 5000 ms / 1 s = 5 polls, 4 sleeps between them
+    expect(h.state.sleeps).toBe(4);
+    expect(result.imported).toEqual([]);
+    expect(result.skipped[0]).toMatchObject({
+      reason: "cannot-move",
+      detail:
+        "The pane was closed, but claude still holds this session: Check again in a minute.",
+    });
+  });
+
+  it("a scan failure while polling counts as still held", async () => {
+    const { h, move } = await moveHarness();
+    h.state.onSleep = () => {};
+    // the first poll's scan fails: held; the next ones succeed with nothing left
+    let calls = 0;
+    const processes = (
+      h.manager as unknown as {
+        deps: { importProcesses: { listRunningAgents(): Promise<unknown> } };
+      }
+    ).deps.importProcesses;
+    const original = processes.listRunningAgents.bind(processes);
+    processes.listRunningAgents = async () => {
+      calls++;
+      // 1: listing in importItems, 2: holders check, 3: first poll (fails)
+      if (calls === 3) throw new Error("lsof failed");
+      if (calls >= 4) return [];
+      return original();
+    };
+    h.state.running = [claudeHolder(501)];
+    const result = await move();
+    expect(result.imported).toHaveLength(1);
+    expect(h.state.sleeps).toBe(1);
+  });
+
+  it("refuses without closing anything: working agent, other holder, failed scan, pane changed or gone, no offer, fork combined", async () => {
+    // mid-turn in the listing: no offer
+    const working = await moveHarness("working");
+    expect(working.candidate.sessions[0]?.moveHere).toBeUndefined();
+    expect((await working.move()).skipped[0]?.reason).toBe("cannot-move");
+    expect(working.h.state.closed).toEqual([]);
+
+    // the pane turned busy since the listing
+    const busy = await moveHarness();
+    busy.h.state.pane = paneState({ agentStatus: "working" });
+    expect((await busy.move()).skipped[0]?.reason).toBe("cannot-move");
+    expect(busy.h.state.closed).toEqual([]);
+
+    // blocked (an approval UI)
+    const blocked = await moveHarness();
+    blocked.h.state.pane = paneState({ agentStatus: "blocked" });
+    expect((await blocked.move()).skipped[0]?.reason).toBe("cannot-move");
+
+    // the pane is gone / now holds another session
+    const gone = await moveHarness();
+    gone.h.state.pane = undefined;
+    expect((await gone.move()).skipped[0]?.reason).toBe("cannot-move");
+    const other = await moveHarness();
+    other.h.state.pane = paneState({
+      session: { agent: "claude", harness: "claude-code", sessionId: "other" },
+    });
+    expect((await other.move()).skipped[0]?.reason).toBe("cannot-move");
+
+    // another process holds it too
+    const foreign = await moveHarness("idle", {
+      running: [claudeHolder(501), claudeHolder(999)],
+    });
+    const refused = await foreign.move();
+    expect(refused.skipped[0]).toMatchObject({ reason: "cannot-move" });
+    expect(refused.skipped[0]?.detail).toContain("999");
+
+    // a folder-level holder outside the pane (a Pi process in the folder)
+    const folderLevel = await moveHarness("idle", {
+      sessions: [record({ harness: "pi", sessionId: "sess-1" })],
+      orchestrations: [
+        {
+          ...livePaneRecord(),
+          panes: [
+            {
+              paneId: "w1:p2",
+              agent: "pi",
+              harness: "pi",
+              live: true,
+              agentStatus: "idle",
+              session: { agent: "pi", harness: "pi", sessionId: "sess-1" },
+            },
+          ],
+        },
+      ],
+      running: [
+        { harness: "pi", pid: 501, cwd: WT },
+        { harness: "pi", pid: 777, cwd: WT },
+      ],
+    });
+    folderLevel.h.state.pane = paneState({
+      session: { agent: "pi", harness: "pi", sessionId: "sess-1" },
+    });
+    expect((await folderLevel.move()).skipped[0]?.reason).toBe("cannot-move");
+    expect(folderLevel.h.state.closed).toEqual([]);
+
+    // a failed scan at execution: unknown is never free (the listing succeeded)
+    const scan = await moveHarness();
+    scan.h.state.scanError = "ps failed";
+    const scanResult = await scan.move();
+    expect(scanResult.skipped[0]?.reason).toBe("cannot-move");
+    expect(scan.h.state.closed).toEqual([]);
+
+    // never together with Fork instead
+    const both = await moveHarness();
+    expect((await both.move({ fork: true })).skipped[0]?.reason).toBe(
+      "cannot-move",
+    );
+    expect(both.h.state.closed).toEqual([]);
+  });
+
+  it("without a pane control or alivePids no offer is made", async () => {
+    const { candidate } = await moveHarness();
+    expect(candidate.sessions[0]?.moveHere).toBeDefined();
+    // (the engine and the runtime gate on the same two deps)
+    const plain = await build({ orchestrations: [livePaneRecord()] });
+    const row = (await plain.candidateFor(WT))?.sessions[0];
+    expect(row?.moveHere).toBeDefined();
+    const deps = (
+      plain.manager as unknown as {
+        importer: { deps: { paneControl?: unknown } };
+      }
+    ).importer.deps;
+    deps.paneControl = undefined;
+    expect(
+      (await plain.candidateFor(WT))?.sessions[0]?.moveHere,
+    ).toBeUndefined();
+  });
+});
+
+describe("resumeSession and listResumableSessions (R4)", () => {
+  it("lists one row per session, newest first, with the task type", async () => {
+    const h = await build({
+      sessions: [
+        record({ sessionId: "w1" }),
+        record({
+          sessionId: "k1",
+          cwd: "/code/app",
+          lastActiveAt: hoursAgo(1),
+        }),
+        record({
+          sessionId: "k2",
+          cwd: "/code/app",
+          lastActiveAt: hoursAgo(5),
+          userPrompts: 1,
+        }),
+      ],
+    });
+    const listing = await h.manager.listResumableSessions();
+    expect(
+      listing.sessions.map((r) => [r.sessionId, r.taskType, r.hidden]),
+    ).toEqual([
+      ["k1", "chat", undefined],
+      ["w1", "development", undefined],
+      ["k2", "chat", "tiny"],
+    ]);
+  });
+
+  it("a tiny session of a linked worktree still reads as Development", async () => {
+    const h = await build({ sessions: [record({ userPrompts: 1 })] });
+    const listing = await h.manager.listResumableSessions();
+    expect(listing.sessions[0]).toMatchObject({
+      taskType: "development",
+      hidden: "tiny",
+    });
+  });
+
+  it("creates a Chat for a checkout session, binds that exact session, writes no inbox summary", async () => {
+    const h = await build({
+      sessions: [
+        record({
+          sessionId: "k1",
+          sessionPath: "/store/k1.jsonl",
+          cwd: "/code/app",
+        }),
+        record({
+          sessionId: "k2",
+          sessionPath: "/store/k2.jsonl",
+          cwd: "/code/app",
+          lastActiveAt: hoursAgo(9),
+          title: "Second chat",
+        }),
+      ],
+    });
+    const row = (await h.manager.listResumableSessions()).sessions.find(
+      (r) => r.sessionId === "k2",
+    ) as NonNullable<unknown> as { candidateId: string };
+    const result = await h.manager.resumeSession({
+      candidateId: row.candidateId,
+      sessionId: "k2",
+    });
+    expect(result.status).toBe("created");
+    const taskId = (result as { taskId: string }).taskId;
+    const task = (await h.tasks.getTask(taskId)) as Task;
+    const binding = await h.bindings.getBindingForTask(taskId);
+    expect(task).toMatchObject({
+      type: "chat",
+      title: "Second chat",
+      folderPath: "/code/app",
+    });
+    expect(binding).toMatchObject({ sessionId: "k2", inPlace: true });
+    expect(await h.inbox.list()).toEqual([]);
+    // the same session again opens the task; the sibling session is still resumable
+    const again = await h.manager.resumeSession({
+      candidateId: row.candidateId,
+      sessionId: "k2",
+    });
+    expect(again).toEqual({ status: "existing", taskId });
+    const sibling = (await h.manager.listResumableSessions()).sessions;
+    expect(sibling.find((r) => r.sessionId === "k2")?.onBoardTaskId).toBe(
+      taskId,
+    );
+    expect(
+      sibling.find((r) => r.sessionId === "k1")?.onBoardTaskId,
+    ).toBeUndefined();
+  });
+
+  it("creates a Development External task for a worktree; a second session of that worktree opens the same task", async () => {
+    const h = await build({
+      sessions: [
+        record({ sessionId: "w1" }),
+        record({ sessionId: "w2", lastActiveAt: hoursAgo(30) }),
+      ],
+    });
+    const rows = (await h.manager.listResumableSessions()).sessions;
+    const first = await h.manager.resumeSession({
+      candidateId: rows[0]?.candidateId as string,
+      sessionId: "w1",
+    });
+    expect(first.status).toBe("created");
+    const taskId = (first as { taskId: string }).taskId;
+    expect(await h.tasks.getTask(taskId)).toMatchObject({
+      type: "development",
+      repositoryId: REPO.id,
+    });
+    expect(await h.bindings.getBindingForTask(taskId)).toMatchObject({
+      external: true,
+      sessionId: "w1",
+    });
+    expect(
+      await h.manager.resumeSession({
+        candidateId: rows[0]?.candidateId as string,
+        sessionId: "w2",
+      }),
+    ).toEqual({ status: "existing", taskId });
+  });
+
+  it("fork binds a fork; a running session is refused; Move here works through the same path", async () => {
+    const h = await build({ running: [claudeHolder(40)] });
+    const rows = (await h.manager.listResumableSessions()).sessions;
+    const input = {
+      candidateId: rows[0]?.candidateId as string,
+      sessionId: "sess-1",
+    };
+    const refused = await h.manager.resumeSession(input);
+    expect(refused).toMatchObject({ status: "refused", reason: "running" });
+    const forked = await h.manager.resumeSession({ ...input, fork: true });
+    expect(forked.status).toBe("created");
+    const binding = await h.bindings.getBindingForTask(
+      (forked as { taskId: string }).taskId,
+    );
+    expect(binding?.forkFromSessionPath).toBe("/store/sess-1.jsonl");
+
+    const moved = await moveHarness();
+    moved.h.state.onSleep = () => {
+      moved.h.state.running = [];
+    };
+    const result = await moved.h.manager.resumeSession({
+      candidateId: moved.candidate.id,
+      sessionId: "sess-1",
+      moveHere: true,
+    });
+    expect(moved.h.state.closed).toHaveLength(1);
+    expect(result.status).toBe("created");
+    expect(await moved.h.inbox.list()).toEqual([]);
+  });
+
+  it("an unknown candidate is refused, nothing created", async () => {
+    const h = await build();
+    expect(
+      await h.manager.resumeSession({
+        candidateId: "import-nope",
+        sessionId: "x",
+      }),
+    ).toMatchObject({ status: "refused", reason: "error" });
+    expect(await h.tasks.listTasks()).toEqual([]);
   });
 });

@@ -7,6 +7,9 @@ import type {
   ImportCandidateListing,
   ImportItemsResult,
   ImportSkipReason,
+  ResumableSession,
+  ResumableSessionListing,
+  ResumeSessionResult,
   UndoImportResult,
 } from "../contracts/import.js";
 
@@ -58,7 +61,7 @@ function candidateLines(
         (s) => s.sessionId === candidate.defaultSessionId,
       ) ?? candidate.sessions[0];
     lines.push(
-      `        ${session?.running?.message ?? "running elsewhere"}${session?.canFork ? ` (fork: --fork ${candidate.id})` : ""}`,
+      `        ${session?.running?.message ?? "running elsewhere"}${session?.canFork ? ` (fork: --fork ${candidate.id})` : ""}${session?.moveHere ? ` (move: --move-here ${candidate.id}; closes herdr pane ${session.moveHere.paneId})` : ""}`,
     );
   }
   return lines;
@@ -127,4 +130,64 @@ export function formatUndoImportText(result: UndoImportResult): string {
     lines.push("Nothing to undo (already undone, or an unknown batch).");
   }
   return lines.join("\n");
+}
+
+/** `resume_list` text: one line per conversation, newest first. */
+export function formatResumeListText(
+  listing: ResumableSessionListing,
+  options: { filtered?: boolean } = {},
+): string {
+  if (listing.sessions.length === 0) {
+    return options.filtered
+      ? "No conversation matches."
+      : "No recent conversations found.";
+  }
+  const lines: string[] = [];
+  for (const row of listing.sessions) {
+    lines.push(
+      `  ${row.sessionId}  ${row.displayTitle}`,
+      `        ${[
+        row.harness,
+        row.groupLabel,
+        row.branch,
+        row.folderPath,
+        formatAge(row.lastActiveAt, listing.scannedAt),
+        row.hidden === "tiny" ? "short" : undefined,
+        row.taskType === "development" ? "worktree → Development" : "→ Chat",
+      ]
+        .filter(Boolean)
+        .join(" · ")}`,
+    );
+    const state = resumeState(row);
+    if (state) lines.push(`        ${state}`);
+  }
+  lines.push(
+    "Resume one with: harbormaster resume <sessionId> [--fork | --move-here]",
+  );
+  for (const source of listing.sources) {
+    if (source.error) lines.push(`Note: ${source.label}: ${source.error}`);
+  }
+  return lines.join("\n");
+}
+
+function resumeState(row: ResumableSession): string | undefined {
+  if (row.onBoardTaskId) return `already a task (${row.onBoardTaskId})`;
+  if (row.moveHere) {
+    return `${row.running?.message ?? "open in herdr"} (--move-here closes herdr pane ${row.moveHere.paneId})`;
+  }
+  if (row.running) {
+    return `${row.running.message}${row.canFork ? " (--fork)" : ""}`;
+  }
+  return undefined;
+}
+
+/** `resume_session` result text. */
+export function formatResumeResultText(result: ResumeSessionResult): string {
+  if (result.status === "created") {
+    return `Created task ${result.taskId} bound to that conversation. Open the task in Harbormaster to continue.`;
+  }
+  if (result.status === "existing") {
+    return `That conversation is already task ${result.taskId}. Open the task in Harbormaster to continue.`;
+  }
+  return `Not resumed: ${SKIP_LABEL[result.reason]}${result.detail ? ` (${result.detail})` : ""}.`;
 }

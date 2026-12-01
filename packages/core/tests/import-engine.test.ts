@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import type {
+  ImportOrchestratorPane,
   ImportOrchestratorRecord,
   ImportPullRequestInfo,
   ImportSessionRecord,
@@ -10,11 +11,13 @@ import type {
 } from "../src/contracts/import.js";
 import {
   buildImportCandidates,
+  buildResumeRows,
   countLeftOut,
   humanizeBranch,
   type ImportEngineInput,
   type ImportFolderFacts,
   importCandidateId,
+  isTinySession,
   proposeTitle,
   summarizeImport,
 } from "../src/engines/import.js";
@@ -361,7 +364,7 @@ describe("running elsewhere (I3, I13)", () => {
     }
   });
 
-  it("herdr says running: a ref with the session id is session-exact, a bare agent is folder-level; herdr names the place", () => {
+  it("herdr says running: a ref with the session id is session-exact, a bare agent of the same harness is folder-level; herdr names the place", () => {
     const record = (
       refs: ImportOrchestratorRecord["sessions"],
     ): ImportOrchestratorRecord => ({
@@ -385,15 +388,26 @@ describe("running elsewhere (I3, I13)", () => {
     expect(
       exact.sessions.find((s) => s.sessionId === "b")?.running,
     ).toMatchObject({ where: "herdr", precision: "session" });
-    // the other Pi session in the folder is conservatively running too (the herdr pane's agent is a Pi)
+    // R2: a record whose pane names a session marks only that one; the other Pi session stays free
     expect(
       exact.sessions.find((s) => s.sessionId === "a")?.running,
-    ).toMatchObject({ where: "herdr", precision: "folder" });
+    ).toBeUndefined();
+    // an agent without a session ref still marks the same harness in its folder
+    const bare = only(
+      run({
+        sessions: [session({ harness: "pi", sessionId: "a" })],
+        orchestrations: [record([{ agent: "pi", harness: "pi" }])],
+      }),
+    );
+    expect(bare.sessions[0]?.running).toMatchObject({
+      where: "herdr",
+      precision: "folder",
+    });
     // herdr + a process for the same session: herdr wins as the place
     const both = only(
       run({
         sessions: [session({ harness: "pi", sessionId: "a" })],
-        orchestrations: [record([])],
+        orchestrations: [record([{ agent: "pi", harness: "pi" }])],
         running: [proc({ harness: "pi" })],
       }),
     );
@@ -500,5 +514,617 @@ describe("grouping, sorting, left out", () => {
     expect(summarizeImport(1, ["Pi"], {}).title).toBe(
       "Imported 1 task from Pi",
     );
+  });
+});
+
+// --- Revision 2 (docs/import.md R1-R6) -----------------------------------
+
+const CHECKOUT: ImportFolderFacts = {
+  exists: true,
+  kind: "checkout",
+  repositoryId: "github.com/acme/app",
+  groupLabel: "acme/app",
+  branch: "main",
+};
+
+describe("one item per session in a checkout or folder (R1)", () => {
+  const three = [
+    session({ sessionId: "a", cwd: "/code/app", title: "Fix login" }),
+    session({
+      sessionId: "b",
+      cwd: "/code/app",
+      lastActiveAt: daysAgo(2),
+      title: "Add search",
+    }),
+    session({
+      harness: "pi",
+      sessionId: "c",
+      cwd: "/code/app",
+      lastActiveAt: daysAgo(3),
+    }),
+  ];
+
+  it("a checkout and a plain folder list every session as its own item; a worktree stays one item", () => {
+    for (const kind of ["checkout", "folder"] as const) {
+      const groups = run({
+        sessions: three,
+        facts: () => ({ ...CHECKOUT, kind }),
+      });
+      const items = groups.flatMap((g) => g.candidates);
+      expect(items).toHaveLength(3);
+      expect(items.map((c) => c.sessions.length)).toEqual([1, 1, 1]);
+      const folderId = importCandidateId("/code/app");
+      for (const item of items)
+        expect(item.id.startsWith(`${folderId}.`)).toBe(true);
+      expect(new Set(items.map((c) => c.id)).size).toBe(3);
+    }
+    expect(
+      only(run({ sessions: three, facts: () => WORKTREE })).sessions,
+    ).toHaveLength(3);
+  });
+
+  it("dedupes by session only: a folder task on the same folder does not hide the others", () => {
+    const items = run({
+      sessions: three,
+      facts: () => CHECKOUT,
+      board: {
+        folders: new Map([["/code/app", "folder-task"]]),
+        sessionIds: new Map([["b", "task-b"]]),
+        sessionPaths: new Map(),
+      },
+    }).flatMap((g) => g.candidates);
+    expect(items.filter((c) => c.blocked === "on-board")).toHaveLength(1);
+    expect(items.find((c) => c.blocked)?.onBoardTaskId).toBe("task-b");
+    // a worktree item is still deduped by its folder
+    expect(
+      only(
+        run({
+          sessions: three,
+          facts: () => WORKTREE,
+          board: {
+            folders: new Map([["/code/app", "folder-task"]]),
+            sessionIds: new Map(),
+            sessionPaths: new Map(),
+          },
+        }),
+      ).blocked,
+    ).toBe("on-board");
+  });
+
+  it("titles: workspace name only when a pane references THAT session, then session title, PR title, branch, folder", () => {
+    const record: ImportOrchestratorRecord = {
+      source: "herdr",
+      orchestratorSession: "default",
+      workspaceName: "Billing rework",
+      cwd: "/code/app",
+      sessions: [],
+      running: false,
+      serverRunning: false,
+      panes: [
+        {
+          paneId: "w1:p1",
+          agent: "claude",
+          harness: "claude-code",
+          session: { agent: "claude", harness: "claude-code", sessionId: "b" },
+          live: false,
+        },
+      ],
+    };
+    const items = run({
+      sessions: three,
+      facts: () => CHECKOUT,
+      orchestrations: [record],
+      pullRequest: () => ({
+        number: 1,
+        url: "u",
+        title: "PR title",
+        state: "open",
+      }),
+    }).flatMap((g) => g.candidates);
+    const byTitle = (id: string) =>
+      items.find((c) => c.defaultSessionId === id);
+    expect(byTitle("b")).toMatchObject({
+      title: "Billing rework",
+      titleSource: "herdr",
+    });
+    // session title beats the PR title for per-session items
+    expect(byTitle("a")).toMatchObject({
+      title: "Fix login",
+      titleSource: "session",
+    });
+    expect(byTitle("c")).toMatchObject({
+      title: "PR title",
+      titleSource: "pull-request",
+    });
+  });
+});
+
+describe("tiny and per-folder preselect (R6)", () => {
+  it("tiny: no prompt, or few prompts AND few replies", () => {
+    expect(isTinySession({ userPrompts: 0, agentReplies: 50 })).toBe(true);
+    expect(isTinySession({ userPrompts: 2 })).toBe(true);
+    expect(isTinySession({ userPrompts: 2, agentReplies: 7 })).toBe(true);
+    expect(isTinySession({ userPrompts: 1, agentReplies: 8 })).toBe(false);
+    expect(isTinySession({ userPrompts: 3 })).toBe(false);
+    const item = only(
+      run({
+        sessions: [session({ userPrompts: 1, agentReplies: 9 })],
+      }),
+    );
+    expect(item.hidden).toBeUndefined();
+    expect(
+      only(run({ sessions: [session({ userPrompts: 1, agentReplies: 2 })] }))
+        .hidden,
+    ).toBe("tiny");
+  });
+
+  it("pre-ticks the 5 newest eligible per-session items of a folder; blocked, tiny and stale ones never count", () => {
+    const sessions = Array.from({ length: 8 }, (_, i) =>
+      session({
+        sessionId: `s${i}`,
+        cwd: "/code/app",
+        lastActiveAt: daysAgo(i * 0.5 + 0.1),
+        // s0 is tiny, s1 is running (a Claude registry entry)
+        userPrompts: i === 0 ? 1 : 5,
+      }),
+    );
+    const items = run({
+      sessions,
+      facts: () => CHECKOUT,
+      running: [
+        { harness: "claude-code", pid: 9, cwd: "/elsewhere", sessionId: "s1" },
+      ],
+    }).flatMap((g) => g.candidates);
+    const ticked = items
+      .filter((c) => c.preselected)
+      .map((c) => c.defaultSessionId);
+    expect(ticked).toEqual(["s2", "s3", "s4", "s5", "s6"]);
+    // s7 is within 7 days but beyond the cap
+    expect(items.find((c) => c.defaultSessionId === "s7")?.preselected).toBe(
+      false,
+    );
+  });
+});
+
+describe("herdr marks (R2)", () => {
+  const pane = (
+    over: Partial<ImportOrchestratorPane>,
+  ): ImportOrchestratorPane => ({
+    paneId: "w1:p1",
+    agent: "pi",
+    harness: "pi",
+    live: true,
+    agentStatus: "working",
+    ...over,
+  });
+  const record = (
+    panes: ImportOrchestratorPane[],
+    over: Partial<ImportOrchestratorRecord> = {},
+  ): ImportOrchestratorRecord => ({
+    source: "herdr",
+    orchestratorSession: "default",
+    cwd: "/code/app-wt",
+    sessions: [],
+    running: true,
+    serverRunning: true,
+    panes,
+    ...over,
+  });
+  const two = [
+    session({ harness: "pi", sessionId: "a" }),
+    session({ harness: "pi", sessionId: "b", lastActiveAt: daysAgo(3) }),
+    session({
+      harness: "claude-code",
+      sessionId: "c",
+      lastActiveAt: daysAgo(4),
+    }),
+  ];
+  const marked = (groups: ReturnType<typeof run>) =>
+    Object.fromEntries(
+      only(groups).sessions.map((s) => [s.sessionId, s.running?.where ?? null]),
+    );
+
+  it("a pane naming a session marks exactly it, even from another folder", () => {
+    expect(
+      marked(
+        run({
+          sessions: two,
+          orchestrations: [
+            record(
+              [
+                pane({
+                  session: { agent: "pi", harness: "pi", sessionId: "b" },
+                }),
+              ],
+              { cwd: "/code/somewhere-else" },
+            ),
+          ],
+        }),
+      ),
+    ).toEqual({ a: null, b: "herdr", c: null });
+  });
+
+  it("a pane naming a session in its own folder leaves the harness's other sessions free; a saved or live-less pane marks no folder", () => {
+    expect(
+      marked(
+        run({
+          sessions: two,
+          orchestrations: [
+            record([
+              pane({ session: { agent: "pi", harness: "pi", sessionId: "b" } }),
+            ]),
+          ],
+        }),
+      ),
+    ).toEqual({ a: null, b: "herdr", c: null });
+    expect(
+      marked(
+        run({
+          sessions: two,
+          orchestrations: [
+            record([pane({ live: false, agentStatus: undefined })], {
+              serverRunning: false,
+              running: false,
+            }),
+          ],
+        }),
+      ),
+    ).toEqual({ a: null, b: null, c: null });
+  });
+
+  it("a pane with a harness but no session marks that harness in its own folder only", () => {
+    const orchestrations = [record([pane({})])];
+    expect(marked(run({ sessions: two, orchestrations }))).toEqual({
+      a: "herdr",
+      b: "herdr",
+      c: null,
+    });
+    // another folder: nothing
+    expect(
+      marked(
+        run({
+          sessions: two,
+          orchestrations: [record([pane({})], { cwd: "/code/other" })],
+        }),
+      ),
+    ).toEqual({ a: null, b: null, c: null });
+  });
+
+  it("a pane with no harness marks nothing", () => {
+    expect(
+      marked(
+        run({
+          sessions: two,
+          orchestrations: [
+            record([pane({ agent: undefined, harness: undefined })]),
+          ],
+        }),
+      ),
+    ).toEqual({ a: null, b: null, c: null });
+  });
+
+  it("a saved pane marks its session as saved whatever the server state (unknown, running or stopped)", () => {
+    const saved = pane({
+      live: false,
+      agentStatus: undefined,
+      session: { agent: "pi", harness: "pi", sessionId: "b" },
+    });
+    expect(
+      marked(
+        run({
+          sessions: two,
+          orchestrations: [
+            record([saved], { serverRunning: false, running: false }),
+          ],
+        }),
+      ),
+    ).toEqual({ a: null, b: "saved", c: null });
+    expect(
+      marked(
+        run({
+          sessions: two,
+          orchestrations: [
+            record([saved], { serverRunning: true, running: false }),
+          ],
+        }),
+      ),
+    ).toEqual({ a: null, b: "saved", c: null });
+    expect(
+      marked(
+        run({
+          sessions: two,
+          orchestrations: [
+            record([saved], { serverRunning: undefined, running: false }),
+          ],
+        }),
+      ),
+    ).toEqual({ a: null, b: "saved", c: null });
+    const row = only(
+      run({
+        sessions: two,
+        orchestrations: [
+          record([saved], { serverRunning: false, running: false }),
+        ],
+      }),
+    ).sessions.find((s) => s.sessionId === "b");
+    expect(row?.running?.message).toContain("Saved in herdr");
+  });
+
+  it("a record without panes: exact refs, plus the same-harness same-folder rule for a bare agent; no 'every session' fallback", () => {
+    const legacy = (refs: ImportOrchestratorRecord["sessions"]) =>
+      ({
+        source: "herdr",
+        orchestratorSession: "default",
+        cwd: "/code/app-wt",
+        sessions: refs,
+        running: true,
+      }) satisfies ImportOrchestratorRecord;
+    expect(
+      marked(
+        run({
+          sessions: two,
+          orchestrations: [
+            legacy([{ agent: "pi", harness: "pi", sessionId: "a" }]),
+          ],
+        }),
+      ),
+    ).toEqual({ a: "herdr", b: null, c: null });
+    expect(
+      marked(run({ sessions: two, orchestrations: [legacy([])] })),
+    ).toEqual({
+      a: null,
+      b: null,
+      c: null,
+    });
+  });
+
+  it("processes: any harness' session id marks exactly that session anywhere; app-server is `app`; no id stays folder-level", () => {
+    const proc = (over: Partial<RunningAgentProcess>): RunningAgentProcess => ({
+      harness: "pi",
+      pid: 4,
+      cwd: "/somewhere",
+      ...over,
+    });
+    expect(
+      marked(
+        run({
+          sessions: [
+            session({ harness: "codex", sessionId: "x" }),
+            session({
+              harness: "codex",
+              sessionId: "y",
+              lastActiveAt: daysAgo(2),
+            }),
+          ],
+          running: [
+            proc({ harness: "codex", sessionId: "y", host: "app-server" }),
+          ],
+        }),
+      ),
+    ).toEqual({ x: null, y: "app" });
+    expect(
+      marked(
+        run({
+          sessions: two,
+          running: [proc({ cwd: "/code/app-wt" })],
+        }),
+      ),
+    ).toEqual({ a: "terminal", b: "terminal", c: null });
+  });
+
+  it("a failed process scan marks every unmarked session unknown", () => {
+    const item = only(run({ sessions: two, runningUnknown: "ps failed" }));
+    expect(
+      item.sessions.every((s) => s.running?.message.includes("Couldn't check")),
+    ).toBe(true);
+    expect(item.sessions.some((s) => s.moveHere)).toBe(false);
+  });
+});
+
+describe("Move here offer (R3)", () => {
+  const live = (
+    status: ImportOrchestratorPane["agentStatus"],
+    over: Partial<ImportOrchestratorPane> = {},
+  ): ImportOrchestratorPane => ({
+    paneId: "w1:p2",
+    agent: "claude",
+    harness: "claude-code",
+    live: true,
+    agentStatus: status,
+    session: { agent: "claude", harness: "claude-code", sessionId: "s1" },
+    ...over,
+  });
+  const rec = (
+    panes: ImportOrchestratorPane[],
+    over: Partial<ImportOrchestratorRecord> = {},
+  ): ImportOrchestratorRecord => ({
+    source: "herdr",
+    orchestratorSession: "work",
+    workspaceName: "Billing rework",
+    cwd: "/code/app-wt",
+    sessions: [],
+    running: true,
+    serverRunning: true,
+    panes,
+    ...over,
+  });
+  const offer = (
+    orchestrations: ImportOrchestratorRecord[],
+    extra: Partial<ImportEngineInput> = {},
+  ) =>
+    only(
+      run({
+        sessions: [session({ sessionId: "s1" })],
+        orchestrations,
+        moveEnabled: true,
+        ...extra,
+      }),
+    ).sessions[0];
+
+  it("offered for one exact live idle or done pane, with the confirmation and the running message", () => {
+    for (const status of ["idle", "done"] as const) {
+      const row = offer([rec([live(status)])]);
+      expect(row?.moveHere).toEqual({
+        orchestrator: "herdr",
+        orchestratorSession: "work",
+        paneId: "w1:p2",
+        workspaceName: "Billing rework",
+        agentStatus: status,
+        confirm:
+          "This closes the pane w1:p2 (workspace “Billing rework”) in herdr.",
+      });
+      expect(
+        offer([rec([live(status, { lastInWorkspace: true })])])?.moveHere
+          ?.confirm,
+      ).toBe(
+        "This closes the pane w1:p2 (workspace “Billing rework”) in herdr. Its workspace closes with it.",
+      );
+      expect(row?.running?.message).toBe(
+        `Open in herdr (${status}): Move here, or fork it.`,
+      );
+    }
+  });
+
+  it("never offered mid-turn, blocked, unknown, without the pane control, with a second pane, or beside a saved / folder-level mark", () => {
+    for (const status of ["working", "blocked", "unknown"] as const) {
+      expect(offer([rec([live(status)])])?.moveHere).toBeUndefined();
+    }
+    expect(
+      offer([rec([live("idle")])], { moveEnabled: false })?.moveHere,
+    ).toBeUndefined();
+    expect(
+      offer([rec([live("idle"), live("idle", { paneId: "w1:p3" })])])?.moveHere,
+    ).toBeUndefined();
+    // a second pane of the same harness without a session could hold it too
+    expect(
+      offer([
+        rec([
+          live("idle"),
+          live("idle", { paneId: "w1:p3", session: undefined }),
+        ]),
+      ])?.moveHere,
+    ).toBeUndefined();
+    // a saved pane (stopped server) naming it as well
+    expect(
+      offer([
+        rec([live("idle")]),
+        rec(
+          [
+            live("idle", {
+              live: false,
+              agentStatus: undefined,
+              paneId: "w2:p1",
+            }),
+          ],
+          { serverRunning: false },
+        ),
+      ])?.moveHere,
+    ).toBeUndefined();
+    // a failed process scan suppresses every offer
+    expect(
+      offer([rec([live("idle")])], { runningUnknown: "ps failed" })?.moveHere,
+    ).toBeUndefined();
+    // the pane's own process does not prevent the offer
+    expect(
+      offer([rec([live("idle")])], {
+        running: [
+          {
+            harness: "claude-code",
+            pid: 5,
+            cwd: "/code/app-wt",
+            sessionId: "s1",
+          },
+        ],
+      })?.moveHere,
+    ).toBeDefined();
+  });
+});
+
+describe("Resume rows (R4)", () => {
+  it("one row per session, newest first; worktree → development, checkout → chat; hidden folders skipped; tiny listed", () => {
+    const wt = run({
+      sessions: [
+        session({ sessionId: "w1", title: "Wt title" }),
+        session({ sessionId: "w2", lastActiveAt: daysAgo(4) }),
+      ],
+    });
+    const rows = buildResumeRows(wt);
+    expect(rows.map((r) => r.sessionId)).toEqual(["w1", "w2"]);
+    expect(rows[0]).toMatchObject({
+      taskType: "development",
+      folderKind: "worktree",
+      displayTitle: "Wt title",
+      candidateId: importCandidateId("/code/app-wt"),
+    });
+    // a session without a title takes the item's title
+    expect(rows[1]?.displayTitle).toBe("Wt title");
+
+    const checkout = buildResumeRows(
+      run({
+        sessions: [
+          session({ sessionId: "k1", cwd: "/code/app", userPrompts: 1 }),
+          session({
+            sessionId: "k2",
+            cwd: "/code/app",
+            lastActiveAt: daysAgo(2),
+          }),
+        ],
+        facts: () => CHECKOUT,
+      }),
+    );
+    expect(checkout.map((r) => [r.sessionId, r.taskType, r.hidden])).toEqual([
+      ["k1", "chat", "tiny"],
+      ["k2", "chat", undefined],
+    ]);
+
+    expect(
+      buildResumeRows(
+        run({ sessions: [session({ cwd: "/" })], facts: () => undefined }),
+      ),
+    ).toEqual([]);
+    expect(
+      buildResumeRows(
+        run({
+          sessions: [session()],
+          facts: () => ({ ...WORKTREE, exists: false }),
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("onBoardTaskId: the bound session's task, or the task of a worktree item already on the board", () => {
+    const rows = buildResumeRows(
+      run({
+        sessions: [
+          session({ sessionId: "w1" }),
+          session({ sessionId: "w2", lastActiveAt: daysAgo(4) }),
+        ],
+        board: {
+          folders: new Map([["/code/app-wt", "task-wt"]]),
+          sessionIds: new Map(),
+          sessionPaths: new Map(),
+        },
+      }),
+    );
+    expect(rows.map((r) => r.onBoardTaskId)).toEqual(["task-wt", "task-wt"]);
+    const chat = buildResumeRows(
+      run({
+        sessions: [
+          session({ sessionId: "k1", cwd: "/code/app" }),
+          session({
+            sessionId: "k2",
+            cwd: "/code/app",
+            lastActiveAt: daysAgo(2),
+          }),
+        ],
+        facts: () => CHECKOUT,
+        board: {
+          folders: new Map(),
+          sessionIds: new Map([["k2", "task-k2"]]),
+          sessionPaths: new Map(),
+        },
+      }),
+    );
+    expect(chat.map((r) => r.onBoardTaskId)).toEqual([undefined, "task-k2"]);
   });
 });

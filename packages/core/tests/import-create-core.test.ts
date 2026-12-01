@@ -44,26 +44,31 @@ describe("createCore({ import: { home } })", () => {
     });
     const listing = await core.commands.listImportCandidates();
     const candidates = listing.groups.flatMap((group) => group.candidates);
-    // all four recorded sessions ran in the same folder: one candidate with four sessions
-    expect(candidates).toHaveLength(1);
-    const [candidate] = candidates;
-    expect(candidate?.sessions.map((s) => s.harness).sort()).toEqual([
+    // all four recorded sessions ran in the same plain folder: one item per session (R1)
+    expect(candidates).toHaveLength(4);
+    expect(candidates.every((c) => c.sessions.length === 1)).toBe(true);
+    expect(candidates.map((c) => c.sessions[0]?.harness).sort()).toEqual([
       "claude-code",
       "codex",
       "cursor",
       "pi",
     ]);
-    expect(candidate?.sessions.every((s) => s.userPrompts === 3)).toBe(true);
+    expect(candidates.every((c) => c.sessions[0]?.userPrompts === 3)).toBe(
+      true,
+    );
     // a live Cursor process in the folder: its session is running, no fork (capability read from the adapter)
-    const cursor = candidate?.sessions.find((s) => s.harness === "cursor");
+    const cursor = candidates
+      .flatMap((c) => c.sessions)
+      .find((s) => s.harness === "cursor");
     expect(cursor).toMatchObject({
       canFork: false,
       running: { where: "terminal", precision: "folder" },
     });
     expect(
-      candidate?.sessions
+      candidates
+        .flatMap((c) => c.sessions)
         .filter((s) => s.harness !== "cursor")
-        .every((s) => s.canFork),
+        .every((s) => s.canFork && !s.running),
     ).toBe(true);
     expect(listing.sources.map((s) => s.id)).toEqual([
       "pi",

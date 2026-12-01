@@ -59,6 +59,8 @@ describe("tool catalog", () => {
       "import_list",
       "import_apply",
       "import_undo",
+      "resume_list",
+      "resume_session",
     ]);
     for (const tool of TOOL_CATALOG) {
       expect(tool.inputSchema.type).toBe("object");

@@ -9,6 +9,10 @@ import type {
   ImportCandidateListing,
   ImportItemsInput,
   ImportItemsResult,
+  ResumableSession,
+  ResumableSessionListing,
+  ResumeSessionInput,
+  ResumeSessionResult,
   UndoImportResult,
 } from "../src/contracts/import.js";
 import {
@@ -159,6 +163,20 @@ describe("catalog", () => {
       "import_apply",
       "import_undo",
     ]);
+    const resume = TOOL_CATALOG.filter((t) => t.name.startsWith("resume_"));
+    expect(resume.map((t) => t.name)).toEqual([
+      "resume_list",
+      "resume_session",
+    ]);
+    for (const tool of resume) {
+      expect(tool.description).toMatch(/USER's/);
+      expect(tool.description).toMatch(/Only run it when the user asked/);
+    }
+    // Move here says it closes a herdr pane
+    expect(resume[1]?.description).toMatch(/CLOSES the herdr pane/);
+    expect(
+      TOOL_CATALOG.find((t) => t.name === "import_apply")?.description,
+    ).toMatch(/CLOSES that herdr pane/);
     for (const tool of tools.slice(0, 2)) {
       expect(tool.description).toMatch(/USER's existing agent sessions/);
       expect(tool.description).toMatch(/Only run it when the user asked/);
@@ -276,5 +294,164 @@ describe("import_undo", () => {
     expect(
       formatUndoImportText({ batchId: "b", removed: [], kept: [] }),
     ).toContain("Nothing to undo");
+  });
+});
+
+describe("import_apply moveHere", () => {
+  it("marks the listed candidates with moveHere", async () => {
+    let sent: ImportItemsInput | undefined;
+    await call(
+      "import_apply",
+      { candidateIds: ["c1", "a1"], moveHere: ["a1"] },
+      fake({
+        importItems: async (input) => {
+          sent = input;
+          return { imported: [], skipped: [], leftOut: {} };
+        },
+      }),
+    );
+    expect(sent?.items).toEqual([
+      { candidateId: "c1", sessionId: "s-c1", title: "Title c1" },
+      {
+        candidateId: "a1",
+        sessionId: "s-a1",
+        title: "Title a1",
+        moveHere: true,
+      },
+    ]);
+  });
+});
+
+function row(
+  over: Partial<ResumableSession> & { sessionId: string },
+): ResumableSession {
+  return {
+    harness: "claude-code",
+    sessionPath: `/s/${over.sessionId}`,
+    lastActiveAt: "2026-11-24T12:00:00.000Z",
+    userPrompts: 4,
+    canFork: true,
+    candidateId: `cand-${over.sessionId}`,
+    folderPath: "/code/billing",
+    folderKind: "checkout",
+    groupLabel: "acme/billing",
+    taskType: "chat",
+    displayTitle: `Chat ${over.sessionId}`,
+    ...over,
+  };
+}
+
+const resumeListing: ResumableSessionListing = {
+  scannedAt: NOW,
+  sources: [{ id: "claude-code", label: "Claude Code", found: 3 }],
+  sessions: [
+    row({ sessionId: "r1", displayTitle: "Fix the Invoice bug" }),
+    row({
+      sessionId: "r2",
+      harness: "codex",
+      folderPath: "/code/search",
+      groupLabel: "acme/search",
+      displayTitle: "Add search",
+      onBoardTaskId: "t-5",
+    }),
+    row({
+      sessionId: "r3",
+      displayTitle: "Open pane",
+      running: {
+        where: "herdr",
+        precision: "session",
+        message: "Open in herdr (idle): Move here, or fork it.",
+      },
+      moveHere: {
+        orchestrator: "herdr",
+        orchestratorSession: "default",
+        paneId: "w1:p2",
+        agentStatus: "idle",
+        confirm: "x",
+      },
+    }),
+  ],
+};
+
+describe("resume_list", () => {
+  it("lists rows with their state and filters by title, folder and agent, case-insensitively", async () => {
+    const commands = fake({ listResumableSessions: async () => resumeListing });
+    const all = await call("resume_list", {}, commands);
+    expect(all.text).toContain("r1  Fix the Invoice bug");
+    expect(all.text).toContain("already a task (t-5)");
+    expect(all.text).toContain("--move-here closes herdr pane w1:p2");
+    expect(all.text).toContain("harbormaster resume <sessionId>");
+    const byTitle = await call("resume_list", { query: "invoice" }, commands);
+    expect(byTitle.text).toContain("r1");
+    expect(byTitle.text).not.toContain("r2");
+    expect(
+      (await call("resume_list", { query: "SEARCH" }, commands)).text,
+    ).toContain("r2");
+    expect(
+      (await call("resume_list", { query: "codex" }, commands)).text,
+    ).toMatch(/r2/);
+    expect((await call("resume_list", { query: "zzz" }, commands)).text).toBe(
+      "No conversation matches.",
+    );
+  });
+
+  it("forwards includeOlder", async () => {
+    let asked: unknown;
+    await call(
+      "resume_list",
+      { includeOlder: true },
+      fake({
+        listResumableSessions: async (input) => {
+          asked = input;
+          return resumeListing;
+        },
+      }),
+    );
+    expect(asked).toEqual({ includeOlder: true });
+  });
+});
+
+describe("resume_session", () => {
+  it("resolves the candidate from the session id, passes fork / moveHere, and says what to do next", async () => {
+    let sent: ResumeSessionInput | undefined;
+    const answers: ResumeSessionResult[] = [
+      { status: "created", taskId: "t-9" },
+      { status: "existing", taskId: "t-5" },
+      { status: "refused", reason: "running", detail: "Running in herdr." },
+    ];
+    const commands = fake({
+      listResumableSessions: async () => resumeListing,
+      resumeSession: async (input) => {
+        sent = input;
+        return answers.shift() as ResumeSessionResult;
+      },
+    });
+    const created = await call(
+      "resume_session",
+      { sessionId: "r3", moveHere: true },
+      commands,
+    );
+    expect(sent).toEqual({
+      candidateId: "cand-r3",
+      sessionId: "r3",
+      moveHere: true,
+    });
+    expect(created.text).toContain(
+      "Open the task in Harbormaster to continue.",
+    );
+    const existing = await call(
+      "resume_session",
+      { sessionId: "r2", candidateId: "given", fork: true },
+      commands,
+    );
+    expect(sent).toEqual({ candidateId: "given", sessionId: "r2", fork: true });
+    expect(existing.text).toContain("already task t-5");
+    const refused = await call("resume_session", { sessionId: "r1" }, commands);
+    expect(refused.text).toBe(
+      "Not resumed: running elsewhere (Running in herdr.).",
+    );
+    await expect(
+      call("resume_session", { sessionId: "nope" }, commands),
+    ).rejects.toThrow(/No conversation with session id nope/);
   });
 });
