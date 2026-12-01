@@ -178,7 +178,24 @@ export const TASK_STATES: readonly TaskState[] = [
 export interface Task {
   id: string;
   kind: TaskKind;
+  /**
+   * Legacy column (docs/language.md "Rename impact"): dual-written from
+   * `phase` for older builds during the transition; read only by the
+   * load-time migration. New code reads `phase` / `stage`.
+   */
   state: TaskState;
+  /** The phase of `stage` (docs/language.md N4). Filled by the load-time migration. */
+  phase?: import("./stages.js").TaskPhase;
+  /** The task's type (docs/language.md C2). Filled by the load-time migration. */
+  type?: import("./stages.js").TaskTypeId;
+  /** Id of the task's stage within its type. Filled by the load-time migration. */
+  stage?: string;
+  /** Inputs given on entering the current stage (e.g. `permalink`); cleared on leaving it. */
+  stageInputs?: Record<string, string>;
+  /** Deploy environment while in a `deploy`-behavior stage; cleared on leaving it. */
+  environment?: import("./stages.js").TaskEnvironment;
+  /** How a Done task ended; set on entering Done, cleared on leaving it. */
+  outcome?: import("./stages.js").TaskOutcome;
   title: string;
   initialPrompt: string;
   /**
@@ -350,6 +367,11 @@ export interface TaskLaunch {
  */
 export interface BoardGroup {
   id: string;
+  /** All tasks view: the stage the group's tasks sit in (with its type). */
+  stageId?: string;
+  typeId?: string;
+  /** Short type label for the group's tag ("Dev", "Review", "Chat"). */
+  typeLabel?: string;
   /** Awaiting-reason heading ("Review", "Slack response", a deploy stage label); unset outside the awaiting column. */
   primaryLabel?: string;
   /** Short repository name (last path segment), or "scratch" for repository-less tasks. */
@@ -359,7 +381,13 @@ export interface BoardGroup {
 
 /** Manager-composed, never persisted: one board column and its grouped tasks in order. */
 export interface BoardColumn {
+  /** Legacy: the phase as a `TaskState` (All tasks view). Removed by the rename. */
   state: TaskState;
+  /** Column id: the phase (All tasks view) or the stage id (a type's view). */
+  id?: string;
+  phase?: import("./stages.js").TaskPhase;
+  /** Set in a type's view: the stage this column shows. */
+  stageId?: string;
   title: string;
   groups: BoardGroup[];
 }

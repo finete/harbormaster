@@ -1,3 +1,4 @@
+export * from "./automations.js";
 export * from "./commands.js";
 export * from "./doctor.js";
 export * from "./events.js";
@@ -11,5 +12,6 @@ export * from "./onboarding.js";
 export * from "./rules.js";
 export * from "./services.js";
 export * from "./settings.js";
+export * from "./stages.js";
 export * from "./usage.js";
 export * from "./workspace.js";

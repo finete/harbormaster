@@ -193,6 +193,8 @@ export interface KnownLocation {
 }
 
 export interface CreateTaskInput extends TaskAgentInput {
+  /** The task's type (docs/language.md C2); default derived from the input (reviewer PR → review, in place → chat, else development). */
+  type?: import("./stages.js").TaskTypeId;
   title: string;
   initialPrompt: string;
   kind?: TaskKind;
@@ -246,6 +248,8 @@ export interface UpdateTaskInput {
 }
 
 export interface ToDoneOptions {
+  /** How the task ends (docs/language.md C7): Done = `completed` (default), Drop = `dropped`. */
+  outcome?: import("./stages.js").TaskOutcome;
   /**
    * Absolute paths a frontend still has live processes in (e.g. the cwds of
    * its open pty panes). On the question call they decide the "Its terminal
@@ -406,6 +410,12 @@ export interface LaunchTaskInput {
    * (`launchedFromTaskId`) when `fromTaskId` is given.
    */
   relation: "child" | "standalone";
+  /**
+   * The task's type (docs/language.md N12): replaces the tool's `mode`
+   * (`task` → `development`; `mode` stays an alias for one release).
+   * `review` needs `pullRequest`; `chat` implies `inPlace`.
+   */
+  type?: import("./stages.js").TaskTypeId;
   /** Required for `relation: "child"`; optional provenance for `standalone` (a non-task Pi session has none). */
   fromTaskId?: string;
   title: string;
