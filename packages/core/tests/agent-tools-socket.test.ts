@@ -123,6 +123,8 @@ describe("tool socket", () => {
     );
     expect(found.text).toContain(`"Child work" (${childId})`);
     expect(found.text).toContain("child");
+    // Reports the type and stage (phase), not a column.
+    expect(found.text).toMatch(/ · Development · (Backlog|In progress) · /);
 
     const status = await callTool(
       socketPath,
@@ -133,6 +135,7 @@ describe("tool socket", () => {
       },
     );
     expect(status.text).toContain(`"Child work" (${childId})`);
+    expect(status.text).toMatch(/ · Development · (Backlog|In progress) · /);
     await expect(
       callTool(socketPath, "subtask_status", {}, {}),
     ).rejects.toThrow("only available inside a Harbormaster task session");
