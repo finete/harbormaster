@@ -161,6 +161,7 @@ import type {
   TaskTypeDefinition,
   TaskTypeId,
 } from "../contracts/stages.js";
+import { TASK_PHASE_TITLES } from "../contracts/stages.js";
 import type {
   TaskUsage,
   TaskUsageQuery,
@@ -2226,15 +2227,31 @@ export class CoreManager implements CoreCommands {
     touch: boolean,
   ): Promise<Task> {
     const task = await this.requireTask(id);
-    const type = this.requireTaskType(task.type);
+    const known = findTaskType(
+      this.loadedTypes ?? builtinTaskTypes(),
+      task.type,
+    );
     // A real stage id wins; otherwise a phase id means the type's first stage
     // in that phase (docs/automations.md A7), so a client without the type
-    // list can still say "in-progress" to Start.
-    const stage =
-      findStage(type, stageId) ??
-      (isTaskPhase(stageId) ? firstStageOfPhase(type, stageId) : undefined);
+    // list can still say "in-progress" to Start. A type that no longer loads
+    // has no stages: a phase id then stands for itself (the stage id equals
+    // the phase id, as the migration names plain stages).
+    let stage: StageDefinition | undefined;
+    if (known) {
+      stage =
+        findStage(known, stageId) ??
+        (isTaskPhase(stageId) ? firstStageOfPhase(known, stageId) : undefined);
+    } else if (isTaskPhase(stageId)) {
+      stage = {
+        id: stageId,
+        label: TASK_PHASE_TITLES[stageId],
+        phase: stageId,
+      };
+    } else {
+      throw new Error(`Unknown task type: ${task.type}`);
+    }
     if (!stage) {
-      throw new Error(`No stage "${stageId}" in type "${type.id}"`);
+      throw new Error(`No stage "${stageId}" in type "${task.type}"`);
     }
     if (stage.phase === "done") {
       throw new Error(

@@ -245,9 +245,22 @@ describe.skipIf(!gitAvailable)("task types registry", () => {
       primaryLabel: "custom-stage",
       typeLabel: "gone",
     });
+    // A stage id of a type that no longer loads is unknowable...
     await expect(
-      f.core.commands.moveTask(parked.id, "in-progress"),
+      f.core.commands.moveTask(parked.id, "approved"),
     ).rejects.toThrow("Unknown task type: gone");
+    // ...but a phase id stands for itself.
+    const moved = await f.core.commands.moveTask(parked.id, "in-progress");
+    expect(moved).toMatchObject({
+      type: "gone",
+      phase: "in-progress",
+      stage: "in-progress",
+    });
+    await f.store.patchTask(parked.id, (task) => ({
+      ...task,
+      phase: "waiting",
+      stage: "custom-stage",
+    }));
     const done = await f.core.commands.toDone(parked.id, {
       force: { confirmed: true },
     });
