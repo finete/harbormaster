@@ -5,9 +5,9 @@ Decision record for Harbormaster's product vocabulary (grilling session,
 words), research how other tools name them
 (`docs/research/language-and-automations.md`), then pick our **names**.
 
-This file changes no code, no UI string and no persisted value. The
-renames listed under "Rename impact" are a separate task, and every
-persisted one ships with a load-time migration (see "Migration rules").
+The renames listed under "Rename impact" are implemented as designed in
+`docs/automations.md` (same PR), and every persisted one ships with a
+load-time migration (see "Migration rules").
 Where this file and older docs disagree about product words or the
 workflow model, this file wins; it revises `docs/design-decisions.md`
 decisions #16 (three verbs) and #19 (column names) and
