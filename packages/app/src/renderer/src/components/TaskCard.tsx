@@ -39,7 +39,7 @@ type TaskCardPresence = PresenceBadge | undefined;
  * One board card: title, branch + repo chip, the agent line (harness ·
  * model · when it started), PR/presence/unread chrome only, plus a
  * muted relative-time indicator (top-right of the title row) and, for
- * Awaiting cards, a "waiting <duration>" fragment in the sub-line — ported
+ * Waiting cards, a "waiting <duration>" fragment in the sub-line — ported
  * from pi-home's card anatomy (`withLastInteraction` +
  * `awaitingSourceText`, src/presentation/home-controller.ts and
  * home-board.ts). The one button on a card is the hover × (Archive, asks
