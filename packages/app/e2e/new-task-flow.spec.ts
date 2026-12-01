@@ -110,31 +110,6 @@ function writePr(number: number, overrides: object = {}): void {
   );
 }
 
-// Same dnd-kit drag simulation as e2e/smoke.spec.ts.
-async function dragTo(card: Locator, target: Locator): Promise<void> {
-  const cardBox = await card.boundingBox();
-  const targetBox = await target.boundingBox();
-  if (!cardBox || !targetBox) throw new Error("drag source/target not visible");
-  const startX = cardBox.x + cardBox.width / 2;
-  const startY = cardBox.y + 12;
-  const endX = targetBox.x + targetBox.width / 2;
-  const endY = targetBox.y + targetBox.height / 2;
-  await window.mouse.move(startX, startY);
-  await window.mouse.down();
-  const steps = 20;
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    await window.mouse.move(
-      startX + (endX - startX) * t,
-      startY + (endY - startY) * t,
-    );
-    await window.waitForTimeout(20);
-  }
-  await window.waitForTimeout(50);
-  await window.mouse.up();
-  await window.waitForTimeout(250);
-}
-
 async function openNewTaskComposer(): Promise<void> {
   await window.getByTestId("board-new-task-button").click();
   await expect(window.getByTestId("new-task-composer")).toBeVisible();

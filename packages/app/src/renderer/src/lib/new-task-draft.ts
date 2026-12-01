@@ -521,6 +521,15 @@ export function planSubmit(
   }
   const where = parseWhere(draft.where);
   const title = effectiveTitle(draft);
+  // A default Development draft on a folder or no folder at all (an in-place
+  // run, a scratch directory) leaves the type to core, which derives Chat
+  // there: Development needs a git branch and would refuse (docs/language.md
+  // C8, C10). Every other type is sent as picked.
+  const typeInput =
+    draft.type === DEFAULT_DRAFT_TYPE &&
+    (where.kind === "folder" || where.kind === "none")
+      ? {}
+      : { type: draft.type };
   const prompt = draft.prompt.trim();
   // Only a known repository has branches to pick; a clone or folder
   // branches off its default branch.
@@ -556,7 +565,7 @@ export function planSubmit(
     return {
       command: "launchTask",
       input: {
-        type: draft.type,
+        ...typeInput,
         relation: parent ? "child" : "standalone",
         ...(parent ? { fromTaskId: parent.id } : {}),
         title,
@@ -578,7 +587,7 @@ export function planSubmit(
   return {
     command: "createTask",
     input: {
-      type: draft.type,
+      ...typeInput,
       title,
       initialPrompt: prompt ? draft.prompt : "",
       ...(where.kind === "repository"

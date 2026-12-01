@@ -232,6 +232,27 @@ describe("planSubmit", () => {
     expect(park.input).not.toHaveProperty("start");
   });
 
+  it("a default Development draft on a folder or no folder leaves the type to core (it derives Chat there); other types are sent as picked", () => {
+    for (const where of [folderWhere("/notes"), WHERE_NONE]) {
+      for (const action of ["start", "park", "background"] as const) {
+        expect(
+          planSubmit({ ...ready, where }, action, null).input,
+        ).not.toHaveProperty("type");
+      }
+    }
+    expect(
+      planSubmit({ ...ready, where: WHERE_NONE, type: "chat" }, "start", null)
+        .input,
+    ).toMatchObject({ type: "chat" });
+    expect(
+      planSubmit(
+        { ...ready, where: folderWhere("/n"), type: "spike" },
+        "park",
+        null,
+      ).input,
+    ).toMatchObject({ type: "spike" });
+  });
+
   it("only a background run carries the permission switch, and only when set", () => {
     const launched = planSubmit(
       { ...ready, harness: "claude-code", bypassPermissions: false },
