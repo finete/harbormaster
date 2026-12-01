@@ -461,6 +461,34 @@ describe("automations runtime through createCore", () => {
     expect(action?.from).not.toHaveProperty("awaitingKind");
   });
 
+  it("a move into the done stage lands the task; `outcome: dropped` records the ending", async () => {
+    const { core } = await setup({
+      "automations/general.yaml": `automations:
+  - id: drop-scratch
+    label: Drop scratch
+    on: harbormaster.task.appeared
+    do: [{ action: move, with: { to: done, outcome: dropped } }]
+`,
+    });
+    const task = await core.commands.createTask({
+      title: "Scratch",
+      initialPrompt: "",
+      start: true,
+    });
+    await core.commands.refresh();
+    const landed = await core.commands.getTask(task.id);
+    expect(landed?.state).toBe("done");
+    expect(landed?.outcome).toBe("dropped");
+    const action = (await core.commands.listEvents({ taskId: task.id })).find(
+      (entry): entry is Extract<AuditEntry, { kind: "action" }> =>
+        entry.kind === "action",
+    );
+    expect(action).toMatchObject({
+      outcome: "applied",
+      with: { to: "done", outcome: "dropped" },
+    });
+  });
+
   it("records a short reason beside the long detail when a move is not applied", async () => {
     const { core } = await setup({
       "automations/general.yaml": `automations:
