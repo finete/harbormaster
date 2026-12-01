@@ -228,7 +228,13 @@ test("sidebar + shortcut open Automations; tiles, drill-in, sheet, Activity and 
   await expect(dev.getByTestId("automations-tile-folder")).toHaveText(
     "Own worktree",
   );
-  await expect(dev.getByTestId("automations-tile-tasks")).toHaveText("1 task");
+  // The seeded task has no repository, so it is a Chat; Development has none.
+  await expect(dev.getByTestId("automations-tile-tasks")).toHaveText("0 tasks");
+  await expect(
+    window
+      .getByTestId("automations-tile-chat")
+      .getByTestId("automations-tile-tasks"),
+  ).toHaveText("1 task");
   await expect(
     dev.getByTestId("automations-stage-chip").filter({ hasText: "In review" }),
   ).toHaveAttribute("data-phase", "waiting");

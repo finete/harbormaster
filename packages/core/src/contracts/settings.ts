@@ -154,7 +154,7 @@ export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
     type: "string",
     default: "development",
     title: "Default task type",
-    help: "The type \"+ New task\" opens on: development, review, chat, or one of your own type ids.",
+    help: 'The type "+ New task" opens on: development, review, chat, or one of your own type ids.',
     section: "agents",
   },
   {
