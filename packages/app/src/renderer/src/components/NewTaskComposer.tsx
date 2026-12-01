@@ -260,7 +260,7 @@ export function NewTaskComposer({
   const lineageIndex = useMemo(() => buildLineageIndex(tasks), [tasks]);
   const mayHaveChild = useCallback(
     (task: Task): boolean =>
-      task.state !== "done" && taskDepth(task, lineageIndex) < maxNestingDepth,
+      task.phase !== "done" && taskDepth(task, lineageIndex) < maxNestingDepth,
     [lineageIndex, maxNestingDepth],
   );
   const parentCandidates = useMemo(
