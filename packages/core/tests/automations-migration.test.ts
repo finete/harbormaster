@@ -26,6 +26,7 @@ import {
 import {
   legacyReposInboxText,
   planRulesMigration,
+  untranslatedInboxText,
 } from "../src/engines/automations/migration.js";
 
 const ids = (yaml: string | undefined): string[] =>
@@ -189,41 +190,80 @@ describe("planning the migration", () => {
     ]);
   });
 
-  it("a rules.yaml that is not valid keeps its text in general.yaml (it then shows as not loaded) and the type files get their defaults", () => {
+  it("a rules.yaml that is not valid goes aside whole: General gets its shipped default and loads, the type files their defaults", () => {
     const result = plan("rules: [\n");
     expect(result.defaultsReplaced).toBe(false);
     expect(result.problems).toEqual([
       expect.stringContaining("not valid YAML"),
     ]);
-    expect(result.plan.files["general.yaml"]).toContain("rules: [");
-    expect(result.plan.files["general.yaml"]).toContain("Not translated");
-    expect(result.plan.files["types/development.yaml"]).toBe(
-      defaultAutomationFiles()["types/development.yaml"],
+    expect(result.untranslated).toEqual([
+      { id: "rules.yaml", label: "the whole rules.yaml" },
+    ]);
+    const aside = result.plan.files["untranslated.yaml"] as string;
+    expect(aside).toContain("rules: [");
+    expect(aside).toContain("NOT loaded");
+    expect(result.plan.files["general.yaml"]).toBe(
+      defaultAutomationFiles()["general.yaml"],
     );
     expect(
       parsed("general.yaml", result.plan.files["general.yaml"] as string)
-        .problems.length,
-    ).toBeGreaterThan(0);
+        .problems,
+    ).toEqual([]);
+    expect(result.plan.files["types/development.yaml"]).toBe(
+      defaultAutomationFiles()["types/development.yaml"],
+    );
   });
 
-  it("untranslatable rules are kept as written and reported", () => {
+  it("an untranslatable rule goes to untranslated.yaml (not loaded) and the rest of General still loads", () => {
     const result = plan(`rules:
   - id: odd
     label: Odd
     on: github.pr.*
     if: task.state + "x" == "y"
     do: [{ action: move, with: { to: done } }]
+  - id: fine
+    label: Fine
+    on: github.pr.*
+    if: task.state == "working"
+    do: [{ action: move, with: { to: done } }]
 `);
     expect(result.problems).toEqual([
       'automation "odd": cannot translate this use of task.state',
     ]);
+    expect(result.untranslated).toEqual([{ id: "odd", label: "Odd" }]);
     const general = result.plan.files["general.yaml"] as string;
-    expect(general).toContain('task.state + "x"');
-    expect(parsed("general.yaml", general).automations).toEqual([]);
+    expect(general).not.toContain('task.state + "x"');
+    const loaded = parsed("general.yaml", general);
+    expect(loaded.problems).toEqual([]);
+    expect(loaded.automations.map((automation) => automation.id)).toEqual([
+      "fine",
+    ]);
+    const aside = result.plan.files["untranslated.yaml"] as string;
+    expect(aside).toContain('task.state + "x"');
+    expect(aside).toContain(
+      "Migration: cannot translate this use of task.state",
+    );
+    expect(aside).toContain("NOT loaded");
+    expect(aside).not.toContain("id: fine");
+    const note = untranslatedInboxText(result.untranslated);
+    expect(note.title).toBe("1 rule couldn't be translated and is off");
+    expect(note.body).toContain("Odd");
+    expect(note.body).toContain("automations/untranslated.yaml");
     // The user had no defaults: the type files get all of theirs back (they were "deleted").
     expect(ids(result.plan.files["types/development.yaml"])).toEqual([
       "pr-approved",
     ]);
+  });
+
+  it("when every rule translates there is no untranslated.yaml", () => {
+    const result = plan(`rules:
+  - id: fine
+    label: Fine
+    on: github.pr.*
+    do: [{ action: move, with: { to: working } }]
+`);
+    expect(result.untranslated).toEqual([]);
+    expect(result.plan.files).not.toHaveProperty("untranslated.yaml");
   });
 
   it("per-repository files move to legacy-repos/ and are listed for one Other inbox item", () => {

@@ -643,6 +643,60 @@ describe("the one-time rules → automations migration through createCore", () =
     ).toEqual([]);
   });
 
+  it("an untranslatable rule is set aside on migration: General still runs, untranslated.yaml is listed as not loaded, one Priority inbox item opens Automations", async () => {
+    const { core, stateDir } = await setup({
+      "rules/rules.yaml": `rules:
+  - id: odd
+    label: Odd one
+    on: harbormaster.task.appeared
+    if: task.state + "x" == "y"
+    do: [{ action: inbox, with: { title: "odd" } }]
+  - id: greet
+    label: Greet
+    on: harbormaster.task.appeared
+    do: [{ action: inbox, with: { title: "Hello \${task.title}" } }]
+`,
+    });
+    await core.commands.refresh();
+    const listing = await core.commands.listAutomations();
+    expect(listing.general.problems).toEqual([]);
+    expect(listing.general.automations.map((a) => a.id)).toEqual(["greet"]);
+    expect(listing.legacy).toEqual([
+      expect.objectContaining({
+        file: "untranslated.yaml",
+        scope: { kind: "untranslated" },
+        automations: [],
+      }),
+    ]);
+    expect(
+      await readFile(
+        join(stateDir, "automations", "untranslated.yaml"),
+        "utf8",
+      ),
+    ).toContain('task.state + "x"');
+    const [item] = await core.commands.listInbox();
+    expect(item).toMatchObject({
+      priority: true,
+      title: "1 rule couldn't be translated and is off",
+      body: expect.stringContaining("Odd one"),
+    });
+    expect(item?.buttons.map((button) => button.action)).toEqual([
+      "openAutomations",
+      "dismiss",
+    ]);
+    // Opening Automations is navigation only: the item stays.
+    await core.commands.resolveInboxItem(item?.id as string, {
+      buttonId: "open-automations",
+    });
+    expect(await core.commands.listInbox()).toHaveLength(1);
+    // General's surviving automation runs.
+    await core.commands.createTask({ title: "T", initialPrompt: "" });
+    await core.commands.refresh();
+    expect((await core.commands.listInbox()).map((i) => i.title)).toContain(
+      "Hello T",
+    );
+  });
+
   it("old audit entries (file rules.yaml) still fold into each automation's activity", async () => {
     const { core } = await setup({
       "rules/rules.yaml": LEGACY_DEFAULT_RULES_YAML,

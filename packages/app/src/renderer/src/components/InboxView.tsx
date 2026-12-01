@@ -138,6 +138,7 @@ export function InboxView({
   active,
   onOpenTask,
   onShowBoard,
+  onOpenAutomations,
   onBack,
 }: {
   model: InboxModel;
@@ -145,6 +146,8 @@ export function InboxView({
   onOpenTask: (taskId: string) => void;
   /** A `showBoard` button (import summary): open the board and highlight these tasks. */
   onShowBoard?: (taskIds: string[]) => void;
+  /** An `openAutomations` button (the rules migration's item): open the Automations page. */
+  onOpenAutomations?: () => void;
   onBack: () => void;
 }): JSX.Element {
   const columns = useBoard();
@@ -281,6 +284,8 @@ export function InboxView({
             onOpenTask(result.taskId);
           } else if (button?.action === "showBoard") {
             onShowBoard?.(result.taskIds ?? []);
+          } else if (button?.action === "openAutomations") {
+            onOpenAutomations?.();
           } else if (button?.action === "createTask" && result.taskId) {
             const created = result.taskId;
             pushToast(`Created: ${button.label}`, "success", {
@@ -293,7 +298,7 @@ export function InboxView({
         }
       }
     },
-    [model, onOpenTask, onShowBoard, draftFor],
+    [model, onOpenTask, onShowBoard, onOpenAutomations, draftFor],
   );
 
   const actionByKey = useCallback(

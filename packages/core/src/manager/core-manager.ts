@@ -639,10 +639,21 @@ export class CoreManager implements CoreCommands {
             await this.addInboxItem({
               kind: "rule",
               source: "harbormaster",
-              priority: false,
+              priority: item.priority ?? false,
               title: item.title,
               body: item.body,
-              buttons: [{ id: "dismiss", label: "Dismiss", action: "dismiss" }],
+              buttons: [
+                ...(item.openAutomations
+                  ? [
+                      {
+                        id: "open-automations",
+                        label: "Open Automations",
+                        action: "openAutomations" as const,
+                      },
+                    ]
+                  : []),
+                { id: "dismiss", label: "Dismiss", action: "dismiss" },
+              ],
             });
           },
           services: {
@@ -5505,6 +5516,9 @@ export class CoreManager implements CoreCommands {
       // I10): the summary item stays open until Undo, Dismiss, or an undo
       // from elsewhere resolves it.
       return { item: existing, taskIds };
+    } else if (button?.action === "openAutomations") {
+      // Only navigation: the item stays until the user dismisses it.
+      return { item: existing };
     } else if (button?.action === "undoImport") {
       if (typeof button.with?.batchId !== "string") {
         throw new Error(`Inbox item ${itemId}: undoImport needs a batchId`);

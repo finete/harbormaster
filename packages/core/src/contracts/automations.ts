@@ -318,7 +318,12 @@ export type AutomationFileScope =
    * `legacy-repos/<repo>.yaml`: a pre-rework per-repository override moved
    * aside by the migration (C6). Listed, never loaded.
    */
-  | { kind: "legacy-repo"; repositoryId: string };
+  | { kind: "legacy-repo"; repositoryId: string }
+  /**
+   * `untranslated.yaml`: rules the one-time migration could not translate,
+   * moved aside so the rest of General loads. Listed, never loaded.
+   */
+  | { kind: "untranslated" };
 
 /** One parsed automations file. */
 export interface AutomationFile {

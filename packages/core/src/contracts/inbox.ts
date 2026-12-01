@@ -17,7 +17,8 @@ export interface InboxButton {
    * `dismiss`: resolves the item; `snooze`: hides it until `with.until` (ISO) or 1 hour;
    * `showBoard`: returns `with.taskIds` (those still on the board) for the frontend to open
    * the board and highlight, WITHOUT resolving the item (its Undo stays available); `undoImport`: runs `undoImport(with.batchId)` and
-   * resolves the item (the result comes back as `undo`).
+   * resolves the item (the result comes back as `undo`); `openAutomations`: the frontend
+   * opens the Automations page, WITHOUT resolving the item (it stays until dismissed).
    */
   action:
     | "openTask"
@@ -25,7 +26,8 @@ export interface InboxButton {
     | "dismiss"
     | "snooze"
     | "showBoard"
-    | "undoImport";
+    | "undoImport"
+    | "openAutomations";
   with?: Record<string, unknown>;
 }
 

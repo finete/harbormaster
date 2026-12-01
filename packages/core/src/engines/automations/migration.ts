@@ -12,6 +12,10 @@
 //   a deleted one is not re-added)
 //   repos/**                                       → legacy-repos/ (listed,
 //   never loaded)
+//   a rule the translator cannot translate         → untranslated.yaml
+//   (listed, never loaded), so the rest of general.yaml still loads; a file
+//   that is not a rules list at all goes there whole and General gets the
+//   shipped default
 
 import { parseDocument } from "yaml";
 import type {
@@ -22,11 +26,13 @@ import {
   GENERAL_AUTOMATIONS_FILE,
   LEGACY_REPOS_DIR,
   typeFileName,
+  UNTRANSLATED_AUTOMATIONS_FILE,
 } from "./automation-files.js";
 import {
   DEFAULT_GENERAL_HEADER,
   defaultAutomationBlocks,
   defaultAutomationFiles,
+  defaultGeneralYaml,
   defaultTypeYaml,
 } from "./default-files.js";
 import {
@@ -46,6 +52,12 @@ export interface MigrationPlanResult {
   editedDefaults: string[];
   /** What the translator kept verbatim (empty when everything translated). */
   problems: string[];
+  /**
+   * Rules moved to `untranslated.yaml` (not loaded) because they could not be
+   * translated; `["(the whole file)"]`-style entry when rules.yaml was not a
+   * rules list at all. Empty when everything translated.
+   */
+  untranslated: Array<{ id: string; label?: string }>;
   /** The legacy per-repository files moved to `legacy-repos/` (new-folder-relative). */
   legacyRepoFiles: string[];
 }
@@ -102,6 +114,7 @@ export function planRulesMigration(
     deletedDefaults: [] as string[],
     editedDefaults: [] as string[],
     problems: [] as string[],
+    untranslated: [] as Array<{ id: string; label?: string }>,
     legacyRepoFiles: Object.keys(legacyRepos),
   };
   const text = legacy.rulesYaml;
@@ -162,13 +175,27 @@ export function planRulesMigration(
     files[typeFileName(id)] = defaultTypeYaml(id, { exclude }) as string;
   }
   const note = `# Migrated from rules/rules.yaml (backup: rules.bak-${date}/). The default rules you had not changed now live in the type files (types/); everything else is here, translated.`;
+  const asideNote = `# Rules from rules/rules.yaml the migration could not translate (backup: rules.bak-${date}/). This file is NOT loaded: fix each rule (see its "Migration:" comment), then move it into general.yaml or a type file.`;
   const translated = translateRulesYaml(text, {
     dropIds,
     header: `${DEFAULT_GENERAL_HEADER}#\n${note}`,
+    splitUntranslatable: true,
+    untranslatedHeader: asideNote,
   });
-  files[GENERAL_AUTOMATIONS_FILE] = translated.changed
-    ? translated.yaml
-    : `${note}\n# Not translated: ${translated.problems.join("; ")}\n${text}`;
+  let untranslated = translated.untranslated ?? [];
+  if (translated.changed) {
+    files[GENERAL_AUTOMATIONS_FILE] = translated.yaml;
+    if (translated.untranslatedYaml !== undefined) {
+      files[UNTRANSLATED_AUTOMATIONS_FILE] = translated.untranslatedYaml;
+    }
+  } else {
+    // Not a rules list at all: the whole file goes aside as written and
+    // General gets the shipped default, so nothing is half-loaded.
+    files[GENERAL_AUTOMATIONS_FILE] = defaultGeneralYaml();
+    files[UNTRANSLATED_AUTOMATIONS_FILE] =
+      `${asideNote}\n# Not translated: ${translated.problems.join("; ")}\n${text}`;
+    untranslated = [{ id: "rules.yaml", label: "the whole rules.yaml" }];
+  }
   return {
     ...base,
     plan: { date, files, legacyRepos },
@@ -176,6 +203,7 @@ export function planRulesMigration(
     deletedDefaults: deleted,
     editedDefaults: edited,
     problems: translated.problems,
+    untranslated,
   };
 }
 
@@ -185,6 +213,18 @@ function userRuleList(text: string): unknown[] | undefined {
   if (document.errors.length > 0) return undefined;
   const data = document.toJS() as { rules?: unknown } | null;
   return Array.isArray(data?.rules) ? data.rules : undefined;
+}
+
+/** The inbox item for rules the migration could not translate (they are off until fixed). */
+export function untranslatedInboxText(
+  rules: ReadonlyArray<{ id: string; label?: string }>,
+): { title: string; body: string } {
+  const names = rules.map((rule) => rule.label ?? rule.id).join(", ");
+  const count = rules.length;
+  return {
+    title: `${count} rule${count === 1 ? "" : "s"} couldn't be translated and ${count === 1 ? "is" : "are"} off`,
+    body: `The move to automations could not translate ${names}. ${count === 1 ? "It was" : "They were"} moved to automations/untranslated.yaml, which is not loaded; every other automation runs. Fix ${count === 1 ? "it" : "them"} there (see the "Migration:" comments), then move ${count === 1 ? "it" : "them"} into general.yaml or a type file.`,
+  };
 }
 
 /** Marker text for the inbox item that tells the user about moved-aside per-repository files. */

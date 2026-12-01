@@ -245,6 +245,9 @@ nothing needs restarting. JSON Schema:
 - \`legacy-repos/\`: per-repository overrides from before the rework, moved aside
   and **never loaded**. Copy what you still need into \`general.yaml\` or a type
   file.
+- \`untranslated.yaml\` (only after the migration from \`rules/\`): rules it could
+  not translate, kept as written with a \`# Migration:\` comment and **never
+  loaded**. Fix each one, then move it into \`general.yaml\` or a type file.
 - \`*.mjs\`: optional JS escape-hatch modules (see below).
 - A file with any validation problem loads **nothing** (no automations, and for
   a user type file no type: its tasks keep their stored type and stage).

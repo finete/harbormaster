@@ -34,6 +34,8 @@ export const GENERAL_AUTOMATIONS_FILE = "general.yaml";
 export const TYPES_DIR = "types";
 /** The folder of moved-aside per-repository overrides. */
 export const LEGACY_REPOS_DIR = "legacy-repos";
+/** Rules the migration could not translate (docs/automations.md A10): listed, never loaded. */
+export const UNTRANSLATED_AUTOMATIONS_FILE = "untranslated.yaml";
 
 /** `types/<id>.yaml` for a type id. */
 export function typeFileName(typeId: string): string {
@@ -91,6 +93,9 @@ export interface ParsedAutomationFile extends AutomationFile {
 }
 
 /** Why a legacy per-repository override is never loaded. */
+export const UNTRANSLATED_PROBLEM =
+  "Rules the migration could not translate; this file is not loaded. Fix each one (see its Migration: comment), then move it into general.yaml or a type file.";
+
 export const LEGACY_REPO_PROBLEM =
   "Per-repository files are not loaded any more (automations live in a type or in General). Copy what you still need into general.yaml or a type file.";
 
@@ -109,6 +114,13 @@ export function parseAutomationFile(
       ...base,
       automations: [],
       problems: [`${source.file}: ${LEGACY_REPO_PROBLEM}`],
+    };
+  }
+  if (source.scope.kind === "untranslated") {
+    return {
+      ...base,
+      automations: [],
+      problems: [`${source.file}: ${UNTRANSLATED_PROBLEM}`],
     };
   }
   const lineCounter = new LineCounter();

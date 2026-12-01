@@ -78,6 +78,7 @@ import {
 import {
   legacyReposInboxText,
   planRulesMigration,
+  untranslatedInboxText,
 } from "../engines/automations/migration.js";
 import {
   diffSnapshots,
@@ -165,7 +166,14 @@ export interface AutomationsRuntimeDependencies {
    */
   onTaskTypes?: (types: readonly TaskTypeDefinition[]) => void;
   /** Files an Other inbox item (the folder migration's note about moved-aside per-repository files). */
-  notifyInbox?: (item: { title: string; body: string }) => Promise<void>;
+  notifyInbox?: (item: {
+    title: string;
+    body: string;
+    /** File it under Priority (default Other). */
+    priority?: boolean;
+    /** Add an "Open Automations" button. */
+    openAutomations?: boolean;
+  }) => Promise<void>;
 }
 
 export interface AutomationsTickInput {
@@ -658,9 +666,16 @@ export class AutomationsRuntime {
             warnings,
             result.problems.map(
               (problem) =>
-                `Rules migration kept this as written (fix it in automations/general.yaml): ${problem}`,
+                `Rules migration could not translate this; it is off until fixed in automations/untranslated.yaml: ${problem}`,
             ),
           );
+          if (result.untranslated.length > 0) {
+            await this.deps.notifyInbox?.({
+              ...untranslatedInboxText(result.untranslated),
+              priority: true,
+              openAutomations: true,
+            });
+          }
           if (done.legacyRepos.length > 0) {
             await this.deps.notifyInbox?.(
               legacyReposInboxText(done.legacyRepos),
@@ -743,7 +758,11 @@ export class AutomationsRuntime {
         }
       }
       // A moved-aside legacy file is listed with its reason, not a warning.
-      if (!quiet && parsed.scope.kind !== "legacy-repo") {
+      if (
+        !quiet &&
+        parsed.scope.kind !== "legacy-repo" &&
+        parsed.scope.kind !== "untranslated"
+      ) {
         this.reportOnce(
           warnings,
           parsed.problems.map(
@@ -1097,7 +1116,13 @@ function logAutomationFileProblems(
   logger: CoreLogger | undefined,
   parsed: AutomationFile,
 ): void {
-  if (!logger || parsed.scope.kind === "legacy-repo") return;
+  if (
+    !logger ||
+    parsed.scope.kind === "legacy-repo" ||
+    parsed.scope.kind === "untranslated"
+  ) {
+    return;
+  }
   for (const problem of parsed.problems) {
     const automationId = /automation "([^"]+)"/.exec(problem)?.[1];
     logger.warn("automations", `automations not loaded: ${problem}`, {

@@ -260,6 +260,15 @@ export interface TranslatedRules {
   problems: string[];
   /** Whether any text changed besides the key rename. */
   changed: boolean;
+  /**
+   * With `splitUntranslatable`: the rules that could not be translated, as
+   * their own automations file (kept as written, each with its `# Migration:`
+   * comments); absent when every rule translated. They are left out of `yaml`,
+   * so one bad rule never stops the rest from loading.
+   */
+  untranslatedYaml?: string;
+  /** With `splitUntranslatable`: id and label of every rule moved to `untranslatedYaml`. */
+  untranslated?: Array<{ id: string; label?: string }>;
 }
 
 /**
@@ -274,6 +283,10 @@ export interface TranslateRulesOptions {
   dropIds?: ReadonlySet<string>;
   /** Comment lines (each starting with `#`) that replace the old header comment. */
   header?: string;
+  /** Move untranslatable rules into `untranslatedYaml` instead of keeping them in `yaml`. */
+  splitUntranslatable?: boolean;
+  /** Comment lines (each starting with `#`) heading `untranslatedYaml`. */
+  untranslatedHeader?: string;
 }
 
 export function translateRulesYaml(
@@ -313,11 +326,16 @@ export function translateRulesYaml(
       return !(id !== undefined && options.dropIds?.has(id));
     });
   }
+  const failed = new Set<unknown>();
+  const untranslated: Array<{ id: string; label?: string }> = [];
   for (const item of rulesPair.value.items) {
     if (!isMap(item)) continue;
     const ruleProblems = translateRuleNode(item);
     if (ruleProblems.length === 0) continue;
     const id = scalarString(item.get("id", true)) ?? "(no id)";
+    const label = scalarString(item.get("label", true));
+    failed.add(item);
+    untranslated.push({ id, ...(label ? { label } : {}) });
     for (const problem of ruleProblems) {
       problems.push(`automation "${id}": ${problem}`);
     }
@@ -329,17 +347,46 @@ export function translateRulesYaml(
       : note;
   }
   if (isScalar(rulesPair.key)) rulesPair.key.value = "automations";
+  let untranslatedYaml: string | undefined;
+  if (options.splitUntranslatable && failed.size > 0) {
+    // The failed rules become their own (unloaded) file; the rest load.
+    const aside = document.clone();
+    const asidePair = (aside.contents as YAMLMap).items.find(
+      (pair) => isScalar(pair.key) && pair.key.value === "automations",
+    );
+    const all = rulesPair.value.items;
+    rulesPair.value.items = all.filter((item) => !failed.has(item));
+    if (asidePair && isSeq(asidePair.value)) {
+      asidePair.value.items = asidePair.value.items.filter((_, index) =>
+        failed.has(all[index]),
+      );
+    }
+    if (options.untranslatedHeader !== undefined) {
+      aside.commentBefore = commentText(options.untranslatedHeader);
+    }
+    untranslatedYaml = stringify(aside);
+  }
   if (options.header !== undefined) {
-    document.commentBefore = options.header
-      .split("\n")
-      .map((line) => (line === "#" ? " " : line.replace(/^#/, "")))
-      .join("\n");
+    document.commentBefore = commentText(options.header);
   }
   return {
     yaml: stringify(document),
     problems,
     changed: true,
+    ...(untranslatedYaml !== undefined
+      ? { untranslatedYaml, untranslated }
+      : options.splitUntranslatable
+        ? { untranslated: [] }
+        : {}),
   };
+}
+
+/** `#`-prefixed lines as a YAML document comment. */
+function commentText(header: string): string {
+  return header
+    .split("\n")
+    .map((line) => (line === "#" ? " " : line.replace(/^#/, "")))
+    .join("\n");
 }
 
 function stringify(document: Document): string {

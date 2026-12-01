@@ -887,6 +887,7 @@ export function App({
                   setView("board");
                   highlightTasks(taskIds);
                 }}
+                onOpenAutomations={() => setView("automations")}
                 onBack={leavePage}
               />
             )}

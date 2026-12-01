@@ -117,7 +117,11 @@ export function buildAutomationsListing(
         missingGeneralFile(dir),
     ),
     legacy: files
-      .filter((file) => file.scope.kind === "legacy-repo")
+      .filter(
+        (file) =>
+          file.scope.kind === "legacy-repo" ||
+          file.scope.kind === "untranslated",
+      )
       .map(stripDefinition),
     broken,
     dir,

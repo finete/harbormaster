@@ -28,6 +28,8 @@ import type {
 } from "../contracts/automations.js";
 
 const GENERAL_FILE = "general.yaml";
+/** Rules the migration could not translate (listed, never loaded). */
+const UNTRANSLATED_FILE = "untranslated.yaml";
 const TYPES_DIR = "types";
 const LEGACY_REPOS_DIR = "legacy-repos";
 
@@ -89,6 +91,16 @@ export class LocalAutomationsFileAccess implements AutomationsFileAccess {
         path: generalPath,
         scope: { kind: "general" },
         text: general,
+      });
+    }
+    const untranslatedPath = this.inside(UNTRANSLATED_FILE);
+    const untranslated = await readOptional(untranslatedPath);
+    if (untranslated !== undefined) {
+      files.push({
+        file: UNTRANSLATED_FILE,
+        path: untranslatedPath,
+        scope: { kind: "untranslated" },
+        text: untranslated,
       });
     }
     const typesRoot = this.inside(TYPES_DIR);
