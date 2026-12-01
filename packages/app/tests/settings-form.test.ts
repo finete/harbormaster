@@ -182,8 +182,8 @@ describe("lines", () => {
     expect(overriddenHint(3)).toBe("Overridden in 3 repositories");
   });
   it("states automation", () => {
-    expect(automationLine(true)).toBe("Automation is on");
-    expect(automationLine(false)).toBe("Automation is off");
+    expect(automationLine(true)).toBe("Automations are on");
+    expect(automationLine(false)).toBe("Automations are off");
   });
   it("strips Electron's invoke prefix from a rejection", () => {
     expect(

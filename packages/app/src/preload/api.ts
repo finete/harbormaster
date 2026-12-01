@@ -8,7 +8,12 @@
 // plain data shapes cross the bridge.
 import type {
   AddonInfo,
+  AuditActionEntry,
   AuditEntry,
+  Automation,
+  AutomationsCheckInput,
+  AutomationsCheckResult,
+  AutomationsListing,
   BoardChangedPayload,
   BoardColumn,
   BoardView,
@@ -47,9 +52,6 @@ import type {
   ResolveInboxItemOptions,
   ResolveInboxItemResult,
   ReviewSupport,
-  RulesCheckInput,
-  RulesCheckResult,
-  RulesListing,
   SetDefaultAgentInput,
   SettingsPatch,
   SettingsSnapshot,
@@ -86,6 +88,13 @@ export type {
   AuditEntry,
   AuditEventEntry,
   AuditWarningEntry,
+  Automation,
+  AutomationFile,
+  AutomationFileScope,
+  AutomationsCheckInput,
+  AutomationsCheckResult,
+  AutomationsListing,
+  AutomationTypeEntry,
   BoardChangedPayload,
   BoardColumn,
   BoardGroup,
@@ -142,13 +151,6 @@ export type {
   ReviewSupport,
   ReviewSupportHarness,
   ReviewSupportPiece,
-  Rule,
-  RuleActionOutcome,
-  RuleActionSpec,
-  RuleActivity,
-  RuleConditionView,
-  RuleFile,
-  RulesListing,
   ScannedRepository,
   SetDefaultAgentInput,
   SettingDescription,
@@ -168,6 +170,7 @@ export type {
   StageOption,
   Task,
   TaskEnvironment,
+  TaskFolderSetup,
   TaskMessage,
   TaskMessagingState,
   TaskOutcome,
@@ -175,6 +178,7 @@ export type {
   TaskState,
   TaskTypeDefinition,
   TaskTypeId,
+  TaskTypeNeed,
   TaskUrlOpenedPayload,
   TaskUsage,
   TaskUsageQuery,
@@ -189,6 +193,12 @@ export type {
   WorkspaceBinding,
   WorktreeStatus,
 } from "@harbormaster/core";
+
+/** The parts of an automation as the Automations page shows them (derived, so a core rename of the `Rule*` types does not reach the renderer). */
+export type AutomationActionSpec = Automation["do"][number];
+export type AutomationConditionView = Automation["condition"];
+export type AutomationActivity = NonNullable<Automation["activity"]>;
+export type AutomationActionOutcome = AuditActionEntry["outcome"];
 
 /**
  * Pushed on `core:messaging-changed` whenever task messaging changes (see
@@ -587,7 +597,7 @@ export interface HarbormasterApi {
      * Returns an unsubscribe fn.
      */
     onRefreshWarning(listener: (warning: string) => void): () => void;
-    /** Fires after every refresh tick (30s loop or manual), success or not: re-read refresh-derived views (the Rules page). */
+    /** Fires after every refresh tick (30s loop or manual), success or not: re-read refresh-derived views (the Automations page). */
     onRefreshed(listener: () => void): () => void;
     /**
      * Subscribes to the main process's offline/reconnecting/restored banner
@@ -647,7 +657,7 @@ export interface HarbormasterApi {
     ): () => void;
     /** Cmd/Ctrl+Shift+ArrowUp/Down intercepted in main; renderer cycles sidebar focus. */
     onCycleTask(listener: (direction: "up" | "down") => void): () => void;
-    /** Persisted inbox items (rule items), unresolved and unsnoozed unless asked. See `CoreCommands.listInbox`. */
+    /** Persisted inbox items (automation items), unresolved and unsnoozed unless asked. See `CoreCommands.listInbox`. */
     listInbox(options?: ListInboxOptions): Promise<InboxItem[]>;
     /** Press an item's button, dismiss it (no options), or snooze it (`snoozeUntil`). See `CoreCommands.resolveInboxItem`. */
     resolveInboxItem(
@@ -656,7 +666,7 @@ export interface HarbormasterApi {
     ): Promise<ResolveInboxItemResult>;
     /** Priority / Other per item via the configured filter. See `CoreCommands.evaluateInboxPriority`. */
     evaluateInboxPriority(items: InboxPriorityInput[]): Promise<boolean[]>;
-    /** Tasks a rule could not land ("deployed and ready to land"). See `CoreCommands.listReadyToLand`. */
+    /** Tasks an automation could not land ("deployed and ready to land"). See `CoreCommands.listReadyToLand`. */
     listReadyToLand(): Promise<ReadyToLandEntry[]>;
     /** The `createTask` action as a command (PR URL + role). See `CoreCommands.createTaskFromAction`. */
     createTaskFromAction(input: CreateTaskActionInput): Promise<Task>;
@@ -664,14 +674,16 @@ export interface HarbormasterApi {
     parsePullRequestUrl(url: string): Promise<PullRequestReference | null>;
     /** The composer's PR card: number, title, author, head → base. See `CoreCommands.previewPullRequest`. */
     previewPullRequest(url: string): Promise<PullRequestPreview>;
-    /** The rules audit log. See `CoreCommands.listEvents`. */
+    /** The automations audit log. See `CoreCommands.listEvents`. */
     listEvents(filter?: ListEventsFilter): Promise<AuditEntry[]>;
-    /** Dry run of the current rules. See `CoreCommands.rulesCheck`. */
-    rulesCheck(input?: RulesCheckInput): Promise<RulesCheckResult>;
-    /** Every rules file as loaded. See `CoreCommands.listRules`. */
-    listRules(): Promise<RulesListing>;
-    /** Turn rules on/off (`config.automation`). See `CoreCommands.setRulesEnabled`. */
-    setRulesEnabled(enabled: boolean): Promise<void>;
+    /** Dry run of the current automations. See `CoreCommands.automationsCheck`. */
+    automationsCheck(
+      input?: AutomationsCheckInput,
+    ): Promise<AutomationsCheckResult>;
+    /** Every type's file, General and the unloaded legacy files. See `CoreCommands.listAutomations`. */
+    listAutomations(): Promise<AutomationsListing>;
+    /** Turn automations on/off (`config.automation`). See `CoreCommands.setAutomationsEnabled`. */
+    setAutomationsEnabled(enabled: boolean): Promise<void>;
     /** Built-in sources and addons. See `CoreCommands.listAddons`. */
     listAddons(): Promise<AddonInfo[]>;
     /** Last lines of a paneless task's screen (main's mirror); `null` when a pane shows it or nothing runs. */
@@ -838,7 +850,7 @@ export interface OnboardingApi {
   setDefaultAgent(input: SetDefaultAgentInput): Promise<OnboardingState>;
   githubAuthStatus(): Promise<GithubAuthStatus>;
   setSourceEnabled(sourceId: string, enabled: boolean): Promise<void>;
-  ensureDefaultRules(): Promise<{ created: boolean }>;
+  ensureDefaultAutomations(): Promise<{ created: string[] }>;
   complete(): Promise<OnboardingState>;
 }
 

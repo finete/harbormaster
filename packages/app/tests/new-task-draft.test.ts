@@ -4,6 +4,7 @@ import {
   defaultAction,
   deriveTitle,
   draftLabel,
+  effectiveBaseRef,
   effectivePrRole,
   effectiveTitle,
   emptyDraft,
@@ -24,6 +25,7 @@ import {
   storePrefs,
   submitBlocker,
   submitTitle,
+  typeFolder,
   usesPullRequest,
   WHERE_CLONE,
   WHERE_NONE,
@@ -117,14 +119,22 @@ describe("emptyDraft defaults", () => {
 });
 
 describe("rememberDraft", () => {
-  it("always opens a new draft on Task, even right after a chat", () => {
+  it("always opens a new draft on the default type, even right after a chat", () => {
     const prefs = rememberDraft(emptyPrefs(), {
       ...emptyDraft(),
-      mode: "chat",
+      type: "chat",
       where: repoWhere("a"),
     });
-    expect(emptyDraft(null, prefs).mode).toBe("task");
-    expect(emptyDraft({ id: "t", repositoryId: "a" }, prefs).mode).toBe("task");
+    expect(prefs.type).toBe("chat");
+    expect(emptyDraft(null, prefs).type).toBe("development");
+    expect(emptyDraft({ id: "t", repositoryId: "a" }, prefs).type).toBe(
+      "development",
+    );
+  });
+
+  it("opens on the type it is given (launch.defaultType, or the one picked in + New task ▾)", () => {
+    expect(emptyDraft(null, emptyPrefs(), "review").type).toBe("review");
+    expect(emptyDraft(null, emptyPrefs(), "chat").type).toBe("chat");
   });
 
   it("keeps the agent choice and Where, with deduplicated capped recents", () => {
@@ -207,6 +217,7 @@ describe("planSubmit", () => {
     expect(planSubmit(ready, "start", null)).toEqual({
       command: "createTask",
       input: {
+        type: "development",
         title: "Child",
         initialPrompt: "look at /tmp/clipboard-1.png",
         repositoryId: "github.com/a/repo",
@@ -271,7 +282,7 @@ describe("planSubmit", () => {
   });
 
   it("chat never creates a worktree: a repository runs in place, with no base ref even under a parent", () => {
-    const chat = { ...ready, mode: "chat" as const };
+    const chat = { ...ready, type: "chat" };
     const created = planSubmit(chat, "start", parent);
     expect(created.input).toMatchObject({
       repositoryId: "github.com/a/repo",
@@ -285,6 +296,8 @@ describe("planSubmit", () => {
       inPlace: true,
     });
     expect(launched.input).not.toHaveProperty("baseBranch");
+    expect(created.input).toMatchObject({ type: "chat" });
+    expect(launched.input).toMatchObject({ type: "chat" });
     // No folder: nothing to run in place.
     expect(
       planSubmit({ ...chat, where: WHERE_NONE }, "start", null).input,
@@ -338,7 +351,7 @@ describe("draft persistence", () => {
       ...emptyDraft({ id: "t1" }),
       title: "A",
       prompt: "B",
-      mode: "chat" as const,
+      type: "chat",
       where: WHERE_NONE,
       parentTaskId: "p",
       thinking: "low" as const,
@@ -352,6 +365,25 @@ describe("draft persistence", () => {
     expect(parseDraft("{nope")).toBeNull();
     expect(parseDraft("[1]")).toBeNull();
     expect(parseDraft('{"thinking":"weird","title":3}')).toEqual(emptyDraft());
+  });
+  it("migrates a draft saved with the pre-rename mode: mode → type, task → development", () => {
+    expect(parseDraft('{"mode":"task","prompt":"p"}')?.type).toBe(
+      "development",
+    );
+    expect(parseDraft('{"mode":"review"}')?.type).toBe("review");
+    expect(parseDraft('{"mode":"chat"}')?.type).toBe("chat");
+    // `type` wins when both are there; neither = the default.
+    expect(parseDraft('{"mode":"chat","type":"review"}')?.type).toBe("review");
+    expect(parseDraft("{}")?.type).toBe("development");
+    // Written back as `type`, with no `mode` left.
+    const stored = JSON.parse(
+      serializeDraft(parseDraft('{"mode":"task","prompt":"p"}') as never),
+    );
+    expect(stored.type).toBe("development");
+    expect(stored).not.toHaveProperty("mode");
+  });
+  it("keeps a user type's id (it may not be loaded yet)", () => {
+    expect(parseDraft('{"type":"research"}')?.type).toBe("research");
   });
   it("maps a draft saved by the old Task / Chat composer onto Where", () => {
     expect(
@@ -378,6 +410,88 @@ describe("draft persistence", () => {
     storage.setItem(NEW_TASK_PREFS_KEY, "{bad");
     expect(readPrefs(storage)).toEqual(emptyPrefs());
   });
+  it("migrates prefs saved with the pre-rename mode: mode → type, task → development", () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      NEW_TASK_PREFS_KEY,
+      JSON.stringify({ mode: "task", where: "repo:a", model: "m" }),
+    );
+    expect(readPrefs(storage)).toMatchObject({
+      type: "development",
+      where: "repo:a",
+      model: "m",
+    });
+    storage.setItem(NEW_TASK_PREFS_KEY, JSON.stringify({ mode: "chat" }));
+    expect(readPrefs(storage).type).toBe("chat");
+    // Written back as `type`.
+    storePrefs(storage, readPrefs(storage));
+    const stored = JSON.parse(storage.map.get(NEW_TASK_PREFS_KEY) ?? "{}");
+    expect(stored.type).toBe("chat");
+    expect(stored).not.toHaveProperty("mode");
+  });
+});
+
+describe("user types follow their folder setup", () => {
+  const types = [
+    { id: "research", folder: "in-place" as const },
+    { id: "spike", folder: "worktree" as const },
+    { id: "audit", folder: "pr-checkout" as const },
+  ];
+  const ready = {
+    ...emptyDraft(),
+    title: "T",
+    where: repoWhere("github.com/a/repo"),
+  };
+
+  it("typeFolder: the loaded definition, else the built-in table, else a worktree", () => {
+    expect(typeFolder("research", types)).toBe("in-place");
+    expect(typeFolder("review")).toBe("pr-checkout");
+    expect(typeFolder("chat")).toBe("in-place");
+    expect(typeFolder("development")).toBe("worktree");
+    expect(typeFolder("not-loaded")).toBe("worktree");
+    // The loaded definition wins over the built-in id (a user may edit them).
+    expect(typeFolder("chat", [{ id: "chat", folder: "worktree" }])).toBe(
+      "worktree",
+    );
+  });
+
+  it("an in-place user type runs in place with no base ref, like Chat", () => {
+    const plan = planSubmit(
+      { ...ready, type: "research" },
+      "start",
+      null,
+      null,
+      types,
+    );
+    expect(plan.input).toMatchObject({ type: "research", inPlace: true });
+    expect(
+      effectiveBaseRef(
+        { ...ready, type: "research", baseRef: "x" },
+        null,
+        types,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("a pr-checkout user type needs a PR like Review; a worktree user type only once one is attached", () => {
+    expect(usesPullRequest({ type: "audit", prUrl: "" }, types)).toBe(true);
+    expect(usesPullRequest({ type: "spike", prUrl: "" }, types)).toBe(false);
+    expect(
+      usesPullRequest({ type: "spike", prUrl: "https://x/pull/1" }, types),
+    ).toBe(true);
+    expect(usesPullRequest({ type: "research", prUrl: "x" }, types)).toBe(
+      false,
+    );
+    expect(
+      submitBlocker({ ...ready, type: "audit" }, "start", null, types),
+    ).toBe("Paste a pull request URL");
+  });
+
+  it("without the loaded definitions an unknown type is a worktree type", () => {
+    const plan = planSubmit({ ...ready, type: "research" }, "start", null);
+    expect(plan.input).toMatchObject({ type: "research" });
+    expect(plan.input).not.toHaveProperty("inPlace");
+  });
 });
 
 describe("prependToOrder", () => {
@@ -389,7 +503,7 @@ describe("prependToOrder", () => {
   });
 });
 
-describe("PR URL + role (Review mode, Attach a PR)", () => {
+describe("PR URL + role (Review type, Attach a PR)", () => {
   const pr = {
     repositoryId: "github.com/acme/api",
     number: 12,
@@ -404,12 +518,12 @@ describe("PR URL + role (Review mode, Attach a PR)", () => {
   const resolved = { status: "resolved" as const, pr };
   const draft = {
     ...emptyDraft(),
-    mode: "review" as const,
+    type: "review",
     title: "Review the API change",
     prUrl: "https://github.com/acme/api/pull/12",
   };
 
-  it("Review mode needs a resolved PR and Start or Park; no Where, and the PR title stands in for an empty title", () => {
+  it("a Review draft needs a resolved PR and Start or Park; no Where, and the PR title stands in for an empty title", () => {
     expect(usesPullRequest(draft)).toBe(true);
     expect(submitBlocker({ ...draft, prUrl: " " }, "start", null)).toBe(
       "Paste a pull request URL",
@@ -432,21 +546,24 @@ describe("PR URL + role (Review mode, Attach a PR)", () => {
     expect(submitTitle({ ...untitled, prRole: "author" }, pr)).toBe(
       "Speed up the API",
     );
-    // In Review mode the prompt is the review's focus, not its name.
+    // In a Review draft the prompt is the review's focus, not its name.
     expect(submitTitle({ ...untitled, prompt: "Check the cache" }, pr)).toBe(
       "Review: Speed up the API",
     );
     expect(
-      submitTitle({ ...untitled, mode: "task", prompt: "Check the cache" }, pr),
+      submitTitle(
+        { ...untitled, type: "development", prompt: "Check the cache" },
+        pr,
+      ),
     ).toBe("Check the cache");
   });
 
-  it("Task mode binds a PR only once one is attached (always as author); Chat ignores it", () => {
-    const task = { ...draft, mode: "task" as const };
+  it("a Development draft binds a PR only once one is attached (always as author); Chat ignores it", () => {
+    const task = { ...draft, type: "development" };
     expect(usesPullRequest({ ...task, prUrl: "" })).toBe(false);
     expect(usesPullRequest(task)).toBe(true);
     expect(effectivePrRole({ ...task, prRole: "reviewer" }, pr)).toBe("author");
-    const chat = { ...draft, mode: "chat" as const, where: WHERE_NONE };
+    const chat = { ...draft, type: "chat", where: WHERE_NONE };
     expect(usesPullRequest(chat)).toBe(false);
     expect(submitBlocker(chat, "start", null)).toBeNull();
   });
@@ -467,6 +584,7 @@ describe("PR URL + role (Review mode, Attach a PR)", () => {
     expect(planSubmit(draft, "start", null, pr)).toEqual({
       command: "createTask",
       input: {
+        type: "review",
         title: "Review the API change",
         initialPrompt: "",
         repositoryId: "github.com/acme/api",
@@ -476,23 +594,22 @@ describe("PR URL + role (Review mode, Attach a PR)", () => {
       },
     });
     expect(
-      planSubmit({ ...draft, mode: "task" }, "park", null, pr).input,
-    ).toMatchObject({ pullRequest: 12, role: "author" });
+      planSubmit({ ...draft, type: "development" }, "park", null, pr).input,
+    ).toMatchObject({ type: "development", pullRequest: 12, role: "author" });
     expect(
-      planSubmit({ ...draft, mode: "task" }, "park", null, pr).input,
+      planSubmit({ ...draft, type: "development" }, "park", null, pr).input,
     ).not.toHaveProperty("start");
   });
 
-  it("round-trips through storage (Review mode included) and counts as content", () => {
+  it("round-trips through storage (a Review draft included) and counts as content", () => {
     expect(
       parseDraft(serializeDraft({ ...draft, prRole: "reviewer" })),
     ).toMatchObject({
-      mode: "review",
+      type: "review",
       prUrl: draft.prUrl,
       prRole: "reviewer",
     });
     expect(parseDraft(JSON.stringify({ prRole: "boss" }))?.prRole).toBe("");
-    expect(parseDraft(JSON.stringify({ mode: "boss" }))?.mode).toBe("task");
     expect(isDraftEmpty({ ...emptyDraft(), prUrl: "x" })).toBe(false);
   });
 });

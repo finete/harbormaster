@@ -1,8 +1,8 @@
-// The selected rule's slide-over (docs/rules-page.md decisions 3, 5, 10,
-// 15): non-modal, 560px, no scrim (RulesView closes it on clicks outside
-// it that are not on a rule row). Header (label, last-outcome dot,
-// `id · file:line`, Open in editor), then On · If · Do and the rule's
-// recent activity (`listEvents({ ruleId, file, limit: 5 })`). `If` is
+// The selected automation's slide-over (docs/rules-page.md decisions 3, 5,
+// 10, 15): non-modal, 560px, no scrim (AutomationsView closes it on clicks
+// outside it that are not on an automation row). Header (label,
+// last-outcome dot, `id · file:line`, Open in editor), then On · If · Do and
+// the automation's recent activity (`listEvents({ automationId, file, limit: 5 })`). `If` is
 // core's structure-only outline of the user's own CEL (never paraphrased);
 // `js:` and unparsable conditions show their raw text.
 import { ArrowRight, X } from "lucide-react";
@@ -10,25 +10,25 @@ import type { JSX, Ref } from "react";
 import { useEffect, useState } from "react";
 import type {
   AuditEntry,
+  Automation,
+  AutomationConditionView,
   CelOutline,
-  Rule,
-  RuleConditionView,
 } from "../../../preload/api";
 import { auditActionVerb, auditAge } from "../lib/audit-lines";
 import {
+  type AutomationKey,
   activityEntries,
+  automationDot,
   DOT_CLASS,
   DOT_TITLE,
   doChipText,
-  type RuleKey,
-  ruleDot,
   withSummary,
-} from "../lib/rules-format";
+} from "../lib/automations-format";
 import { cn } from "../lib/utils";
 import { OpenInButton } from "./OpenInButton";
 
 /** `data-menu-owner` of the sheet's portaled menus (exempt from click-outside). */
-export const RULE_SHEET_MENU_OWNER = "rule-sheet";
+export const AUTOMATION_SHEET_MENU_OWNER = "automation-sheet";
 
 export const JS_CONDITION_HINT = "custom JavaScript — open the file to read it";
 
@@ -37,9 +37,9 @@ const SECTION =
 const CHIP =
   "inline-flex items-center rounded-md border border-border bg-muted px-1.5 py-px font-mono text-[11px]";
 
-export function RuleSheet({
+export function AutomationSheet({
   sheetRef,
-  rule,
+  automation,
   path,
   now,
   revision,
@@ -50,8 +50,8 @@ export function RuleSheet({
 }: {
   /** The sheet element, for the page's click-outside check. */
   sheetRef?: Ref<HTMLElement>;
-  rule: Rule;
-  /** The rule file's absolute path (Open in editor). */
+  automation: Automation;
+  /** The automation file's absolute path (Open in editor). */
   path: string;
   now: number;
   /** Changes on every listing re-read: refetch the recent activity then. */
@@ -59,40 +59,40 @@ export function RuleSheet({
   /** A live task's title; undefined when the task is gone. */
   taskTitle: (taskId: string) => string | undefined;
   onOpenTask: (taskId: string) => void;
-  onViewAllActivity: (key: RuleKey) => void;
+  onViewAllActivity: (key: AutomationKey) => void;
   onClose: () => void;
 }): JSX.Element {
-  const dot = ruleDot(rule.activity);
+  const dot = automationDot(automation.activity);
   return (
     <aside
       ref={sheetRef}
-      data-testid="rule-sheet"
-      data-rule-id={rule.id}
-      aria-label={`Rule ${rule.label}`}
+      data-testid="automation-sheet"
+      data-automation-id={automation.id}
+      aria-label={`Automation ${automation.label}`}
       className="absolute inset-y-0 right-0 z-10 flex w-[560px] max-w-full flex-col border-l border-border bg-card"
     >
       <header className="flex shrink-0 flex-col gap-1 border-b border-border px-4 py-3">
         <div className="flex items-center gap-2">
           <span
-            data-testid="rule-sheet-dot"
+            data-testid="automation-sheet-dot"
             data-dot={dot}
             title={DOT_TITLE[dot]}
             className={cn("h-2 w-2 shrink-0 rounded-full", DOT_CLASS[dot])}
           />
           <h2
             className="min-w-0 flex-1 truncate text-base font-semibold"
-            data-testid="rule-sheet-label"
+            data-testid="automation-sheet-label"
           >
-            {rule.label}
+            {automation.label}
           </h2>
           <OpenInButton
             path={path || undefined}
-            testId="rule-sheet-open-in"
-            menuOwner={RULE_SHEET_MENU_OWNER}
+            testId="automation-sheet-open-in"
+            menuOwner={AUTOMATION_SHEET_MENU_OWNER}
           />
           <button
             type="button"
-            data-testid="rule-sheet-close"
+            data-testid="automation-sheet-close"
             aria-label="Close"
             title="Close (Esc)"
             onClick={onClose}
@@ -102,28 +102,37 @@ export function RuleSheet({
           </button>
         </div>
         <div className="font-mono text-[11px] text-muted-foreground">
-          {rule.id} · {rule.file}:{rule.line}
+          {automation.id} · {automation.file}:{automation.line}
         </div>
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4">
-        <section data-testid="rule-sheet-on" className="flex flex-col gap-1.5">
+        <section
+          data-testid="automation-sheet-on"
+          className="flex flex-col gap-1.5"
+        >
           <h3 className={SECTION}>On</h3>
           <div className="flex flex-wrap gap-1">
-            {rule.on.map((glob) => (
+            {automation.on.map((glob) => (
               <span key={glob} className={cn(CHIP, "text-foreground")}>
                 {glob}
               </span>
             ))}
           </div>
         </section>
-        <section data-testid="rule-sheet-if" className="flex flex-col gap-1.5">
+        <section
+          data-testid="automation-sheet-if"
+          className="flex flex-col gap-1.5"
+        >
           <h3 className={SECTION}>If</h3>
-          <Condition view={rule.condition} />
+          <Condition view={automation.condition} />
         </section>
-        <section data-testid="rule-sheet-do" className="flex flex-col gap-1.5">
+        <section
+          data-testid="automation-sheet-do"
+          className="flex flex-col gap-1.5"
+        >
           <h3 className={SECTION}>Do</h3>
           <ul className="flex flex-col gap-1">
-            {rule.do.map((spec, index) => {
+            {automation.do.map((spec, index) => {
               const summary = withSummary(spec);
               return (
                 // biome-ignore lint/suspicious/noArrayIndexKey: actions are positional.
@@ -145,13 +154,16 @@ export function RuleSheet({
           </ul>
         </section>
         <RecentActivity
-          rule={rule}
+          automation={automation}
           now={now}
           revision={revision}
           taskTitle={taskTitle}
           onOpenTask={onOpenTask}
           onViewAll={() =>
-            onViewAllActivity({ file: rule.file, ruleId: rule.id })
+            onViewAllActivity({
+              file: automation.file,
+              automationId: automation.id,
+            })
           }
         />
       </div>
@@ -159,8 +171,12 @@ export function RuleSheet({
   );
 }
 
-/** `rule.condition` as the page shows it: outline, raw text + error, js ref, or "always". */
-export function Condition({ view }: { view: RuleConditionView }): JSX.Element {
+/** `automation.condition` as the page shows it: outline, raw text + error, js ref, or "always". */
+export function Condition({
+  view,
+}: {
+  view: AutomationConditionView;
+}): JSX.Element {
   switch (view.kind) {
     case "always":
       return (
@@ -197,7 +213,7 @@ function Outline({ node }: { node: CelOutline }): JSX.Element {
   if (node.kind === "leaf") {
     return (
       <code
-        data-testid="rule-if-leaf"
+        data-testid="automation-if-leaf"
         className="block whitespace-pre-wrap break-words font-mono text-xs text-foreground"
       >
         {node.text}
@@ -206,7 +222,7 @@ function Outline({ node }: { node: CelOutline }): JSX.Element {
   }
   return (
     <div
-      data-testid={`rule-if-${node.kind}`}
+      data-testid={`automation-if-${node.kind}`}
       className="grid grid-cols-[2.5rem_1fr] gap-x-2 gap-y-1"
     >
       {node.items.map((item, index) => (
@@ -247,14 +263,14 @@ function OutlineItem({
 const RECENT_LIMIT = 5;
 
 function RecentActivity({
-  rule,
+  automation,
   now,
   revision,
   taskTitle,
   onOpenTask,
   onViewAll,
 }: {
-  rule: Rule;
+  automation: Automation;
   now: number;
   revision: number;
   taskTitle: (taskId: string) => string | undefined;
@@ -266,14 +282,23 @@ function RecentActivity({
   useEffect(() => {
     let cancelled = false;
     void window.harbormaster.core
-      .listEvents({ ruleId: rule.id, file: rule.file, limit: RECENT_LIMIT })
+      .listEvents({
+        automationId: automation.id,
+        file: automation.file,
+        limit: RECENT_LIMIT,
+      })
       .then((list) => {
         if (cancelled) return;
-        // Core already filters by rule; keep it honest client-side too.
+        // Core already filters by automation; keep it honest client-side too.
         setEntries(
           activityEntries(
             list,
-            { rule: { file: rule.file, ruleId: rule.id } },
+            {
+              automation: {
+                file: automation.file,
+                automationId: automation.id,
+              },
+            },
             false,
           ).slice(0, RECENT_LIMIT),
         );
@@ -284,11 +309,11 @@ function RecentActivity({
     return () => {
       cancelled = true;
     };
-  }, [rule.id, rule.file, revision]);
+  }, [automation.id, automation.file, revision]);
 
   return (
     <section
-      data-testid="rule-sheet-activity"
+      data-testid="automation-sheet-activity"
       className="flex flex-col gap-1.5"
     >
       <h3 className={SECTION}>Recent activity</h3>
@@ -336,11 +361,11 @@ function RecentActivity({
       )}
       <button
         type="button"
-        data-testid="rule-sheet-view-all"
+        data-testid="automation-sheet-view-all"
         onClick={onViewAll}
         className="flex items-center gap-1 self-start text-xs text-muted-foreground transition-colors duration-[120ms] ease-out hover:text-primary"
       >
-        View all activity for this rule
+        View all activity for this automation
         <ArrowRight className="h-3 w-3" aria-hidden />
       </button>
     </section>
@@ -362,7 +387,7 @@ export function TaskLink({
       <span
         className="min-w-0 truncate text-muted-foreground"
         title={`Task ${taskId} (no longer exists)`}
-        data-testid="rules-task-gone"
+        data-testid="automations-task-gone"
       >
         deleted task
       </span>
@@ -371,7 +396,7 @@ export function TaskLink({
   return (
     <button
       type="button"
-      data-testid="rules-task-link"
+      data-testid="automations-task-link"
       title={`Open ${title}`}
       onClick={(event) => {
         event.stopPropagation();

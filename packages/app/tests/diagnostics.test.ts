@@ -163,7 +163,7 @@ describe("zip writer", () => {
 });
 
 describe("buildDiagnosticsZip", () => {
-  it("bundles logs, the redacted config, versions and the rules list", () => {
+  it("bundles logs, the redacted config, versions and the automations list", () => {
     const dir = tempDir();
     const logsDir = path.join(dir, "logs");
     mkdirSync(path.join(logsDir, "old"), { recursive: true });
@@ -181,7 +181,7 @@ describe("buildDiagnosticsZip", () => {
         logsDir,
         configFile,
         versions: { app: "1.2.3", electron: "33.3.1", node: "20.18.1" },
-        rulesList: "review-changes-requested\n",
+        automationsList: "review-changes-requested\n",
         now: new Date(0),
       }),
     );
@@ -190,11 +190,11 @@ describe("buildDiagnosticsZip", () => {
       "harbormaster-diagnostics-1970-01-01-00-00-00.zip",
     );
     expect(unzipList(zipPath).sort()).toEqual([
+      "automations-list.txt",
       "config.redacted.json",
       "logs/README.txt",
       "logs/wake.log",
       "manifest.json",
-      "rules-list.txt",
       "versions.json",
     ]);
     expect(JSON.parse(unzipRead(zipPath, "config.redacted.json"))).toEqual({
@@ -645,7 +645,7 @@ describe("buildDiagnosticsZip manifest, limits and home replacement", () => {
   const fullInput = () => ({
     ...fixture(),
     versions: { app: "9.9.9", cwd: `${home}/Code` },
-    rulesList: `rules in ${home}/.harbormaster/rules\n`,
+    automationsList: `automations in ${home}/.harbormaster/automations\n`,
     tasksSummary: [
       {
         id: "t1",

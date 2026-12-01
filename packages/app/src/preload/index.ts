@@ -6,6 +6,7 @@ import type {
   AddonInfo,
   AttachPrimaryResult,
   AuditEntry,
+  AutomationsListing,
   BoardChangedPayload,
   BoardColumn,
   BoardView,
@@ -46,7 +47,6 @@ import type {
   ReviewRejectedPayload,
   ReviewRequestResult,
   ReviewSupport,
-  RulesListing,
   SettingsPatch,
   SettingsSnapshot,
   SlashCommandCatalog,
@@ -181,8 +181,6 @@ const api: HarbormasterApi = {
       ipcRenderer.invoke("core:listWorktreeStatus"),
     createTask: (input: CreateTaskInput): Promise<Task> =>
       ipcRenderer.invoke("core:createTask", input),
-    listTaskTypes: (): Promise<TaskTypeDefinition[]> =>
-      ipcRenderer.invoke("core:listTaskTypes"),
     listStageOptions: (taskId: string): Promise<StageOption[]> =>
       ipcRenderer.invoke("core:listStageOptions", taskId),
     moveTask: (
@@ -363,12 +361,14 @@ const api: HarbormasterApi = {
       ipcRenderer.invoke("core:previewPullRequest", url),
     listEvents: (filter?: ListEventsFilter): Promise<AuditEntry[]> =>
       ipcRenderer.invoke("core:listEvents", filter),
-    rulesCheck: (input?: { taskId?: string; replayFrom?: string }) =>
-      ipcRenderer.invoke("core:rulesCheck", input),
-    listRules: (): Promise<RulesListing> =>
-      ipcRenderer.invoke("core:listRules"),
-    setRulesEnabled: (enabled: boolean): Promise<void> =>
-      ipcRenderer.invoke("core:setRulesEnabled", enabled),
+    automationsCheck: (input?: { taskId?: string; replayFrom?: string }) =>
+      ipcRenderer.invoke("core:automationsCheck", input),
+    listAutomations: (): Promise<AutomationsListing> =>
+      ipcRenderer.invoke("core:listAutomations"),
+    setAutomationsEnabled: (enabled: boolean): Promise<void> =>
+      ipcRenderer.invoke("core:setAutomationsEnabled", enabled),
+    listTaskTypes: (): Promise<TaskTypeDefinition[]> =>
+      ipcRenderer.invoke("core:listTaskTypes"),
     listAddons: (): Promise<AddonInfo[]> =>
       ipcRenderer.invoke("core:listAddons"),
     openTaskUrl: (input: {
@@ -529,8 +529,8 @@ const api: HarbormasterApi = {
     githubAuthStatus: () => ipcRenderer.invoke("onboarding:githubAuthStatus"),
     setSourceEnabled: (sourceId, enabled) =>
       ipcRenderer.invoke("onboarding:setSourceEnabled", sourceId, enabled),
-    ensureDefaultRules: () =>
-      ipcRenderer.invoke("onboarding:ensureDefaultRules"),
+    ensureDefaultAutomations: () =>
+      ipcRenderer.invoke("onboarding:ensureDefaultAutomations"),
     complete: () => ipcRenderer.invoke("onboarding:complete"),
   } satisfies OnboardingApi,
   terminalHost: {

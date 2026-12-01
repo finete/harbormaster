@@ -1,32 +1,33 @@
-// The Rules page's Activity tab (docs/rules-page.md decisions 7, 15): the
-// last 30 days of the rules audit log (`listEvents({ since })`), actions
-// and warnings by default with a "show events" toggle, newest first under
-// day headers. Filters (rule, task, outcome) are removable chips; an
-// action row expands to its triggering event's `data` (found by `eventId`
-// in the same result set); a rule name jumps back to the Rules tab with
-// that rule's sheet open.
+// The Automations page's Activity tab (docs/rules-page.md decisions 7, 15):
+// the last 30 days of the automations audit log (`listEvents({ since })`),
+// actions and warnings by default with a "show events" toggle, newest first
+// under day headers. Filters (automation, task, outcome) are removable
+// chips; an action row expands to its triggering event's `data` (found by
+// `eventId` in the same result set); an automation name jumps back to the
+// Automations tab with that automation's sheet open.
 import { ChevronDown, ChevronRight, ListFilter, X } from "lucide-react";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
 import type {
   AuditEntry,
-  RuleActionOutcome,
-  RulesListing,
+  AutomationActionOutcome,
+  AutomationsListing,
 } from "../../../preload/api";
 import { auditActionVerb, auditRuleLabel, humanize } from "../lib/audit-lines";
 import {
   type ActivityFilter,
+  type AutomationKey,
   activityEntries,
+  automationKeyString,
   DOT_CLASS,
   dayLabel,
   groupByDay,
+  loadedFiles,
   outcomeDot,
-  type RuleKey,
-  ruleKeyString,
   triggeringEvent,
-} from "../lib/rules-format";
+} from "../lib/automations-format";
 import { cn } from "../lib/utils";
-import { TaskLink } from "./RuleSheet";
+import { TaskLink } from "./AutomationSheet";
 import { Button } from "./ui/button";
 import {
   DropdownMenu,
@@ -38,7 +39,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 
-const OUTCOMES: RuleActionOutcome[] = [
+const OUTCOMES: AutomationActionOutcome[] = [
   "applied",
   "stayed",
   "superseded",
@@ -55,7 +56,7 @@ function without(
   return next;
 }
 
-export function RulesActivity({
+export function AutomationsActivity({
   entries,
   listing,
   filter,
@@ -65,11 +66,11 @@ export function RulesActivity({
   now,
   taskTitle,
   onOpenTask,
-  onOpenRule,
+  onOpenAutomation,
 }: {
   /** `listEvents({ since })`, oldest first; `null` while loading. */
   entries: readonly AuditEntry[] | null;
-  listing: RulesListing | null;
+  listing: AutomationsListing | null;
   filter: ActivityFilter;
   onFilterChange: (filter: ActivityFilter) => void;
   showEvents: boolean;
@@ -77,7 +78,7 @@ export function RulesActivity({
   now: number;
   taskTitle: (taskId: string) => string | undefined;
   onOpenTask: (taskId: string) => void;
-  onOpenRule: (key: RuleKey) => void;
+  onOpenAutomation: (key: AutomationKey) => void;
 }): JSX.Element {
   const all = entries ?? [];
   const rows = useMemo(
@@ -85,43 +86,51 @@ export function RulesActivity({
     [all, filter, showEvents],
   );
   const groups = useMemo(() => groupByDay(rows), [rows]);
-  const ruleLabel = useMemo(() => {
+  const automationLabel = useMemo(() => {
     const labels = new Map<string, string>();
-    for (const file of listing?.files ?? []) {
-      for (const rule of file.rules) {
+    for (const file of listing ? loadedFiles(listing) : []) {
+      for (const automation of file.automations) {
         labels.set(
-          ruleKeyString({ file: rule.file, ruleId: rule.id }),
-          rule.label,
+          automationKeyString({
+            file: automation.file,
+            automationId: automation.id,
+          }),
+          automation.label,
         );
       }
     }
-    return (key: RuleKey, fallback?: string): string =>
-      labels.get(ruleKeyString(key)) ?? fallback ?? humanize(key.ruleId);
+    return (key: AutomationKey, fallback?: string): string =>
+      labels.get(automationKeyString(key)) ??
+      fallback ??
+      humanize(key.automationId);
   }, [listing]);
   // Filter choices: what the loaded window actually contains.
   const choices = useMemo(() => {
-    const rules = new Map<string, { key: RuleKey; label: string }>();
+    const automations = new Map<
+      string,
+      { key: AutomationKey; label: string }
+    >();
     const tasks = new Set<string>();
     for (const entry of all) {
       if (entry.kind === "action") {
-        const key = { file: entry.file, ruleId: entry.ruleId };
-        rules.set(ruleKeyString(key), {
+        const key = { file: entry.file, automationId: entry.ruleId };
+        automations.set(automationKeyString(key), {
           key,
-          label: ruleLabel(key, entry.ruleLabel),
+          label: automationLabel(key, entry.ruleLabel),
         });
       }
       if (entry.kind !== "event" && entry.taskId) tasks.add(entry.taskId);
     }
-    return { rules: [...rules.values()], tasks: [...tasks] };
-  }, [all, ruleLabel]);
+    return { automations: [...automations.values()], tasks: [...tasks] };
+  }, [all, automationLabel]);
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const chips: Array<{ id: string; text: string; clear: () => void }> = [];
-  if (filter.rule) {
+  if (filter.automation) {
     chips.push({
-      id: "rule",
-      text: `Rule: ${ruleLabel(filter.rule)}`,
-      clear: () => onFilterChange(without(filter, "rule")),
+      id: "automation",
+      text: `Automation: ${automationLabel(filter.automation)}`,
+      clear: () => onFilterChange(without(filter, "automation")),
     });
   }
   if (filter.taskId) {
@@ -140,14 +149,17 @@ export function RulesActivity({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="rules-activity">
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      data-testid="automations-activity"
+    >
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               size="sm"
               variant="ghost"
-              data-testid="rules-activity-add-filter"
+              data-testid="automations-activity-add-filter"
             >
               <ListFilter aria-hidden />
               Filter
@@ -155,15 +167,17 @@ export function RulesActivity({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="min-w-[12rem]">
             <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={choices.rules.length === 0}>
-                Rule
+              <DropdownMenuSubTrigger
+                disabled={choices.automations.length === 0}
+              >
+                Automation
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
-                {choices.rules.map((choice) => (
+                {choices.automations.map((choice) => (
                   <DropdownMenuItem
-                    key={ruleKeyString(choice.key)}
+                    key={automationKeyString(choice.key)}
                     onSelect={() =>
-                      onFilterChange({ ...filter, rule: choice.key })
+                      onFilterChange({ ...filter, automation: choice.key })
                     }
                   >
                     {choice.label}
@@ -210,14 +224,14 @@ export function RulesActivity({
         {chips.map((chip) => (
           <span
             key={chip.id}
-            data-testid={`rules-activity-filter-${chip.id}`}
+            data-testid={`automations-activity-filter-${chip.id}`}
             className="inline-flex items-center gap-1 rounded-md border border-border bg-muted py-px pl-2 pr-1 text-xs text-foreground"
           >
             {chip.text}
             <button
               type="button"
               aria-label={`Remove ${chip.id} filter`}
-              data-testid={`rules-activity-filter-${chip.id}-remove`}
+              data-testid={`automations-activity-filter-${chip.id}-remove`}
               onClick={chip.clear}
               className="flex h-4 w-4 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
             >
@@ -230,7 +244,7 @@ export function RulesActivity({
           variant="ghost"
           className="ml-auto"
           aria-pressed={showEvents}
-          data-testid="rules-activity-show-events"
+          data-testid="automations-activity-show-events"
           onClick={() => onShowEventsChange(!showEvents)}
         >
           {showEvents ? "Hide events" : "Show events"}
@@ -238,23 +252,23 @@ export function RulesActivity({
       </div>
       <div
         className="min-h-0 flex-1 overflow-y-auto py-2"
-        data-testid="rules-activity-list"
+        data-testid="automations-activity-list"
       >
         {entries === null ? null : groups.length === 0 ? (
           <p
             className="px-4 py-8 text-center text-sm text-muted-foreground"
-            data-testid="rules-activity-empty"
+            data-testid="automations-activity-empty"
           >
             {chips.length > 0
               ? "Nothing matches these filters."
-              : "No rule activity in the last 30 days."}
+              : "No automation activity in the last 30 days."}
           </p>
         ) : (
           groups.map((group) => (
             <section key={group.day} className="flex flex-col pb-2">
               <h3
                 className="sticky top-0 bg-background px-4 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
-                data-testid="rules-activity-day"
+                data-testid="automations-activity-day"
               >
                 {dayLabel(group.day, now)}
               </h3>
@@ -269,10 +283,10 @@ export function RulesActivity({
                     onToggle={() =>
                       setExpanded((current) => (current === id ? null : id))
                     }
-                    ruleLabel={ruleLabel}
+                    automationLabel={automationLabel}
                     taskTitle={taskTitle}
                     onOpenTask={onOpenTask}
-                    onOpenRule={onOpenRule}
+                    onOpenAutomation={onOpenAutomation}
                   />
                 );
               })}
@@ -299,19 +313,19 @@ function ActivityRow({
   all,
   expanded,
   onToggle,
-  ruleLabel,
+  automationLabel,
   taskTitle,
   onOpenTask,
-  onOpenRule,
+  onOpenAutomation,
 }: {
   entry: AuditEntry;
   all: readonly AuditEntry[];
   expanded: boolean;
   onToggle: () => void;
-  ruleLabel: (key: RuleKey, fallback?: string) => string;
+  automationLabel: (key: AutomationKey, fallback?: string) => string;
   taskTitle: (taskId: string) => string | undefined;
   onOpenTask: (taskId: string) => void;
-  onOpenRule: (key: RuleKey) => void;
+  onOpenAutomation: (key: AutomationKey) => void;
 }): JSX.Element {
   const time = (
     <span className="w-12 shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
@@ -321,7 +335,7 @@ function ActivityRow({
   if (entry.kind === "event") {
     return (
       <div
-        data-testid="rules-activity-row"
+        data-testid="automations-activity-row"
         data-kind="event"
         className="flex items-baseline gap-2 px-4 py-0.5"
         title={entry.at}
@@ -338,22 +352,22 @@ function ActivityRow({
       </div>
     );
   }
-  const ruleKey =
+  const automationKey =
     entry.ruleId !== undefined && entry.file !== undefined
-      ? { file: entry.file, ruleId: entry.ruleId }
+      ? { file: entry.file, automationId: entry.ruleId }
       : undefined;
-  const ruleName = ruleKey ? (
+  const automationName = automationKey ? (
     <button
       type="button"
-      data-testid="rules-activity-rule-link"
+      data-testid="automations-activity-automation-link"
       onClick={(event) => {
         event.stopPropagation();
-        onOpenRule(ruleKey);
+        onOpenAutomation(automationKey);
       }}
       className="shrink-0 rounded-md border border-border bg-muted px-1.5 py-px text-[11px] text-muted-foreground transition-colors duration-[120ms] ease-out hover:text-primary"
     >
-      {ruleLabel(
-        ruleKey,
+      {automationLabel(
+        automationKey,
         entry.kind === "action" ? auditRuleLabel(entry) : undefined,
       )}
     </button>
@@ -368,7 +382,7 @@ function ActivityRow({
   if (entry.kind === "warning") {
     return (
       <div
-        data-testid="rules-activity-row"
+        data-testid="automations-activity-row"
         data-kind="warning"
         className="flex items-baseline gap-2 px-4 py-1 text-xs"
         title={entry.at}
@@ -378,14 +392,14 @@ function ActivityRow({
           Warning: {entry.message}
         </span>
         {task}
-        {ruleName}
+        {automationName}
       </div>
     );
   }
   const trigger = expanded ? triggeringEvent(entry, all) : undefined;
   const dot = outcomeDot(entry.outcome);
   return (
-    <div data-testid="rules-activity-row" data-kind="action">
+    <div data-testid="automations-activity-row" data-kind="action">
       <button
         type="button"
         aria-expanded={expanded}
@@ -408,16 +422,16 @@ function ActivityRow({
         )}
         <span
           className="min-w-0 flex-1 truncate font-medium text-foreground"
-          data-testid="rules-activity-verb"
+          data-testid="automations-activity-verb"
         >
           {auditActionVerb(entry)}
         </span>
         {task}
-        {ruleName}
+        {automationName}
       </button>
       {expanded && (
         <div
-          data-testid="rules-activity-trigger"
+          data-testid="automations-activity-trigger"
           className="ml-[4.5rem] mr-4 mb-1 rounded-md border border-border bg-card px-3 py-2"
         >
           <div className="mb-1 font-mono text-[11px] text-muted-foreground">

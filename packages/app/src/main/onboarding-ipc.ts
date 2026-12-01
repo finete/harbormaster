@@ -54,8 +54,8 @@ export function registerOnboardingIpc(
     (_event, sourceId: string, enabled: boolean) =>
       commands.setSourceEnabled(String(sourceId ?? ""), enabled === true),
   );
-  ipcMain.handle("onboarding:ensureDefaultRules", () =>
-    commands.ensureDefaultRules(),
+  ipcMain.handle("onboarding:ensureDefaultAutomations", () =>
+    commands.ensureDefaultAutomations(),
   );
   ipcMain.handle("onboarding:complete", () => commands.completeOnboarding());
 }

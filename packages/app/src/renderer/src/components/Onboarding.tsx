@@ -20,9 +20,10 @@ import {
   Columns3,
   FolderOpen,
   Inbox,
+  Layers,
   MessagesSquare,
   RefreshCw,
-  Scale,
+  Workflow,
   X,
 } from "lucide-react";
 import type { JSX, ReactNode } from "react";
@@ -34,6 +35,7 @@ import type {
   HarnessDescriptorInfo,
   OnboardingState,
 } from "../../../preload/api";
+import { automationsEditRequest } from "../lib/automations-format";
 import { DEFAULT_HARNESS_ID, loadHarnessDescriptors } from "../lib/harnesses";
 import { importButtonLabel } from "../lib/import-list";
 import type { DraftPrefill } from "../lib/new-task-draft";
@@ -47,7 +49,6 @@ import {
   wizardKeyAction,
 } from "../lib/onboarding";
 import { modKeyLabel } from "../lib/platform";
-import { rulesEditRequest, rulesFolder } from "../lib/rules-format";
 import { type ImportListModel, useImportList } from "../lib/use-import-list";
 import { cn } from "../lib/utils";
 import { describeThrown, pushToast } from "../toast";
@@ -100,7 +101,7 @@ function ImportStep({
 /**
  * What "Start" hands back: the first composer's prefill. Start gives the
  * Where picked in the wizard (`repo:<id>` / `folder:<path>`), when one was;
- * "Write your first rule with your agent" gives `rulesEditRequest(folder)`.
+ * "Write your first automation with your agent" gives `automationsEditRequest(folder)`.
  */
 export type OnboardingResult = DraftPrefill;
 
@@ -789,13 +790,13 @@ function Concept({
 
 function ConceptsStep({
   busy,
-  onWriteRule,
+  onWriteAutomation,
   onExportDiagnostics,
   exportingDiagnostics,
 }: {
   busy: boolean;
-  /** Finish onboarding into the composer set up to edit the rules (Edit in chat). */
-  onWriteRule: () => void;
+  /** Finish onboarding into the composer set up to edit the automations (Edit in chat). */
+  onWriteAutomation: () => void;
   /** "Export Diagnostics…" (see AGENTS.md task brief): zips <userData>/logs, tasks-summary.json, environment.json, the redacted config — for a bug report. */
   onExportDiagnostics: () => void;
   exportingDiagnostics: boolean;
@@ -804,46 +805,55 @@ function ConceptsStep({
   return (
     <div className="flex flex-col gap-4" data-testid="onboarding-concepts">
       <StepHeader title={stepLabel("concepts")}>
-        Four things to know before your first task.
+        Five things to know before your first task.
       </StepHeader>
       <div className="flex flex-col gap-3.5">
         <Concept
           icon={<Columns3 className="h-4 w-4" />}
-          title="Three columns, three verbs"
+          title="Tasks and their types"
         >
-          Working, Awaiting, Done: move a task <em>to Working</em>,{" "}
-          <em>to Awaiting</em> or <em>Done</em>. Every task is a worktree, a
-          branch, an agent session and a pane.
+          A task is one piece of work: a folder, an agent session and a pane.
+          Its <em>type</em> (Development, Review, Chat, or one you add) says how
+          it runs and which stages it moves through. Start it, move it to the
+          next stage, mark it Done or Drop it.
         </Concept>
         <Concept
-          icon={<Scale className="h-4 w-4" />}
-          title="Rules move cards for you"
+          icon={<Layers className="h-4 w-4" />}
+          title="Stages sit in four phases"
         >
-          Rules live in{" "}
-          <code className="text-foreground">
-            ~/.harbormaster/rules/rules.yaml
-          </code>
-          , e.g.
+          Every stage belongs to a phase: Backlog, In progress, Waiting or Done.
+          The Board shows the phases for all your tasks, or one type's own
+          stages (In review, Deploying…).
+        </Concept>
+        <Concept
+          icon={<Workflow className="h-4 w-4" />}
+          title="Automations move tasks for you"
+        >
+          Automations live in{" "}
+          <code className="text-foreground">~/.harbormaster/automations/</code>,
+          one file per type plus{" "}
+          <code className="text-foreground">general.yaml</code>, e.g.
           <code className="mt-1 block whitespace-pre-wrap break-words rounded bg-muted px-1.5 py-1 text-[11px] text-foreground">
             {
               "- { id: merged-done, label: Merged, on: github.pr.mergedChanged, do: [{ action: move, with: { to: done } }] }"
             }
           </code>
           <span className="mt-1 block">
-            See them on the <strong className="text-foreground">Rules</strong>{" "}
-            page ({modKeyLabel()}⇧R). <strong>Edit → Edit in chat</strong> opens
-            your agent in the rules folder with the language reference (
+            See them on the{" "}
+            <strong className="text-foreground">Automations</strong> page (
+            {modKeyLabel()}⇧R). <strong>Edit → Edit in chat</strong> opens your
+            agent in the automations folder with the language reference (
             <code className="text-foreground">AGENTS.md</code>) loaded.
           </span>
           <Button
             variant="ghost"
             size="sm"
             className="-ml-2 mt-1"
-            data-testid="onboarding-write-rule"
+            data-testid="onboarding-write-automation"
             disabled={busy}
-            onClick={onWriteRule}
+            onClick={onWriteAutomation}
           >
-            Write your first rule with your agent
+            Write your first automation with your agent
           </Button>
         </Concept>
         <Concept icon={<Inbox className="h-4 w-4" />} title="The inbox">
@@ -1124,7 +1134,7 @@ export function Onboarding({
     }
     if (id === "github") {
       await api.setSourceEnabled("github", githubEnabled);
-      await api.ensureDefaultRules();
+      await api.ensureDefaultAutomations();
       return;
     }
   };
@@ -1192,19 +1202,19 @@ export function Onboarding({
 
   /**
    * The concepts screen's secondary action: finish exactly like Start, but
-   * into the composer set up as the Rules page's "Edit in chat" does. The
-   * rules folder comes from the listing (the defaults exist since the GitHub screen).
+   * into the composer set up as the Automations page's "Edit in chat" does.
+   * The folder comes from the listing (the defaults exist since the GitHub screen).
    */
-  const writeFirstRule = async (): Promise<void> => {
+  const writeFirstAutomation = async (): Promise<void> => {
     if (busy || !state) return;
     setBusy(true);
     setError("");
     try {
-      const listing = await window.harbormaster.core.listRules();
-      const folder = rulesFolder(listing.files);
-      if (!folder) throw new Error("Could not find the rules folder");
+      const listing = await window.harbormaster.core.listAutomations();
+      const folder = listing.dir;
+      if (!folder) throw new Error("Could not find the automations folder");
       await api.complete();
-      onFinish(rulesEditRequest(folder));
+      onFinish(automationsEditRequest(folder));
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -1424,7 +1434,7 @@ export function Onboarding({
             ) : (
               <ConceptsStep
                 busy={busy || !state}
-                onWriteRule={() => void writeFirstRule()}
+                onWriteAutomation={() => void writeFirstAutomation()}
                 onExportDiagnostics={() => void exportDiagnostics()}
                 exportingDiagnostics={exportingDiagnostics}
               />

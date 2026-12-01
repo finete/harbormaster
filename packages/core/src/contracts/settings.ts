@@ -58,7 +58,7 @@ export interface SettingDescription {
   allowEmpty?: boolean;
   /** Display unit of a stored number (the UI may convert, e.g. ms shown as minutes). */
   unit?: "ms" | "minutes";
-  /** Shown read-only on the Settings page (changed elsewhere, e.g. `automation` on the Rules page, S13). */
+  /** Shown read-only on the Settings page (changed elsewhere, e.g. `automation` on the Automations page, S13). */
   uiReadOnly?: boolean;
   /** Not given a control; the Settings page offers "Edit in config.json" (S1). */
   fileOnly?: boolean;
@@ -136,8 +136,8 @@ export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
     type: "boolean",
     default: true,
     uiReadOnly: true,
-    title: "Automation",
-    help: "Whether board rules run. Managed on the Rules page.",
+    title: "Automations",
+    help: "Whether automations run. Managed on the Automations page.",
     section: "general",
   },
   // --- Agents ----------------------------------------------------------
