@@ -894,3 +894,68 @@ describe.skipIf(!gitAvailable)("listBoard views", () => {
     ).toBe(dev.id);
   });
 });
+
+describe.skipIf(!gitAvailable)(
+  "moveTask with a phase id (docs/automations.md A7)",
+  () => {
+    it("a phase id means the type's first stage in that phase: a Review task started with `in-progress` lands in Reviewing", async () => {
+      const f = await fixture();
+      const parked = await f.core.commands.createTask({
+        title: "Their change",
+        initialPrompt: "",
+      });
+      await f.store.patchTask(parked.id, (task) => ({
+        ...task,
+        type: "review",
+        pr: { number: 3, state: "open", role: "reviewer" },
+      }));
+      const started = await f.core.commands.moveTask(parked.id, "in-progress");
+      expect(started).toMatchObject({
+        type: "review",
+        phase: "in-progress",
+        stage: "reviewing",
+      });
+      const waiting = await f.core.commands.moveTask(parked.id, "waiting");
+      expect(waiting).toMatchObject({
+        phase: "waiting",
+        stage: "waiting-on-author",
+      });
+      const back = await f.core.commands.moveTask(parked.id, "backlog");
+      expect(back).toMatchObject({ phase: "backlog", stage: "backlog" });
+    });
+
+    it("a real stage id wins when it is also a phase id, and an unknown id or the done phase still refuses", async () => {
+      const f = await fixture();
+      const manager = f.core.commands as unknown as CoreManager;
+      manager.setTaskTypes([
+        {
+          id: "odd",
+          label: "Odd",
+          folder: "in-place",
+          needs: "nothing",
+          builtIn: false,
+          stages: [
+            { id: "backlog", label: "Backlog", phase: "backlog" },
+            { id: "first", label: "First", phase: "in-progress" },
+            // A stage whose id is a phase id, sitting in another phase.
+            { id: "waiting", label: "Parked", phase: "in-progress" },
+            { id: "done", label: "Done", phase: "done" },
+          ],
+        },
+      ]);
+      const task = await f.core.commands.createTask({
+        title: "Odd one",
+        initialPrompt: "",
+        type: "odd",
+      });
+      const moved = await f.core.commands.moveTask(task.id, "waiting");
+      expect(moved).toMatchObject({ phase: "in-progress", stage: "waiting" });
+      await expect(f.core.commands.moveTask(task.id, "nope")).rejects.toThrow(
+        'No stage "nope" in type "odd"',
+      );
+      await expect(f.core.commands.moveTask(task.id, "done")).rejects.toThrow(
+        /Done or Drop/,
+      );
+    });
+  },
+);

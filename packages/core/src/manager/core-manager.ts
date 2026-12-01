@@ -267,6 +267,7 @@ import {
   findTaskType,
   firstStageOfPhase,
   initialStage,
+  isTaskPhase,
   stageForTypeChange,
   taskNeedFacts,
   unmetNeed,
@@ -2226,7 +2227,12 @@ export class CoreManager implements CoreCommands {
   ): Promise<Task> {
     const task = await this.requireTask(id);
     const type = this.requireTaskType(task.type);
-    const stage = findStage(type, stageId);
+    // A real stage id wins; otherwise a phase id means the type's first stage
+    // in that phase (docs/automations.md A7), so a client without the type
+    // list can still say "in-progress" to Start.
+    const stage =
+      findStage(type, stageId) ??
+      (isTaskPhase(stageId) ? firstStageOfPhase(type, stageId) : undefined);
     if (!stage) {
       throw new Error(`No stage "${stageId}" in type "${type.id}"`);
     }
