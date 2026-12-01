@@ -88,12 +88,32 @@ What a fresh Mac needs before `release/release.sh` works:
 
 ## Cutting a release
 
-From a clean `main`:
+From a separate worktree at `origin/main` (always works, also when the
+Harbormaster you are running was built in the main checkout's
+`packages/app/dist`, which `npm run dist` would overwrite; the script
+refuses to build there while that app runs):
 
 ```sh
+git fetch origin
+git worktree add --detach ../harbormaster-release origin/main
+cd ../harbormaster-release
+npm ci
+node node_modules/electron/install.js   # + AGENTS.md "Fresh worktree" if it stops early
 release/release.sh 0.1.0 --dry-run   # prints every mutating command
 release/release.sh 0.1.0
+cd - && git worktree remove ../harbormaster-release
 ```
+
+From a clean `main` checkout whose app is not running, the last two
+`release/release.sh` lines are enough. Either way HEAD must be exactly
+`origin/main`; the release commit is pushed as `HEAD:main`, and the tap
+checkout defaults to `homebrew-tap` next to the main checkout.
+
+The script runs the gate and the real smoke first (both drive your
+logged-in agents and spend a few tokens) and refuses to release if either
+fails. It commits, tags and pushes inside the script, where a commit gate
+watching the command line does not see them: run it only when a release was
+asked for.
 
 The script bumps `version` in every `package.json` (and the
 `@harbormaster/*` workspace pins), syncs `package-lock.json`, runs
