@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LocalEnvironmentProbeAccess } from "../src/access/local-environment-probe-access.js";
+import type { AutomationFile } from "../src/contracts/automations.js";
 import {
   type DoctorReport,
   type EnvironmentProbeAccess,
@@ -24,7 +25,6 @@ import {
   type RemoteProbe,
 } from "../src/contracts/doctor.js";
 import type { ProbeOutcome } from "../src/contracts/onboarding.js";
-import type { RuleFile } from "../src/contracts/rules.js";
 import { agentVersionFloor } from "../src/engines/agent-version.js";
 import {
   agentCheck,
@@ -371,23 +371,25 @@ describe("state checks", () => {
     });
   });
 
-  it("rules: problems warn (without repeating the file name); counts otherwise", () => {
-    const file = (problems: string[], rules = 0): RuleFile =>
+  it("automations: problems warn (without repeating the file name); counts otherwise", () => {
+    const file = (problems: string[], automations = 0): AutomationFile =>
       ({
-        file: "rules.yaml",
-        path: "/s/rules/rules.yaml",
-        rules: Array.from({ length: rules }, () => ({})),
+        file: "general.yaml",
+        path: "/s/automations/general.yaml",
+        automations: Array.from({ length: automations }, () => ({})),
         problems,
-      }) as unknown as RuleFile;
+      }) as unknown as AutomationFile;
     expect(rulesCheck({ files: [file([], 2)] })).toMatchObject({
       status: "ok",
-      summary: "2 rules in 1 file",
+      summary: "2 automations in 1 file",
     });
     const broken = rulesCheck({
-      files: [file(["rules.yaml: bad"]), file(["line 3: worse"])],
+      files: [file(["general.yaml: bad"]), file(["line 3: worse"])],
     });
     expect(broken.status).toBe("warn");
-    expect(broken.detail).toBe("rules.yaml: bad\nrules.yaml: line 3: worse");
+    expect(broken.detail).toBe(
+      "general.yaml: bad\ngeneral.yaml: line 3: worse",
+    );
     expect(rulesCheck({ error: "EACCES" }).status).toBe("fail");
   });
 });
@@ -838,14 +840,17 @@ describe("doctor command", () => {
     const root = await tempDir();
     const stateDir = join(root, "state");
     const codeRoot = join(root, "Code");
-    await mkdir(join(stateDir, "rules"), { recursive: true });
+    await mkdir(join(stateDir, "automations"), { recursive: true });
     await mkdir(codeRoot);
     await writeFile(
       join(stateDir, "config.json"),
       JSON.stringify({ codeRoot, branchPrefix: "" }),
     );
     await writeFile(join(stateDir, "tasks.json"), "{ not json");
-    await writeFile(join(stateDir, "rules", "rules.yaml"), "rules: [oops");
+    await writeFile(
+      join(stateDir, "automations", "general.yaml"),
+      "automations: [oops",
+    );
     const before = (await readdir(stateDir)).sort();
     const core = createCore({
       stateDir,
@@ -870,7 +875,9 @@ describe("doctor command", () => {
     expect(byId.get("path.loginShell")?.status).toBe("skip");
     // Read-only: no managed rules guide, no default files, nothing new.
     expect((await readdir(stateDir)).sort()).toEqual(before);
-    expect(await readdir(join(stateDir, "rules"))).toEqual(["rules.yaml"]);
+    expect(await readdir(join(stateDir, "automations"))).toEqual([
+      "general.yaml",
+    ]);
   });
 
   it("a probe that throws or hangs becomes skip, never a rejection", async () => {

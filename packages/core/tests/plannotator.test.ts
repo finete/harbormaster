@@ -11,23 +11,26 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { JsonTaskStateAccess } from "../src/access/json-task-state-access.js";
+import type {
+  AutomationTaskView,
+  SourceContext,
+} from "../src/contracts/automations.js";
 import type { TaskUrlOpenedPayload } from "../src/contracts/events.js";
 import type { PullRequestAccess } from "../src/contracts/github.js";
 import type { BuildLaunchSpecInput } from "../src/contracts/harness.js";
 import type { Task } from "../src/contracts/model.js";
-import type { RuleTaskView, SourceContext } from "../src/contracts/rules.js";
 import type {
   PresenceAccess,
   ReviewSupportProbeAccess,
 } from "../src/contracts/services.js";
+import { diffSnapshots } from "../src/engines/automations/snapshot-diff.js";
+import { toAutomationTaskView } from "../src/engines/automations/views.js";
 import {
   claudePluginVersion,
   compareSemver,
   loopbackUrl,
   piExtensionVersion,
 } from "../src/engines/review-support.js";
-import { diffSnapshots } from "../src/engines/rules/snapshot-diff.js";
-import { toRuleTaskView } from "../src/engines/rules/views.js";
 import { harbormasterSource } from "../src/engines/sources/harbormaster-source.js";
 import { templateReviewCommand } from "../src/harness/adapter-common.js";
 import { ClaudeCodeHarnessAdapter } from "../src/harness/claude-code-adapter.js";
@@ -576,9 +579,9 @@ describe("captureAgentBrowser and the open-url handler", () => {
   });
 });
 
-describe("rules facts: agent and worktree.dirty", () => {
-  const working = (id: string): RuleTaskView =>
-    toRuleTaskView({
+describe("automations facts: agent and worktree.dirty", () => {
+  const working = (id: string): AutomationTaskView =>
+    toAutomationTaskView({
       id,
       kind: "task",
       state: "working",
@@ -590,7 +593,7 @@ describe("rules facts: agent and worktree.dirty", () => {
     });
 
   function context(
-    tasks: RuleTaskView[],
+    tasks: AutomationTaskView[],
     previous: SourceContext["previous"],
     live: {
       agent: (id: string) => Promise<string>;
@@ -621,7 +624,7 @@ describe("rules facts: agent and worktree.dirty", () => {
   it("snapshots both facts and diffs them into agentChanged / worktree.dirtyChanged; unreadable keeps the last value", async () => {
     const tasks = [
       working("t1"),
-      { ...working("t2"), state: "awaiting" as const },
+      { ...working("t2"), phase: "waiting" as const },
     ];
     const first = await harbormasterSource.snapshot?.(
       context(tasks, [], {
@@ -633,7 +636,7 @@ describe("rules facts: agent and worktree.dirty", () => {
       agent: "working",
       "worktree.dirty": false,
     });
-    // Not Working: no dirty fact.
+    // Not In progress: no dirty fact.
     expect(first?.[1]?.facts).toMatchObject({ "worktree.dirty": null });
 
     let ids = 0;

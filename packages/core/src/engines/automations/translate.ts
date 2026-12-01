@@ -75,6 +75,12 @@ export interface TranslatedExpression {
 interface CelContext {
   /** Which retired event kind `event.data.to/from` carry in this automation. */
   eventData?: EventDataKind | "mixed";
+  /**
+   * Text interpolation (`${…}` in a template), where the value is only
+   * shown: a bare `task.state` / `task.awaiting.kind` is renamed (its text
+   * changes with the new vocabulary) instead of reported.
+   */
+  lenient?: boolean;
 }
 
 const STRING_LITERAL = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g;
@@ -194,6 +200,19 @@ export function translateCelExpression(
   }
 
   // Plain renames.
+  if (context.lenient) {
+    code = code
+      .replace(/\btask\s*\.\s*awaiting\s*\.\s*kind\b/g, "task.stage")
+      .replace(/\btask\s*\.\s*state\b/g, "task.phase")
+      .replace(
+        /\bfacts\s*\.\s*harbormaster\s*\.\s*awaitingKind\b/g,
+        "facts.harbormaster.stage",
+      )
+      .replace(
+        /\bfacts\s*\.\s*harbormaster\s*\.\s*state\b/g,
+        "facts.harbormaster.phase",
+      );
+  }
   code = code
     .replace(/\btask\s*\.\s*awaiting\s*\.\s*stageId\b/g, "task.environment.id")
     .replace(
@@ -313,7 +332,7 @@ export function translateRulesYaml(
   if (options.header !== undefined) {
     document.commentBefore = options.header
       .split("\n")
-      .map((line) => line.replace(/^#/, ""))
+      .map((line) => (line === "#" ? " " : line.replace(/^#/, "")))
       .join("\n");
   }
   return {
@@ -435,7 +454,10 @@ function translateTemplates(
   if (isScalar(node)) {
     if (typeof node.value !== "string" || !node.value.includes("${")) return;
     node.value = node.value.replace(/\$\{([^}]+)\}/g, (match, body: string) => {
-      const result = translateCelExpression(body, context);
+      const result = translateCelExpression(body, {
+        ...context,
+        lenient: true,
+      });
       if (result.problems.length > 0) {
         problems.push(...result.problems.map((p) => `in \${${body}}: ${p}`));
         return match;
@@ -450,4 +472,15 @@ function translateTemplates(
   } else if (isSeq(node)) {
     for (const item of node.items) translateTemplates(item, problems, context);
   }
+}
+
+/**
+ * `inbox.priorityFilter` (a CEL expression over `item`) translated for the
+ * new vocabulary (docs/automations.md A13): done in memory on load, rewritten
+ * with the next settings write. An expression it cannot translate comes back
+ * as written (the filter then keeps working as it did, or no-ops like any
+ * invalid filter).
+ */
+export function translatePriorityFilter(filter: string): string {
+  return translateCelExpression(filter).expression;
 }

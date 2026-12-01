@@ -1,13 +1,16 @@
-// The structure-only CEL outline (engines/rules/outline.ts) and the rule
-// condition view parseRuleFile computes from it (docs/rules-page.md
+// The structure-only CEL outline (engines/automations/outline.ts) and the automation
+// condition view parseAutomationFile computes from it (docs/rules-page.md
 // decision 5): ALL / ANY-OF groups split by the parser, leaves that are
 // verbatim source slices (whitespace collapsed), never a re-print.
 
 import { describe, expect, it } from "vitest";
-import type { CelOutline } from "../src/contracts/rules.js";
-import { DEFAULT_RULES_YAML } from "../src/engines/rules/default-rules.js";
-import { outlineCel, ruleConditionView } from "../src/engines/rules/outline.js";
-import { parseRuleFile } from "../src/engines/rules/rule-files.js";
+import type { CelOutline } from "../src/contracts/automations.js";
+import { parseAutomationFile } from "../src/engines/automations/automation-files.js";
+import { defaultAutomationFiles } from "../src/engines/automations/default-files.js";
+import {
+  automationConditionView,
+  outlineCel,
+} from "../src/engines/automations/outline.js";
 
 const all = (...items: Array<CelOutline | string>): CelOutline => ({
   kind: "all",
@@ -140,47 +143,48 @@ describe("outlineCel", () => {
   });
 });
 
-describe("ruleConditionView", () => {
+describe("automationConditionView", () => {
   it("maps absent, js:, valid and invalid conditions", () => {
-    expect(ruleConditionView(undefined)).toEqual({ kind: "always" });
-    expect(ruleConditionView("js:./checks.mjs#isScratch")).toEqual({
+    expect(automationConditionView(undefined)).toEqual({ kind: "always" });
+    expect(automationConditionView("js:./checks.mjs#isScratch")).toEqual({
       kind: "js",
       ref: "js:./checks.mjs#isScratch",
     });
-    expect(ruleConditionView("a || b")).toEqual({
+    expect(automationConditionView("a || b")).toEqual({
       kind: "cel",
       source: "a || b",
       outline: any("a", "b"),
     });
-    const invalid = ruleConditionView("a && (b");
+    const invalid = automationConditionView("a && (b");
     expect(invalid).toMatchObject({ kind: "cel-invalid", source: "a && (b" });
     expect(invalid.kind === "cel-invalid" && invalid.error).toMatch(/\S/);
     expect(invalid.kind === "cel-invalid" && invalid.error).not.toContain("\n");
   });
 
-  it("parseRuleFile computes each rule's condition", () => {
-    const file = parseRuleFile({
-      file: "rules.yaml",
-      path: "/state/rules/rules.yaml",
-      text: `rules:
+  it("parseAutomationFile computes each automation's condition", () => {
+    const file = parseAutomationFile({
+      file: "general.yaml",
+      path: "/state/automations/general.yaml",
+      scope: { kind: "general" },
+      text: `automations:
   - id: cel
     label: CEL
     on: a
     if: a && (b || c)
-    do: [{ action: move, with: { to: working } }]
+    do: [{ action: move, with: { to: in-progress } }]
   - id: js
     label: JS
     on: a
     if: "js:./checks.mjs#fn"
-    do: [{ action: move, with: { to: working } }]
+    do: [{ action: move, with: { to: in-progress } }]
   - id: always
     label: Always
     on: a
-    do: [{ action: move, with: { to: working } }]
+    do: [{ action: move, with: { to: in-progress } }]
 `,
     });
     expect(file.problems).toEqual([]);
-    expect(file.rules.map((rule) => rule.condition)).toEqual([
+    expect(file.automations.map((automation) => automation.condition)).toEqual([
       {
         kind: "cel",
         source: "a && (b || c)",
@@ -192,21 +196,22 @@ describe("ruleConditionView", () => {
   });
 
   it("an unparsable condition is cel-invalid (and the file reports it)", () => {
-    const file = parseRuleFile({
-      file: "rules.yaml",
-      path: "/state/rules/rules.yaml",
-      text: "rules:\n  - id: x\n    label: X\n    on: a\n    if: task.state ==\n    do: [{ action: move, with: { to: working } }]\n",
+    const file = parseAutomationFile({
+      file: "general.yaml",
+      path: "/state/automations/general.yaml",
+      scope: { kind: "general" },
+      text: "automations:\n  - id: x\n    label: X\n    on: a\n    if: task.phase ==\n    do: [{ action: move, with: { to: in-progress } }]\n",
     });
-    expect(file.rules).toEqual([]);
+    expect(file.automations).toEqual([]);
     expect(file.problems).toEqual([
       expect.stringMatching(
-        /^rules\.yaml:2: rule "x" has an invalid condition: \S/,
+        /^general\.yaml:2: automation "x" has an invalid condition: \S/,
       ),
     ]);
   });
 });
 
-describe("the shipped default rules", () => {
+describe("the shipped default automations", () => {
   const expected: Record<string, CelOutline | undefined> = {
     "pr-merged-enter-deploy": all(
       "task.pr != null",
@@ -214,13 +219,13 @@ describe("the shipped default rules", () => {
       '"state" in facts.github',
       'facts.github.state == "merged"',
       any(
-        'task.state == "working"',
-        all('task.state == "awaiting"', 'task.awaiting.kind == "review"'),
+        'task.phase == "in-progress"',
+        'task.stage == "in-review"',
+        'task.stage == "approved"',
       ),
     ),
     "review-changes-requested": all(
-      'task.state == "awaiting"',
-      'task.awaiting.kind == "review"',
+      any('task.stage == "in-review"', 'task.stage == "approved"'),
       "task.pr != null",
       'task.pr.role == "author"',
       '"state" in facts.github',
@@ -235,7 +240,7 @@ describe("the shipped default rules", () => {
       ),
     ),
     "review-requested-enter-review": all(
-      'task.state == "working"',
+      'task.phase == "in-progress"',
       "task.pr != null",
       'task.pr.role == "author"',
       '"state" in facts.github',
@@ -248,29 +253,37 @@ describe("the shipped default rules", () => {
         "facts.github.reviewSubmitted == true",
       ),
     ),
+    "pr-approved": all(
+      any('task.stage == "in-progress"', 'task.stage == "in-review"'),
+      "task.pr != null",
+      'task.pr.role == "author"',
+      '"state" in facts.github',
+      'facts.github.state != "merged"',
+      'facts.github.state != "draft"',
+      'facts.github.reviewDecision == "approved"',
+    ),
     "deploy-adopt-first-stage": all(
-      'task.state == "awaiting"',
-      'task.awaiting.kind == "deploy"',
-      'task.awaiting.stageId == "__production"',
+      'task.stage == "deploying"',
+      any("task.environment == null", 'task.environment.id == "__production"'),
       "repo != null",
-      "size(repo.deployment.stages) > 0",
+      "size(repo.deployment.environments) > 0",
     ),
     "deploy-advance-stage": all(
-      'task.state == "awaiting"',
-      'task.awaiting.kind == "deploy"',
-      'facts["version-endpoint"].?stageId.orValue("") == task.awaiting.stageId',
+      'task.stage == "deploying"',
+      "task.environment != null",
+      'facts["version-endpoint"].?stageId.orValue("") == task.environment.id',
       'facts["version-endpoint"].?next.orValue(null) != null',
     ),
     "deploy-land": all(
-      'task.state == "awaiting"',
-      'task.awaiting.kind == "deploy"',
-      'facts["version-endpoint"].?stageId.orValue("") == task.awaiting.stageId',
+      'task.stage == "deploying"',
+      "task.environment != null",
+      'facts["version-endpoint"].?stageId.orValue("") == task.environment.id',
       'facts["version-endpoint"].?land.orValue(false) == true',
     ),
     "reviewer-author-activity": all(
       "task.pr != null",
       'task.pr.role == "reviewer"',
-      'task.state == "awaiting"',
+      'task.stage == "waiting-on-author"',
     ),
     "reviewer-pr-closed": all(
       "task.pr != null",
@@ -280,35 +293,45 @@ describe("the shipped default rules", () => {
     "review-requested-inbox": undefined,
   };
 
-  const file = parseRuleFile({
-    file: "rules.yaml",
-    path: "/state/rules/rules.yaml",
-    text: DEFAULT_RULES_YAML,
-  });
+  const automations = Object.entries(defaultAutomationFiles()).flatMap(
+    ([name, text]) =>
+      parseAutomationFile({
+        file: name,
+        path: `/state/automations/${name}`,
+        scope: name.startsWith("types/")
+          ? {
+              kind: "type",
+              typeId: name.replace(/^types\//, "").replace(/\.yaml$/, ""),
+            }
+          : { kind: "general" },
+        text,
+      }).automations,
+  );
 
-  it("the table covers every shipped rule", () => {
-    expect(file.problems).toEqual([]);
-    expect(file.rules.map((rule) => rule.id).sort()).toEqual(
+  it("the table covers every shipped automation", () => {
+    expect(automations.map((automation) => automation.id).sort()).toEqual(
       Object.keys(expected).sort(),
     );
   });
 
-  it.each(file.rules.map((rule) => [rule.id, rule] as const))(
+  it.each(
+    automations.map((automation) => [automation.id, automation] as const),
+  )(
     "%s outlines its condition from verbatim source slices",
-    (id, rule) => {
+    (id, automation) => {
       const outline = expected[id];
       if (outline === undefined) {
-        expect(rule.if).toBeUndefined();
-        expect(rule.condition).toEqual({ kind: "always" });
+        expect(automation.if).toBeUndefined();
+        expect(automation.condition).toEqual({ kind: "always" });
         return;
       }
-      expect(rule.if).toBeDefined();
-      expect(rule.condition).toEqual({
+      expect(automation.if).toBeDefined();
+      expect(automation.condition).toEqual({
         kind: "cel",
-        source: rule.if,
+        source: automation.if,
         outline,
       });
-      expectVerbatimLeaves(rule.if ?? "", outline);
+      expectVerbatimLeaves(automation.if ?? "", outline);
     },
   );
 });

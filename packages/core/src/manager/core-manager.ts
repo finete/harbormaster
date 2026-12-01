@@ -4976,7 +4976,7 @@ export class CoreManager implements CoreCommands {
     await this.publishBoard();
   }
 
-  // --- Rules engine + inbox (see manager/rules-runtime.ts) ----------------
+  // --- Automations engine + inbox (see manager/automations-runtime.ts) ----
 
   async listEvents(filter?: ListEventsFilter): Promise<AuditEntry[]> {
     return this.requireRules().listEvents(filter);

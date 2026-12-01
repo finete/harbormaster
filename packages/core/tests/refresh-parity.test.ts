@@ -1,7 +1,7 @@
 // Behavioral-parity fixes for refresh()/movers/done cleanup (pi-home audit):
 // lost-update safety (patch-under-lock + single-flight), bounded
 // parallelism, auto-done stay-put, the stage-less Production deploy wait,
-// per-repo rules overrides and config warnings, the done-cleanup retry
+// automations config (no per-repo overrides) and config warnings, the done-cleanup retry
 // sweep, the awaiting(deploy)→working block, done→working bookkeeping, and the
 // no-remote silent skip. Real temp git repos (createCore's real git access)
 // with a fake, gate-able PullRequestAccess: never a real gh/network call.
@@ -28,7 +28,6 @@ import type {
 } from "../src/contracts/github.js";
 import type { Clock, GlobalConfig, Task } from "../src/contracts/index.js";
 import { PRODUCTION_STAGE } from "../src/engines/deployment.js";
-import { repositoryRulesFile } from "../src/engines/rules/rule-files.js";
 import { type Core, createCore } from "../src/index.js";
 
 const execFileAsync = promisify(execFile);
@@ -528,46 +527,51 @@ describe("board-transition parity (#16, #17)", () => {
   });
 });
 
-describe("rules config parity (#12, #13, #14)", () => {
-  async function writeRules(f: Fixture, file: string, yaml: string) {
-    const path = join(f.stateDir, "rules", file);
+describe("automations config parity (#12, #13, #14)", () => {
+  async function writeAutomations(f: Fixture, file: string, yaml: string) {
+    const path = join(f.stateDir, "automations", file);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, yaml);
   }
-  const REVIEW_RULE = `rules:
-  - id: review-requested-enter-review
-    label: review-requested-enter-review
-    on: [github.pr.*, harbormaster.task.*]
-    if: task.state == "working" && "reviewRequested" in facts.github && facts.github.reviewRequested == true
-    do: [{ action: move, with: { to: awaiting, kind: review } }]
-`;
+  const NONE = "automations: []\n";
 
-  it("a repository rules file replaces the global list ([] disables rules for that repo)", async () => {
+  it("an old per-repository rules file is moved aside (not loaded): the shipped automations still apply to that repository", async () => {
     const f = await fixture();
-    await writeRules(f, repositoryRulesFile(f.repositoryId), "rules: []\n");
+    await mkdir(join(f.stateDir, "rules", "repos", dirname(f.repositoryId)), {
+      recursive: true,
+    });
+    await writeFile(
+      join(f.stateDir, "rules", "repos", `${f.repositoryId}.yaml`),
+      "rules: []\n",
+    );
     const task = await f.startedTask("Overridden");
     f.pullRequests.statusByBranch.set(
       task.branch!,
       pr({ reviewRequested: true }),
     );
     await f.core.commands.refresh();
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("working");
-
-    await writeRules(f, "rules.yaml", "rules: []\n");
-    await writeRules(f, repositoryRulesFile(f.repositoryId), REVIEW_RULE);
-    // Rules react to events: the next PR change is evaluated against the
-    // repository's own list now.
-    f.pullRequests.statusByBranch.set(
-      task.branch!,
-      pr({ reviewRequested: true, reviewSubmitted: true }),
-    );
-    await f.core.commands.refresh();
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("awaiting");
+    // `rules: []` for this repository used to disable rules; it no longer does.
+    expect((await f.core.commands.getTask(task.id))?.stage).toBe("in-review");
+    const { legacy } = await f.core.commands.listAutomations();
+    expect(legacy.map((file) => file.file)).toEqual([
+      `legacy-repos/${f.repositoryId}.yaml`,
+    ]);
   });
 
-  it("an empty global rules list disables all automatic moves", async () => {
+  it("empty automations in the type file and General disable all automatic moves", async () => {
     const f = await fixture();
-    await writeRules(f, "rules.yaml", "rules: []\n");
+    await f.core.commands.ensureDefaultAutomations();
+    for (const file of ["general.yaml", "types/development.yaml"]) {
+      await writeAutomations(
+        f,
+        file,
+        file.startsWith("types/")
+          ? (
+              await readFile(join(f.stateDir, "automations", file), "utf8")
+            ).replace(/automations:[\s\S]*$/, NONE)
+          : NONE,
+      );
+    }
     const task = await f.startedTask("Frozen");
     f.pullRequests.statusByBranch.set(
       task.branch!,
@@ -579,7 +583,7 @@ describe("rules config parity (#12, #13, #14)", () => {
     expect(reloaded?.pr).toMatchObject({ reviewRequested: true });
   });
 
-  it("migrates a legacy `movers: []` config into an empty rules.yaml on first run", async () => {
+  it("a legacy `movers: []` config writes the shipped files without automations on first run", async () => {
     const f = await fixture();
     await f.writeConfig({ movers: [] } as Partial<GlobalConfig>);
     const task = await f.startedTask("Legacy frozen");
@@ -589,14 +593,19 @@ describe("rules config parity (#12, #13, #14)", () => {
     );
     await f.core.commands.refresh();
     expect((await f.core.commands.getTask(task.id))?.state).toBe("working");
-    const rules = await readFile(
-      join(f.stateDir, "rules", "rules.yaml"),
-      "utf8",
-    );
-    expect(rules).toContain("rules: []");
+    for (const file of [
+      "general.yaml",
+      "types/development.yaml",
+      "types/review.yaml",
+    ]) {
+      expect(
+        await readFile(join(f.stateDir, "automations", file), "utf8"),
+        file,
+      ).toContain("automations: []");
+    }
   });
 
-  it("reports unregistered hook names and invalid rule files once, not every tick", async () => {
+  it("reports unregistered hook names and invalid automations files once, not every tick", async () => {
     const f = await fixture();
     await f.writeConfig({
       repositories: {
@@ -607,22 +616,22 @@ describe("rules config parity (#12, #13, #14)", () => {
         },
       },
     });
-    await writeRules(
+    await writeAutomations(
       f,
-      "rules.yaml",
-      "rules:\n  - id: broken\n    label: broken\n    on: x\n",
+      "general.yaml",
+      "automations:\n  - id: broken\n    label: broken\n    on: x\n",
     );
     const first = await f.core.commands.refresh();
     expect(first.warnings).toEqual([
       expect.stringContaining(
-        "rules.yaml: /rules/0 must have required property 'do'",
+        "general.yaml: /automations/0 must have required property 'do'",
       ),
       expect.stringContaining('unregistered hook "nope-hook"'),
     ]);
     expect((await f.core.commands.refresh()).warnings).toEqual([]);
   });
 
-  it("an unregistered hook degrades its stage to a manual gate without per-tick warnings", async () => {
+  it("an unregistered hook degrades its environment to a manual gate without per-tick warnings", async () => {
     const f = await fixture();
     await f.writeConfig({
       repositories: {
@@ -634,16 +643,16 @@ describe("rules config parity (#12, #13, #14)", () => {
       },
     });
     const task = await f.startedTask("Gated");
-    await f.core.commands.moveTask(task.id, "awaiting", {
-      awaiting: { kind: "deploy", stageId: "pre", stageLabel: "Pre" },
+    await f.core.commands.moveTask(task.id, "deploying", {
+      environmentId: "pre",
     });
     f.pullRequests.statusByBranch.set(task.branch!, pr({ state: "MERGED" }));
     await f.core.commands.refresh();
     const { warnings } = await f.core.commands.refresh();
     expect(warnings).toEqual([]);
-    expect((await f.core.commands.getTask(task.id))?.awaiting).toMatchObject({
-      stageId: "pre",
-    });
+    expect((await f.core.commands.getTask(task.id))?.environment).toMatchObject(
+      { id: "pre" },
+    );
   });
 });
 

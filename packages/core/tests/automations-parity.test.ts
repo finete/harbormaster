@@ -1,13 +1,25 @@
-// Parity proof for the rules engine (docs/release-plan.md "Built-in rules
-// (replace the two movers)"): recorded sequences of PR / deployment states
-// are fed through BOTH the retired movers (kept verbatim under
-// tests/fixtures/legacy-movers/) and the real RulesRuntime running the
-// default rules.yaml with the built-in sources, one refresh tick at a time,
+// Parity proof for the automations engine (docs/release-plan.md "Built-in
+// rules (replace the two movers)", docs/automations.md A9): recorded
+// sequences of PR / deployment states are fed through BOTH the retired movers
+// (kept verbatim under tests/fixtures/legacy-movers/) and the real
+// AutomationsRuntime running the shipped default files (the Development type
+// file, the Review type file and general.yaml, translated 1:1 from the old
+// default rules.yaml) with the built-in sources, one refresh tick at a time,
 // and the board moves must be identical tick for tick. A second suite runs
 // the whole observePullRequest matrix (every task state × PR shape) as a
-// first observation through both.
+// first observation through both. The one deliberate difference, the new
+// "PR approved → Approved" automation, is left out of the replayed files and
+// has its own test below. The board's task stays in the movers' legacy shape
+// (state + awaiting); the automations side sees it through the new model
+// (phase / type / stage / environment) and its moves are mapped back.
 
 import { describe, expect, it } from "vitest";
+import type {
+  AuditEntry,
+  AutomationFileText,
+  PendingAutomationMove,
+  SourceState,
+} from "../src/contracts/automations.js";
 import type {
   CommitLogEntry,
   PullRequestStatus,
@@ -19,13 +31,10 @@ import type {
   Task,
   TaskPullRequest,
 } from "../src/contracts/model.js";
-import type {
-  AuditEntry,
-  PendingRuleMove,
-  SourceState,
-} from "../src/contracts/rules.js";
-import { DEFAULT_RULES_YAML } from "../src/engines/rules/default-rules.js";
-import { RulesRuntime } from "../src/manager/rules-runtime.js";
+import { defaultAutomationFiles } from "../src/engines/automations/default-files.js";
+import { PRODUCTION_STAGE } from "../src/engines/deployment.js";
+import { AutomationsRuntime } from "../src/manager/automations-runtime.js";
+import { inertAutomationsFiles } from "./fixtures/automations-files.js";
 import {
   type BoardMove,
   type TaskMover,
@@ -222,32 +231,75 @@ class LegacyBoard {
   }
 }
 
-/** The rules engine: the real RulesRuntime with in-memory storage and the default rules. */
+/** The shipped default files minus "PR approved" (the one automation the movers never had). */
+function shippedFiles(
+  exclude = new Set(["pr-approved"]),
+): AutomationFileText[] {
+  return Object.entries(defaultAutomationFiles({ exclude })).map(
+    ([file, text]): AutomationFileText => ({
+      file,
+      path: `/state/automations/${file}`,
+      scope: file.startsWith("types/")
+        ? {
+            kind: "type",
+            typeId: file.replace(/^types\//, "").replace(/\.yaml$/, ""),
+          }
+        : { kind: "general" },
+      text,
+    }),
+  );
+}
+
+const PHASE_OF: Record<Task["state"], NonNullable<Task["phase"]>> = {
+  backlog: "backlog",
+  working: "in-progress",
+  awaiting: "waiting",
+  done: "done",
+};
+
+/** The movers' legacy task as the automations see it: phase / type / stage / environment. */
+function modern(task: Task): Task {
+  const { awaiting, ...rest } = task;
+  const stage =
+    task.state === "awaiting"
+      ? awaiting?.kind === "slack"
+        ? "waiting-on-reply"
+        : awaiting?.kind === "deploy"
+          ? "deploying"
+          : "in-review"
+      : task.state === "working"
+        ? "in-progress"
+        : task.state;
+  return {
+    ...rest,
+    phase: PHASE_OF[task.state],
+    type: "development",
+    stage,
+    ...(awaiting?.kind === "deploy"
+      ? {
+          environment: { id: awaiting.stageId, label: awaiting.stageLabel },
+        }
+      : {}),
+    ...(awaiting?.kind === "slack" && awaiting.permalink
+      ? { stageInputs: { permalink: awaiting.permalink } }
+      : {}),
+  };
+}
+
+/** The automations engine: the real AutomationsRuntime with in-memory storage and the shipped default files. */
 class RulesBoard {
   readonly task: Task;
   private readonly states = new Map<string, SourceState>();
-  private pending: PendingRuleMove[] = [];
+  private pending: PendingAutomationMove[] = [];
   readonly audit: AuditEntry[] = [];
+  /** Every stage the automations moved the task to, in order. */
+  readonly stages: string[] = [];
   private world: World | undefined;
-  private readonly runtime: RulesRuntime;
-  constructor(initial: Task, rulesYaml = DEFAULT_RULES_YAML) {
+  private readonly runtime: AutomationsRuntime;
+  constructor(initial: Task, files = shippedFiles()) {
     this.task = structuredClone(initial);
-    this.runtime = new RulesRuntime({
-      rules: {
-        hasGlobalRules: async () => true,
-        writeDefaults: async () => {},
-        writeManaged: async () => {},
-        readRuleFiles: async () => [
-          {
-            file: "rules.yaml",
-            path: "/state/rules/rules.yaml",
-            text: rulesYaml,
-          },
-        ],
-        importModule: async () => {
-          throw new Error("no modules");
-        },
-      },
+    this.runtime = new AutomationsRuntime({
+      automations: inertAutomationsFiles(files),
       state: {
         read: async (id) =>
           structuredClone(this.states.get(id) ?? { subjects: {} }),
@@ -293,16 +345,45 @@ class RulesBoard {
     };
     let outcome: Outcome = null;
     const result = await this.runtime.tick({
-      tasks: [structuredClone(this.task)],
+      tasks: [modern(structuredClone(this.task))],
       config,
       observed: new Map(observed ? [[this.task.id, { status: observed }]] : []),
       protectedPaths: [],
       executor: {
         move: async (_task, move) => {
-          if (move.state === "done" && world.step.landingBlocked) {
+          if (move.phase === "done" && world.step.landingBlocked) {
             return { outcome: "stayed", detail: "dirty" };
           }
-          apply(this.task, move.state, move.awaiting);
+          this.stages.push(move.stageId);
+          // Map the stage move back onto the movers' legacy shape.
+          switch (move.stageId) {
+            case "in-progress":
+              apply(this.task, "working");
+              break;
+            case "in-review":
+            case "approved":
+              apply(this.task, "awaiting", { kind: "review" });
+              break;
+            case "waiting-on-reply":
+              apply(this.task, "awaiting", { kind: "slack" });
+              break;
+            case "deploying": {
+              const environment = world.pipeline?.stages.find(
+                (candidate) => candidate.id === move.environmentId,
+              );
+              apply(this.task, "awaiting", {
+                kind: "deploy",
+                stageId: move.environmentId ?? PRODUCTION_STAGE.id,
+                stageLabel: environment?.label ?? PRODUCTION_STAGE.label,
+              });
+              break;
+            }
+            case "done":
+              apply(this.task, "done");
+              break;
+            default:
+              throw new Error(`unexpected stage ${move.stageId}`);
+          }
           outcome = snapshot(this.task);
           return { outcome: "applied" };
         },
@@ -556,7 +637,7 @@ const SEQUENCES: Array<{
   },
 ];
 
-describe("rules engine ↔ retired movers parity (recorded sequences)", () => {
+describe("automations engine ↔ retired movers parity (recorded sequences)", () => {
   for (const sequence of SEQUENCES) {
     it(sequence.name, async () => {
       const { legacyMoves, rulesMoves } = await replay(
@@ -570,7 +651,7 @@ describe("rules engine ↔ retired movers parity (recorded sequences)", () => {
     });
   }
 
-  it("the audit log names the rule, file and line behind each move", async () => {
+  it("the audit log names the automation, file and line behind each move", async () => {
     const { rules } = await replay(
       baseTask("working"),
       [{ pr: { reviewRequested: true } }],
@@ -582,7 +663,7 @@ describe("rules engine ↔ retired movers parity (recorded sequences)", () => {
     expect(applied).toEqual([
       expect.objectContaining({
         ruleId: "review-requested-enter-review",
-        file: "rules.yaml",
+        file: "types/development.yaml",
         line: expect.any(Number),
         taskId: "t1",
         action: "move",
@@ -591,7 +672,74 @@ describe("rules engine ↔ retired movers parity (recorded sequences)", () => {
   });
 });
 
-describe("rules engine ↔ retired movers parity (observePullRequest matrix, first observation)", () => {
+describe("the new PR approved automation (not in the movers)", () => {
+  const approved = {
+    reviewDecision: "APPROVED" as const,
+    reviewSubmitted: true,
+  };
+
+  async function run(initial: Task, pr: Partial<PullRequestStatus>, ticks = 1) {
+    const board = new RulesBoard(initial, shippedFiles(new Set()));
+    for (let tick = 0; tick < ticks; tick += 1) {
+      await board.tick({ step: { pr }, pipeline: undefined }, status(pr));
+    }
+    return board;
+  }
+
+  it("moves an In review author task to Approved once the PR is approved", async () => {
+    const board = await run(baseTask("awaiting", { kind: "review" }), approved);
+    expect(board.stages).toEqual(["approved"]);
+    expect(board.audit).toContainEqual(
+      expect.objectContaining({
+        kind: "action",
+        ruleId: "pr-approved",
+        file: "types/development.yaml",
+        outcome: "applied",
+      }),
+    );
+  });
+
+  it("an In progress task with a submitted review enters In review first (Review requested runs before PR approved), then Approved", async () => {
+    const board = await run(baseTask("working"), approved, 2);
+    expect(board.stages).toEqual(["in-review", "approved"]);
+  });
+
+  it("not for a draft, a merged or a changes-requested PR, nor a task that waits elsewhere", async () => {
+    for (const [initial, pr] of [
+      [baseTask("working"), { ...approved, isDraft: true }],
+      [
+        baseTask("awaiting", { kind: "review" }),
+        {
+          ...approved,
+          state: "MERGED" as const,
+          mergeCommit: { oid: MERGE, targetBranch: "main", url: "x" },
+        },
+      ],
+      [baseTask("awaiting", { kind: "slack" }), approved],
+      [baseTask("backlog"), approved],
+    ] as Array<[Task, Partial<PullRequestStatus>]>) {
+      const board = await run(initial, pr);
+      expect(
+        board.audit.filter(
+          (entry) => entry.kind === "action" && entry.ruleId === "pr-approved",
+        ),
+      ).toEqual([]);
+    }
+  });
+
+  it("Needs changes sends an Approved task back to In progress", async () => {
+    // Approved (stage) is modeled in the movers' shape as awaiting review; the
+    // automations see In review, from where Needs changes also fires.
+    const board = await run(baseTask("awaiting", { kind: "review" }), {
+      reviewDecision: "CHANGES_REQUESTED",
+      changesRequestedOnHead: true,
+      reviewSubmitted: true,
+    });
+    expect(board.stages).toEqual(["in-progress"]);
+  });
+});
+
+describe("automations engine ↔ retired movers parity (observePullRequest matrix, first observation)", () => {
   const taskStates: Array<[Task["state"], AwaitingKind?]> = [
     ["working"],
     ["awaiting", { kind: "review" }],

@@ -1,16 +1,27 @@
-// The rules engine end to end through createCore: rules files on disk
-// (incl. the JS escape hatch), an addon source (snapshot + native push),
-// the inbox / createTask / message actions, the audit log (`listEvents`),
-// the `rulesCheck` dry run, `listAddons`/`listRules`, and first-run
-// defaults. Repository-less tasks only: no git, no GitHub.
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: automation templates are literal `${…}` strings.
+// The automations engine end to end through createCore: automations files on
+// disk (incl. the JS escape hatch), an addon source (snapshot + native push),
+// the inbox / createTask / message actions, the audit log (`listEvents`), the
+// `automationsCheck` dry run, `listAddons` / `listAutomations`, first-run
+// defaults, the type files handed to the manager, and the one-time rules →
+// automations folder migration. Repository-less tasks only: no git, no GitHub.
 
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { AuditEntry } from "../src/contracts/rules.js";
-import { RULES_GUIDE_MARKDOWN } from "../src/engines/rules/rules-guide.js";
+import { LocalAutomationsFileAccess } from "../src/access/local-automations-file-access.js";
+import type {
+  AuditEntry,
+  PendingAutomationMove,
+  SourceState,
+} from "../src/contracts/automations.js";
+import type { TaskTypeDefinition } from "../src/contracts/stages.js";
+import { AUTOMATIONS_GUIDE_MARKDOWN } from "../src/engines/automations/automations-guide.js";
+import { defaultAutomationFiles } from "../src/engines/automations/default-files.js";
+import { LEGACY_DEFAULT_RULES_YAML } from "../src/engines/automations/legacy-defaults.js";
 import { createCore } from "../src/index.js";
+import { AutomationsRuntime } from "../src/manager/automations-runtime.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -22,7 +33,7 @@ afterEach(async () => {
 let clockNow = new Date("2026-03-01T10:00:00.000Z");
 
 async function setup(files: Record<string, string>, config: object = {}) {
-  const root = await mkdtemp(join(tmpdir(), "harbormaster-rules-"));
+  const root = await mkdtemp(join(tmpdir(), "harbormaster-automations-"));
   roots.push(root);
   const stateDir = join(root, "state");
   await mkdir(join(root, "Code"), { recursive: true });
@@ -50,7 +61,7 @@ async function setup(files: Record<string, string>, config: object = {}) {
   return { core, stateDir };
 }
 
-const RULES = `rules:
+const GENERAL = `automations:
   - id: greet
     label: greet
     on: harbormaster.task.appeared
@@ -92,15 +103,15 @@ const ADDON_SOURCE = `export default {
   },
 };\n`;
 
-describe("rules runtime through createCore", () => {
-  it("runs rules from disk (JS escape hatch, addon push events) into the inbox, audit log and core commands", async () => {
+describe("automations runtime through createCore", () => {
+  it("runs automations from disk (JS escape hatch, addon push events) into the inbox, audit log and core commands", async () => {
     const { core } = await setup({
-      "rules/rules.yaml": RULES,
-      "rules/checks.mjs": CHECKS,
-      "rules/actions.mjs": ACTIONS,
+      "automations/general.yaml": GENERAL,
+      "automations/checks.mjs": CHECKS,
+      "automations/actions.mjs": ACTIONS,
       "addons/pinger/addon.json": ADDON_MANIFEST,
       "addons/pinger/source.mjs": ADDON_SOURCE,
-      "addons/pinger/suggested.yaml": "rules: []\n",
+      "addons/pinger/suggested.yaml": "automations: []\n",
       "addons/broken/addon.json": "{ nope",
     });
     const task = await core.commands.createTask({
@@ -114,11 +125,10 @@ describe("rules runtime through createCore", () => {
     expect(first.warnings).toEqual([
       expect.stringContaining("Addon broken skipped: addon.json:"),
     ]);
-    // A rule's message goes through the approval route like any non-task sender.
+    // An automation's message goes through the approval route like any non-task sender.
     expect(await core.commands.listPendingApprovals()).toEqual([
       expect.objectContaining({
         sender: { kind: "rule", ruleId: "greet" },
-        senderLabel: "Rule greet",
         targetTaskId: task.id,
         text: "hello",
       }),
@@ -162,8 +172,8 @@ describe("rules runtime through createCore", () => {
       (entry): entry is Extract<AuditEntry, { kind: "action" }> =>
         entry.kind === "action",
     );
-    // The line of the `do` entry that ran (the rule itself starts at line 2).
-    expect(action).toMatchObject({ file: "rules.yaml", line: 7 });
+    // The line of the `do` entry that ran (the automation itself starts at line 2).
+    expect(action).toMatchObject({ file: "general.yaml", line: 7 });
 
     // A second tick: nothing changed, nothing new happens.
     expect((await core.commands.refresh()).warnings).toEqual([]);
@@ -186,10 +196,10 @@ describe("rules runtime through createCore", () => {
     ).toHaveLength(1);
   });
 
-  it("files `priority: false` rule items under Other, records the source, snoozes to a time, and applies the priority filter", async () => {
+  it("files `priority: false` items under Other, records the source, snoozes to a time, and applies the priority filter", async () => {
     const { core } = await setup(
       {
-        "rules/rules.yaml": `rules:
+        "automations/general.yaml": `automations:
   - id: fyi
     label: fyi
     on: harbormaster.task.appeared
@@ -243,9 +253,9 @@ describe("rules runtime through createCore", () => {
     expect(await core.commands.listReadyToLand()).toEqual([]);
   });
 
-  it("rulesCheck replays recorded events through the current rules without executing anything", async () => {
+  it("automationsCheck replays recorded events through the current automations without executing anything", async () => {
     const { core, stateDir } = await setup({
-      "rules/rules.yaml": "rules: []\n",
+      "automations/general.yaml": "automations: []\n",
     });
     const task = await core.commands.createTask({
       title: "Later",
@@ -254,8 +264,8 @@ describe("rules runtime through createCore", () => {
     });
     await core.commands.refresh();
     await writeFile(
-      join(stateDir, "rules", "rules.yaml"),
-      `rules:
+      join(stateDir, "automations", "general.yaml"),
+      `automations:
   - id: would-inbox
     label: would-inbox
     on: harbormaster.task.*
@@ -263,10 +273,10 @@ describe("rules runtime through createCore", () => {
   - id: would-move
     label: would-move
     on: harbormaster.task.appeared
-    do: [{ action: move, with: { to: awaiting, kind: slack } }]
+    do: [{ action: move, with: { to: waiting-on-reply } }]
 `,
     );
-    const check = await core.commands.rulesCheck({ taskId: task.id });
+    const check = await core.commands.automationsCheck({ taskId: task.id });
     expect(check.events).toBe(1);
     expect(
       check.plans.map((plan) => [
@@ -277,32 +287,71 @@ describe("rules runtime through createCore", () => {
       ]),
     ).toEqual([
       ["would-inbox", "inbox", "would-run", { title: "hi Later" }],
-      ["would-move", "move", "would-move", { to: "awaiting", kind: "slack" }],
+      ["would-move", "move", "would-move", { to: "waiting-on-reply" }],
     ]);
     expect(await core.commands.listInbox()).toEqual([]);
     expect((await core.commands.getTask(task.id))?.state).toBe("working");
     expect(
-      (await core.commands.rulesCheck({ replayFrom: "2026-03-02" })).events,
+      (await core.commands.automationsCheck({ replayFrom: "2026-03-02" }))
+        .events,
     ).toBe(0);
   });
 
-  it("writes the default rules on first run and lists rules and addons (built-ins read-only)", async () => {
+  it("writes the shipped files on first run; lists types (tiles with task counts), General and addons (built-ins read-only)", async () => {
     const { core, stateDir } = await setup({
       "addons/pinger/addon.json": ADDON_MANIFEST,
       "addons/pinger/source.mjs": ADDON_SOURCE,
-      "addons/pinger/suggested.yaml": "rules: []\n",
+      "addons/pinger/suggested.yaml": "automations: []\n",
+    });
+    await core.commands.createTask({
+      title: "Scratch",
+      initialPrompt: "",
+      start: true,
     });
     await core.commands.refresh();
-    const written = await readFile(
-      join(stateDir, "rules", "rules.yaml"),
-      "utf8",
-    );
-    expect(written).toContain("id: review-changes-requested");
-    const { files } = await core.commands.listRules();
-    expect(files).toEqual([
-      expect.objectContaining({ file: "rules.yaml", problems: [] }),
+    const dir = join(stateDir, "automations");
+    for (const [file, text] of Object.entries(defaultAutomationFiles())) {
+      expect(await readFile(join(dir, file), "utf8"), file).toBe(text);
+    }
+
+    const listing = await core.commands.listAutomations();
+    expect(listing.dir).toBe(dir);
+    expect(listing.enabled).toBe(true);
+    expect(listing.legacy).toEqual([]);
+    expect(listing.broken).toBeUndefined();
+    expect(listing.general).toMatchObject({
+      file: "general.yaml",
+      path: join(dir, "general.yaml"),
+      scope: { kind: "general" },
+      problems: [],
+    });
+    expect(listing.general.automations.map((a) => a.id)).toEqual([
+      "review-requested-inbox",
     ]);
-    expect(files[0]?.rules.length).toBeGreaterThan(5);
+    expect(
+      listing.types.map((entry) => [
+        entry.type.id,
+        entry.type.builtIn,
+        entry.file.file,
+        entry.file.problems,
+        entry.file.automations.length,
+      ]),
+    ).toEqual([
+      ["development", true, "types/development.yaml", [], 7],
+      ["review", true, "types/review.yaml", [], 2],
+      ["chat", true, "types/chat.yaml", [], 0],
+    ]);
+    // The scratch task is a Development task (no PR, no folder).
+    expect(listing.types.map((entry) => entry.taskCount)).toEqual([1, 0, 0]);
+    expect(listing.types[0]?.type.stages.map((stage) => stage.id)).toEqual([
+      "backlog",
+      "in-progress",
+      "in-review",
+      "waiting-on-reply",
+      "approved",
+      "deploying",
+      "done",
+    ]);
 
     const addons = await core.commands.listAddons();
     expect(
@@ -321,42 +370,72 @@ describe("rules runtime through createCore", () => {
       "github",
       "version-endpoint",
     ]);
-    expect(addons[1]?.suggestedRules).toBe("rules: []\n");
+    expect(addons[0]?.stages.map((stage) => stage.id)).toEqual([
+      "review",
+      "slack",
+      "deploy",
+      "author-response",
+    ]);
+    expect(addons[1]?.suggestedRules).toBe("automations: []\n");
   });
 
-  it("writes the managed AGENTS.md / CLAUDE.md guide on every start, rules on or off, never touching rules.yaml", async () => {
-    const own = "# my rules\nrules: []\n";
+  it("ensureDefaultAutomations writes only the missing shipped files and reports them", async () => {
+    const { core, stateDir } = await setup({});
+    const dir = join(stateDir, "automations");
+    const first = await core.commands.ensureDefaultAutomations();
+    expect(first.created.sort()).toEqual([
+      "general.yaml",
+      "types/chat.yaml",
+      "types/development.yaml",
+      "types/review.yaml",
+    ]);
+    await writeFile(join(dir, "types", "chat.yaml"), "edited\n");
+    await rm(join(dir, "general.yaml"));
+    expect(await core.commands.ensureDefaultAutomations()).toEqual({
+      created: ["general.yaml"],
+    });
+    expect(await readFile(join(dir, "types", "chat.yaml"), "utf8")).toBe(
+      "edited\n",
+    );
+    expect(await core.commands.ensureDefaultAutomations()).toEqual({
+      created: [],
+    });
+  });
+
+  it("writes the managed AGENTS.md / CLAUDE.md guide on every start, automations on or off, never touching general.yaml", async () => {
+    const own = "# my automations\nautomations: []\n";
     const { core, stateDir } = await setup(
-      { "rules/rules.yaml": own, "rules/AGENTS.md": "stale\n" },
+      {
+        "automations/general.yaml": own,
+        "automations/AGENTS.md": "stale\n",
+      },
       { automation: false },
     );
-    const rulesDir = join(stateDir, "rules");
+    const dir = join(stateDir, "automations");
     await core.commands.refresh();
-    expect(await readFile(join(rulesDir, "AGENTS.md"), "utf8")).toBe(
-      RULES_GUIDE_MARKDOWN,
+    expect(await readFile(join(dir, "AGENTS.md"), "utf8")).toBe(
+      AUTOMATIONS_GUIDE_MARKDOWN,
     );
-    expect(await readFile(join(rulesDir, "CLAUDE.md"), "utf8")).toBe(
-      "@AGENTS.md\n",
-    );
-    expect(await readFile(join(rulesDir, "rules.yaml"), "utf8")).toBe(own);
+    expect(await readFile(join(dir, "CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
+    expect(await readFile(join(dir, "general.yaml"), "utf8")).toBe(own);
 
     // Edited by hand: the next start (a fresh core) rewrites it.
-    await writeFile(join(rulesDir, "AGENTS.md"), "edited\n");
+    await writeFile(join(dir, "AGENTS.md"), "edited\n");
     const restarted = createCore({
       stateDir,
       clock: { now: () => clockNow },
       ids: { next: () => "x" },
     });
-    await restarted.commands.listRules();
-    expect(await readFile(join(rulesDir, "AGENTS.md"), "utf8")).toBe(
-      RULES_GUIDE_MARKDOWN,
+    await restarted.commands.listAutomations();
+    expect(await readFile(join(dir, "AGENTS.md"), "utf8")).toBe(
+      AUTOMATIONS_GUIDE_MARKDOWN,
     );
-    expect(await readFile(join(rulesDir, "rules.yaml"), "utf8")).toBe(own);
+    expect(await readFile(join(dir, "general.yaml"), "utf8")).toBe(own);
   });
 
-  it("records where a move started and the rule's label in the audit", async () => {
+  it("records where a move started (phase and stage, plus the legacy pair) and the automation's label in the audit", async () => {
     const { core } = await setup({
-      "rules/rules.yaml": `rules:
+      "automations/general.yaml": `automations:
   - id: finish-scratch
     label: Scratch finished
     on: harbormaster.task.appeared
@@ -376,7 +455,7 @@ describe("rules runtime through createCore", () => {
     expect(action).toMatchObject({
       ruleId: "finish-scratch",
       ruleLabel: "Scratch finished",
-      from: { state: "working" },
+      from: { phase: "in-progress", stage: "in-progress", state: "working" },
       outcome: "applied",
     });
     expect(action?.from).not.toHaveProperty("awaitingKind");
@@ -384,15 +463,15 @@ describe("rules runtime through createCore", () => {
 
   it("records a short reason beside the long detail when a move is not applied", async () => {
     const { core } = await setup({
-      "rules/rules.yaml": `rules:
+      "automations/general.yaml": `automations:
   - id: stay-working
-    label: Stay working
+    label: Stay in progress
     on: harbormaster.task.appeared
-    do: [{ action: move, with: { to: working } }]
+    do: [{ action: move, with: { to: in-progress } }]
 `,
     });
     const task = await core.commands.createTask({
-      title: "Already working",
+      title: "Already in progress",
       initialPrompt: "",
       start: true,
     });
@@ -403,14 +482,17 @@ describe("rules runtime through createCore", () => {
     );
     expect(action).toMatchObject({
       outcome: "skipped",
-      detail: "already in working",
+      detail: "already in in-progress",
       reason: "already there",
     });
   });
 
   it("does nothing automatic with the kill switch off", async () => {
     const { core } = await setup(
-      { "rules/rules.yaml": RULES, "rules/checks.mjs": CHECKS },
+      {
+        "automations/general.yaml": GENERAL,
+        "automations/checks.mjs": CHECKS,
+      },
       { automation: false },
     );
     await core.commands.createTask({
@@ -422,27 +504,174 @@ describe("rules runtime through createCore", () => {
     expect(await core.commands.listInbox()).toEqual([]);
     expect(await core.commands.listEvents()).toEqual([]);
   });
+
+  it("a type file's automations run only for tasks of that type; General's run for all", async () => {
+    const { core } = await setup({
+      "automations/general.yaml": `automations:
+  - id: for-everyone
+    label: For everyone
+    on: harbormaster.task.appeared
+    do: [{ action: inbox, with: { title: "G \${task.title}" } }]
+`,
+      "automations/types/development.yaml": (
+        defaultAutomationFiles()["types/development.yaml"] as string
+      ).replace(
+        /automations:[\s\S]*$/,
+        `automations:
+  - id: dev-only
+    label: Dev only
+    on: harbormaster.task.appeared
+    do: [{ action: inbox, with: { title: "D \${task.title}" } }]
+`,
+      ),
+      "automations/types/chat.yaml": (
+        defaultAutomationFiles()["types/chat.yaml"] as string
+      ).replace(
+        /automations:.*$/s,
+        `automations:
+  - id: chat-only
+    label: Chat only
+    on: harbormaster.task.appeared
+    do: [{ action: inbox, with: { title: "C \${task.title}" } }]
+`,
+      ),
+    });
+    await core.commands.createTask({
+      title: "Plain",
+      initialPrompt: "",
+      start: true,
+    });
+    await core.commands.refresh();
+    expect(
+      (await core.commands.listInbox()).map((item) => item.title).sort(),
+    ).toEqual(["D Plain", "G Plain"]);
+  });
 });
 
-describe("the Rules page data (listRules / listEvents / setRulesEnabled)", () => {
-  const GLOBAL = `rules:
+describe("the one-time rules → automations migration through createCore", () => {
+  it("migrates on start: backup, default-equal rules replaced by the new defaults, legacy per-repository files listed, one inbox item, idempotent", async () => {
+    const { core, stateDir } = await setup({
+      "rules/rules.yaml": LEGACY_DEFAULT_RULES_YAML,
+      "rules/repos/github.com/acme/api.yaml": "rules: []\n",
+      "rules/checks.mjs": CHECKS,
+    });
+    const first = await core.commands.refresh();
+    expect(first.warnings).toEqual([]);
+    const dir = join(stateDir, "automations");
+    for (const [file, text] of Object.entries(defaultAutomationFiles())) {
+      expect(await readFile(join(dir, file), "utf8"), file).toBe(text);
+    }
+    expect(await readFile(join(dir, "checks.mjs"), "utf8")).toBe(CHECKS);
+    expect(
+      await readFile(
+        join(dir, "legacy-repos", "github.com", "acme", "api.yaml"),
+        "utf8",
+      ),
+    ).toBe("rules: []\n");
+    // The dated backup keeps everything.
+    const backup = join(stateDir, "rules.bak-20260301");
+    expect(await readFile(join(backup, "rules.yaml"), "utf8")).toBe(
+      LEGACY_DEFAULT_RULES_YAML,
+    );
+    expect(await readFile(join(stateDir, "rules", "rules.yaml"), "utf8")).toBe(
+      LEGACY_DEFAULT_RULES_YAML,
+    );
+
+    // The legacy file is listed (never loaded) and one Other inbox item names it.
+    const listing = await core.commands.listAutomations();
+    expect(listing.legacy).toEqual([
+      expect.objectContaining({
+        file: "legacy-repos/github.com/acme/api.yaml",
+        scope: { kind: "legacy-repo", repositoryId: "github.com/acme/api" },
+        automations: [],
+        problems: [
+          expect.stringContaining(
+            "Per-repository files are not loaded any more",
+          ),
+        ],
+      }),
+    ]);
+    const inbox = await core.commands.listInbox();
+    expect(inbox).toEqual([
+      expect.objectContaining({
+        kind: "rule",
+        priority: false,
+        title: "Per-repository rules were moved aside",
+        body: expect.stringContaining("github.com/acme/api.yaml"),
+      }),
+    ]);
+
+    // A second start changes nothing: no second backup, no second item.
+    const again = createCore({
+      stateDir,
+      clock: { now: () => clockNow },
+      ids: { next: () => "again" },
+    });
+    await again.commands.refresh();
+    expect(await again.commands.listInbox()).toHaveLength(1);
+    expect(
+      (await core.commands.listAutomations()).types[0]?.file.problems,
+    ).toEqual([]);
+  });
+
+  it("old audit entries (file rules.yaml) still fold into each automation's activity", async () => {
+    const { core } = await setup({
+      "rules/rules.yaml": LEGACY_DEFAULT_RULES_YAML,
+      "events/2026-02-28.jsonl": `${JSON.stringify({
+        kind: "action",
+        at: "2026-02-28T10:00:00.000Z",
+        taskId: "t1",
+        ruleId: "review-requested-enter-review",
+        file: "rules.yaml",
+        line: 3,
+        eventId: "e1",
+        eventType: "github.pr.stateChanged",
+        action: "move",
+        outcome: "applied",
+      })}\n`,
+    });
+    const listing = await core.commands.listAutomations();
+    const development = listing.types[0]?.file.automations.find(
+      (automation) => automation.id === "review-requested-enter-review",
+    );
+    expect(development?.activity).toMatchObject({
+      lastAt: "2026-02-28T10:00:00.000Z",
+      lastOutcome: "applied",
+      count: 1,
+    });
+    // `events --automation` finds old entries by their stored ruleId.
+    expect(
+      await core.commands.listEvents({
+        automationId: "review-requested-enter-review",
+      }),
+    ).toHaveLength(1);
+  });
+});
+
+describe("the Automations page data (listAutomations / listEvents / setAutomationsEnabled)", () => {
+  const GENERAL_FILE = `automations:
   - id: r1
     label: Needs changes
     on: github.pr.*
-    if: task.state == "awaiting" && (a || b)
-    do: [{ action: move, with: { to: working } }]
+    if: task.phase == "waiting" && (a || b)
+    do: [{ action: move, with: { to: in-progress } }]
   - id: r2
     label: Quiet
     on: github.pr.*
-    do: [{ action: move, with: { to: working } }]
+    do: [{ action: move, with: { to: in-progress } }]
 `;
-  const REPO = `rules:
+  const TYPE_FILE = (
+    defaultAutomationFiles()["types/development.yaml"] as string
+  ).replace(
+    /automations:[\s\S]*$/,
+    `automations:
   - id: r1
-    label: Repo override
+    label: Type version
     on: github.pr.*
     if: "js:./checks.mjs#fn"
-    do: [{ action: move, with: { to: working } }]
-`;
+    do: [{ action: move, with: { to: in-progress } }]
+`,
+  );
   const act = (
     at: string,
     file: string,
@@ -461,17 +690,17 @@ describe("the Rules page data (listRules / listEvents / setRulesEnabled)", () =>
       outcome,
       ...extra,
     });
-  const REPO_FILE = "repos/github.com/acme/api.yaml";
+  const TYPE_PATH = "types/development.yaml";
 
   async function seeded(config: object = {}) {
     const lines = (entries: string[]) => `${entries.join("\n")}\n`;
     return setup(
       {
-        "rules/rules.yaml": GLOBAL,
-        [`rules/${REPO_FILE}`]: REPO,
+        "automations/general.yaml": GENERAL_FILE,
+        [`automations/${TYPE_PATH}`]: TYPE_FILE,
         // Outside the 30-day window ending 2026-03-01T10:00Z.
         "events/2026-01-15.jsonl": lines([
-          act("2026-01-15T10:00:00.000Z", "rules.yaml", "applied"),
+          act("2026-01-15T10:00:00.000Z", "general.yaml", "applied"),
         ]),
         "events/2026-02-20.jsonl": lines([
           JSON.stringify({
@@ -487,16 +716,16 @@ describe("the Rules page data (listRules / listEvents / setRulesEnabled)", () =>
               time: "2026-02-20T09:00:00.000Z",
             },
           }),
-          act("2026-02-20T10:00:00.000Z", "rules.yaml", "applied", {
+          act("2026-02-20T10:00:00.000Z", "general.yaml", "applied", {
             taskId: "t1",
           }),
-          act("2026-02-20T11:00:00.000Z", REPO_FILE, "stayed", {
+          act("2026-02-20T11:00:00.000Z", TYPE_PATH, "stayed", {
             taskId: "t2",
             detail: "dirty worktree",
           }),
         ]),
         "events/2026-02-28.jsonl": lines([
-          act("2026-02-28T10:00:00.000Z", "rules.yaml", "failed", {
+          act("2026-02-28T10:00:00.000Z", "general.yaml", "failed", {
             taskId: "t3",
             detail: "boom",
           }),
@@ -505,7 +734,7 @@ describe("the Rules page data (listRules / listEvents / setRulesEnabled)", () =>
             at: "2026-02-28T10:00:01.000Z",
             message: "condition error",
             ruleId: "r1",
-            file: "rules.yaml",
+            file: "general.yaml",
             line: 2,
           }),
         ]),
@@ -514,33 +743,26 @@ describe("the Rules page data (listRules / listEvents / setRulesEnabled)", () =>
     );
   }
 
-  it("listRules carries the absolute path, the on/off state, conditions and 30-day activity per (file, rule)", async () => {
+  it("listAutomations carries the absolute path, the on/off state, conditions and 30-day activity per (file, automation)", async () => {
     const { core, stateDir } = await seeded();
-    const listing = await core.commands.listRules();
+    const listing = await core.commands.listAutomations();
     expect(listing.enabled).toBe(true);
     expect(listing.activityWindowDays).toBe(30);
-    expect(
-      listing.files.map((file) => [file.file, file.path, file.repositoryId]),
-    ).toEqual([
-      ["rules.yaml", join(stateDir, "rules", "rules.yaml"), undefined],
-      [
-        REPO_FILE,
-        join(stateDir, "rules", "repos", "github.com", "acme", "api.yaml"),
-        "github.com/acme/api",
-      ],
-    ]);
-    const [global, repo] = listing.files;
-    expect(global?.rules.map((rule) => [rule.id, rule.label])).toEqual([
+    expect(listing.general.path).toBe(
+      join(stateDir, "automations", "general.yaml"),
+    );
+    const { general } = listing;
+    expect(general.automations.map((a) => [a.id, a.label])).toEqual([
       ["r1", "Needs changes"],
       ["r2", "Quiet"],
     ]);
-    expect(global?.rules[0]?.condition).toEqual({
+    expect(general.automations[0]?.condition).toEqual({
       kind: "cel",
-      source: 'task.state == "awaiting" && (a || b)',
+      source: 'task.phase == "waiting" && (a || b)',
       outline: {
         kind: "all",
         items: [
-          { kind: "leaf", text: 'task.state == "awaiting"' },
+          { kind: "leaf", text: 'task.phase == "waiting"' },
           {
             kind: "any",
             items: [
@@ -551,19 +773,24 @@ describe("the Rules page data (listRules / listEvents / setRulesEnabled)", () =>
         ],
       },
     });
-    expect(global?.rules[0]?.activity).toEqual({
+    expect(general.automations[0]?.activity).toEqual({
       lastAt: "2026-02-28T10:00:00.000Z",
       lastOutcome: "failed",
       lastDetail: "boom",
       lastTaskId: "t3",
       count: 2,
     });
-    expect(global?.rules[1]).not.toHaveProperty("activity");
-    expect(repo?.rules[0]?.condition).toEqual({
+    expect(general.automations[1]).not.toHaveProperty("activity");
+    const development = listing.types[0];
+    expect(development?.file.path).toBe(
+      join(stateDir, "automations", "types", "development.yaml"),
+    );
+    expect(development?.file.automations[0]?.typeId).toBe("development");
+    expect(development?.file.automations[0]?.condition).toEqual({
       kind: "js",
       ref: "js:./checks.mjs#fn",
     });
-    expect(repo?.rules[0]?.activity).toEqual({
+    expect(development?.file.automations[0]?.activity).toEqual({
       lastAt: "2026-02-20T11:00:00.000Z",
       lastOutcome: "stayed",
       lastDetail: "dirty worktree",
@@ -572,7 +799,7 @@ describe("the Rules page data (listRules / listEvents / setRulesEnabled)", () =>
     });
   });
 
-  it("listEvents keeps one rule's actions and warnings, optionally of one file", async () => {
+  it("listEvents keeps one automation's actions and warnings, optionally of one file (the stored ruleId matches)", async () => {
     const { core } = await seeded();
     const summary = (entries: AuditEntry[]) =>
       entries.map((entry) => [
@@ -580,71 +807,251 @@ describe("the Rules page data (listRules / listEvents / setRulesEnabled)", () =>
         entry.kind === "event" ? undefined : entry.file,
         entry.at,
       ]);
-    expect(summary(await core.commands.listEvents({ ruleId: "r1" }))).toEqual([
-      ["action", "rules.yaml", "2026-01-15T10:00:00.000Z"],
-      ["action", "rules.yaml", "2026-02-20T10:00:00.000Z"],
-      ["action", REPO_FILE, "2026-02-20T11:00:00.000Z"],
-      ["action", "rules.yaml", "2026-02-28T10:00:00.000Z"],
-      ["warning", "rules.yaml", "2026-02-28T10:00:01.000Z"],
+    expect(
+      summary(await core.commands.listEvents({ automationId: "r1" })),
+    ).toEqual([
+      ["action", "general.yaml", "2026-01-15T10:00:00.000Z"],
+      ["action", "general.yaml", "2026-02-20T10:00:00.000Z"],
+      ["action", TYPE_PATH, "2026-02-20T11:00:00.000Z"],
+      ["action", "general.yaml", "2026-02-28T10:00:00.000Z"],
+      ["warning", "general.yaml", "2026-02-28T10:00:01.000Z"],
     ]);
     expect(
       summary(
         await core.commands.listEvents({
-          ruleId: "r1",
-          file: "rules.yaml",
+          automationId: "r1",
+          file: "general.yaml",
           limit: 2,
         }),
       ),
     ).toEqual([
-      ["action", "rules.yaml", "2026-02-28T10:00:00.000Z"],
-      ["warning", "rules.yaml", "2026-02-28T10:00:01.000Z"],
+      ["action", "general.yaml", "2026-02-28T10:00:00.000Z"],
+      ["warning", "general.yaml", "2026-02-28T10:00:01.000Z"],
     ]);
     expect(
       summary(
-        await core.commands.listEvents({ ruleId: "r1", file: REPO_FILE }),
+        await core.commands.listEvents({
+          automationId: "r1",
+          file: TYPE_PATH,
+        }),
       ),
-    ).toEqual([["action", REPO_FILE, "2026-02-20T11:00:00.000Z"]]);
-    expect(await core.commands.listEvents({ ruleId: "r2" })).toEqual([]);
-    // Without a rule filter, events are still listed.
+    ).toEqual([["action", TYPE_PATH, "2026-02-20T11:00:00.000Z"]]);
+    expect(await core.commands.listEvents({ automationId: "r2" })).toEqual([]);
+    // Without an automation filter, events are still listed.
     expect(await core.commands.listEvents({ taskId: "t1" })).toHaveLength(2);
   });
 
-  it("setRulesEnabled writes config.automation, keeping every other key", async () => {
+  it("setAutomationsEnabled writes config.automation, keeping every other key", async () => {
     const { core, stateDir } = await seeded({ customKey: "kept" });
-    await core.commands.setRulesEnabled(false);
-    expect((await core.commands.listRules()).enabled).toBe(false);
+    await core.commands.setAutomationsEnabled(false);
+    expect((await core.commands.listAutomations()).enabled).toBe(false);
     const written = JSON.parse(
       await readFile(join(stateDir, "config.json"), "utf8"),
     ) as Record<string, unknown>;
     expect(written).toMatchObject({ automation: false, customKey: "kept" });
-    await core.commands.setRulesEnabled(true);
-    expect((await core.commands.listRules()).enabled).toBe(true);
+    await core.commands.setAutomationsEnabled(true);
+    expect((await core.commands.listAutomations()).enabled).toBe(true);
     await expect(
-      core.commands.setRulesEnabled("yes" as unknown as boolean),
+      core.commands.setAutomationsEnabled("yes" as unknown as boolean),
     ).rejects.toThrow("enabled must be true or false");
   });
 
-  it("a rule without a label is a load problem: the file contributes no rules", async () => {
+  it("an automation without a label is a load problem: the file contributes no automations", async () => {
     const { core } = await setup({
-      "rules/rules.yaml": `rules:
+      "automations/general.yaml": `automations:
   - id: labelled
     label: Fine
     on: a
-    do: [{ action: move, with: { to: working } }]
+    do: [{ action: move, with: { to: in-progress } }]
   - id: unlabelled
     on: a
-    do: [{ action: move, with: { to: working } }]
+    do: [{ action: move, with: { to: in-progress } }]
   - id: empty
     label: ""
     on: a
-    do: [{ action: move, with: { to: working } }]
+    do: [{ action: move, with: { to: in-progress } }]
 `,
     });
-    const [file] = (await core.commands.listRules()).files;
-    expect(file?.rules).toEqual([]);
-    expect(file?.problems).toEqual([
-      'rules.yaml:6: rule "unlabelled": label is required',
-      'rules.yaml:9: rule "empty": label is required',
+    const { general } = await core.commands.listAutomations();
+    expect(general.automations).toEqual([]);
+    expect(general.problems).toEqual([
+      'general.yaml:6: automation "unlabelled": label is required',
+      'general.yaml:9: automation "empty": label is required',
+    ]);
+  });
+
+  it("a broken user type file is listed as not loaded and gives no type; a broken built-in keeps its shipped stages", async () => {
+    const { core } = await setup({
+      "automations/types/qa.yaml": "id: qa\nlabel: QA\n",
+      "automations/types/review.yaml": "id: review\nlabel: [oops\n",
+    });
+    await core.commands.refresh();
+    const listing = await core.commands.listAutomations();
+    expect(listing.types.map((entry) => entry.type.id)).toEqual([
+      "development",
+      "review",
+      "chat",
+    ]);
+    expect(listing.broken?.map((file) => file.file)).toEqual(["types/qa.yaml"]);
+    expect(listing.broken?.[0]?.problems.join("\n")).toContain(
+      "required property",
+    );
+    const review = listing.types[1];
+    expect(review?.file.problems.length).toBeGreaterThan(0);
+    expect(review?.file.automations).toEqual([]);
+    expect(review?.type.stages.map((stage) => stage.id)).toEqual([
+      "backlog",
+      "reviewing",
+      "waiting-on-author",
+      "done",
+    ]);
+  });
+});
+
+describe("the task types handed to the manager", () => {
+  async function runtime(files: Record<string, string>) {
+    const root = await mkdtemp(join(tmpdir(), "harbormaster-types-"));
+    roots.push(root);
+    const dir = join(root, "automations");
+    for (const [file, text] of Object.entries(files)) {
+      const path = join(dir, file);
+      await mkdir(join(path, ".."), { recursive: true });
+      await writeFile(path, text);
+    }
+    const published: TaskTypeDefinition[][] = [];
+    const states = new Map<string, SourceState>();
+    let pending: PendingAutomationMove[] = [];
+    const instance = new AutomationsRuntime({
+      automations: new LocalAutomationsFileAccess(dir, join(root, "rules")),
+      state: {
+        read: async (id) => states.get(id) ?? { subjects: {} },
+        write: async (id, state) => {
+          states.set(id, state);
+        },
+        readPending: async () => pending,
+        writePending: async (next) => {
+          pending = next;
+        },
+      },
+      audit: { append: async () => {}, read: async () => [] },
+      config: {
+        load: async () => ({ automation: true }),
+        save: async () => {},
+      },
+      now: () => new Date("2026-03-01T10:00:00.000Z"),
+      services: {
+        github: {
+          containsCommit: async () => false,
+          commitLog: async () => [],
+        },
+        http: { fetchText: async () => "" },
+      },
+      onTaskTypes: (types) => {
+        published.push([...types]);
+      },
+    });
+    return { instance, dir, published };
+  }
+
+  const qa = `id: qa
+label: QA
+folder: worktree
+needs: branch
+stages:
+  - { id: backlog, label: Backlog, phase: backlog }
+  - { id: testing, label: Testing, phase: in-progress }
+  - { id: jira-qa, label: Jira QA, phase: waiting, behavior: jira-qa }
+  - { id: done, label: Done, phase: done }
+`;
+
+  it("every sync hands over the built-ins plus the user types, only when they changed", async () => {
+    const { instance, dir, published } = await runtime({});
+    expect(await instance.syncFiles()).toEqual([]);
+    expect(published).toHaveLength(1);
+    expect(published[0]?.map((type) => type.id)).toEqual([
+      "development",
+      "review",
+      "chat",
+    ]);
+    // Nothing changed: not handed over again.
+    await instance.syncFiles();
+    expect(published).toHaveLength(1);
+    // A user type file appears (its `jira-qa` behavior is not registered yet).
+    await writeFile(join(dir, "types", "qa.yaml"), qa);
+    const warnings = await instance.syncFiles();
+    expect(warnings).toEqual([
+      expect.stringContaining(
+        'Automations not loaded: types/qa.yaml:8: stage "jira-qa" uses unknown behavior "jira-qa"',
+      ),
+    ]);
+    expect(published).toHaveLength(1);
+    // A fixed file adds the type; an edit of a built-in's stage is picked up.
+    await writeFile(
+      join(dir, "types", "qa.yaml"),
+      qa.replace("behavior: jira-qa", "behavior: slack"),
+    );
+    await writeFile(
+      join(dir, "types", "chat.yaml"),
+      (defaultAutomationFiles()["types/chat.yaml"] as string).replace(
+        "label: Chat",
+        "label: Talk",
+      ),
+    );
+    await instance.syncFiles();
+    expect(published).toHaveLength(2);
+    expect(published[1]?.map((type) => [type.id, type.label])).toEqual([
+      ["development", "Development"],
+      ["review", "Review"],
+      ["chat", "Talk"],
+      ["qa", "QA"],
+    ]);
+    // A built-in whose file breaks falls back to its shipped definition.
+    await writeFile(join(dir, "types", "chat.yaml"), "id: chat\nlabel: [\n");
+    await instance.syncFiles();
+    expect(published[2]?.map((type) => [type.id, type.label])).toEqual([
+      ["development", "Development"],
+      ["review", "Review"],
+      ["chat", "Chat"],
+      ["qa", "QA"],
+    ]);
+  });
+
+  it("an addon's stage behavior can be named by a type file; the old provides.awaitingKinds still works, once warned", async () => {
+    const root = await mkdtemp(join(tmpdir(), "harbormaster-addon-"));
+    roots.push(root);
+    const { core, stateDir } = await setup({
+      "automations/types/qa.yaml": qa,
+      "addons/jira/addon.json": JSON.stringify({
+        name: "jira",
+        version: "1.0.0",
+        provides: {
+          sources: ["jira"],
+          awaitingKinds: [{ id: "jira-qa", label: "Jira QA" }],
+        },
+      }),
+      "addons/jira/source.mjs":
+        'export default { id: "jira", interval: 60000, snapshot: async () => [] };\n',
+    });
+    void stateDir;
+    const first = await core.commands.refresh();
+    expect(first.warnings).toEqual([
+      expect.stringContaining(
+        "Addon jira: provides.awaitingKinds is deprecated",
+      ),
+    ]);
+    const listing = await core.commands.listAutomations();
+    expect(listing.types.map((entry) => entry.type.id)).toEqual([
+      "development",
+      "review",
+      "chat",
+      "qa",
+    ]);
+    // Reported once.
+    expect((await core.commands.refresh()).warnings).toEqual([]);
+    const addons = await core.commands.listAddons();
+    expect(addons[1]?.stages).toEqual([{ id: "jira-qa", label: "Jira QA" }]);
+    expect(addons[1]?.warnings).toEqual([
+      expect.stringContaining("provides.awaitingKinds is deprecated"),
     ]);
   });
 });

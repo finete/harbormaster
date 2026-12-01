@@ -25,7 +25,6 @@ import type {
   TaskTypeDefinition,
 } from "../../contracts/stages.js";
 import { PRODUCTION_STAGE } from "../deployment.js";
-import { isAllowedTransition } from "../task-transitions.js";
 import { activeAutomations, matchesEventType } from "./automation-files.js";
 import { evaluateCondition, renderTemplate } from "./cel.js";
 import { taskIdOfSubject } from "./snapshot-diff.js";
@@ -380,6 +379,22 @@ function toActionSpecs(result: unknown): AutomationActionSpec[] {
   });
 }
 
+/**
+ * Allowed phase transitions (today's state transitions renamed; mirrors
+ * `engines/task-transitions.ts`): Done is reached from Backlog (discarding
+ * a parked idea), In progress and Waiting; only Reopen leaves it.
+ */
+const ALLOWED_PHASE_TRANSITIONS: Record<TaskPhase, readonly TaskPhase[]> = {
+  backlog: ["in-progress", "done"],
+  "in-progress": ["backlog", "waiting", "done"],
+  waiting: ["in-progress", "done"],
+  done: ["in-progress"],
+};
+
+function isAllowedPhaseTransition(from: TaskPhase, to: TaskPhase): boolean {
+  return from === to || ALLOWED_PHASE_TRANSITIONS[from].includes(to);
+}
+
 /** What `resolveMove` needs to know besides the task: its type and the repository's environments. */
 export interface MoveLookup {
   /** The task's type definition; absent when its type does not load. */
@@ -478,7 +493,7 @@ export function moveRefusal(
   move: ResolvedMove,
 ): MoveRefusal | undefined {
   const from = taskPhaseOf(task);
-  if (!isAllowedTransition(from, move.phase)) {
+  if (!isAllowedPhaseTransition(from, move.phase)) {
     return {
       detail: `illegal move from ${from} to ${move.phase}`,
       reason: "move not allowed",

@@ -95,6 +95,24 @@ export function taskStageOf(task: Task): string {
   }
 }
 
+/** The stage inputs: stored, or the legacy Slack permalink of a task the migration has not reached. */
+function taskStageInputsOf(task: Task): Record<string, string> {
+  if (task.stageInputs) return task.stageInputs;
+  const awaiting = task.awaiting;
+  return awaiting?.kind === "slack" && awaiting.permalink
+    ? { permalink: awaiting.permalink }
+    : {};
+}
+
+/** The deploy environment: stored, or the legacy deploy record of a task the migration has not reached. */
+function taskEnvironmentOf(task: Task): AutomationTaskView["environment"] {
+  if (task.environment) return { ...task.environment };
+  const awaiting = task.awaiting;
+  return task.state === "awaiting" && awaiting?.kind === "deploy"
+    ? { id: awaiting.stageId, label: awaiting.stageLabel }
+    : null;
+}
+
 /** A task as automations see it: absent fields are `null` so CEL never trips on a missing key. */
 export function toAutomationTaskView(task: Task): AutomationTaskView {
   const pr = task.pr
@@ -118,9 +136,11 @@ export function toAutomationTaskView(task: Task): AutomationTaskView {
     phase: taskPhaseOf(task),
     type: taskTypeOf(task),
     stage: taskStageOf(task),
-    stageInputs: { ...(task.stageInputs ?? {}) },
-    environment: task.environment ? { ...task.environment } : null,
-    outcome: task.outcome ?? null,
+    stageInputs: { ...taskStageInputsOf(task) },
+    environment: taskEnvironmentOf(task),
+    // A Done task from before endings existed was completed (docs/language.md "Persisted state").
+    outcome:
+      task.outcome ?? (taskPhaseOf(task) === "done" ? "completed" : null),
     branch: task.branch ?? null,
     repository: task.repositoryId ?? null,
     pr: pr as AutomationTaskView["pr"],

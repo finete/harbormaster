@@ -12,6 +12,7 @@ import { JsonConfigAccess } from "../src/access/json-config-access.js";
 import { JsonInboxAccess } from "../src/access/json-inbox-access.js";
 import { JsonTaskStateAccess } from "../src/access/json-task-state-access.js";
 import { JsonWorkspaceBindingAccess } from "../src/access/json-workspace-binding-access.js";
+import type { AuditEntry } from "../src/contracts/automations.js";
 import { isToDoneConfirmation } from "../src/contracts/commands.js";
 import type {
   PullRequestAccess,
@@ -24,7 +25,6 @@ import type {
   RunningAgentProcess,
 } from "../src/contracts/import.js";
 import type { Task } from "../src/contracts/model.js";
-import type { AuditEntry } from "../src/contracts/rules.js";
 import type {
   GitFolderInspection,
   GitRepositoryAccess,
@@ -34,6 +34,7 @@ import type {
 import { createHarnessRegistry } from "../src/harness/registry.js";
 import { CoreManager } from "../src/manager/core-manager.js";
 import { CoreEventBus } from "../src/utilities/event-bus.js";
+import { inertAutomationsFiles } from "./fixtures/automations-files.js";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 const hoursAgo = (n: number) =>
@@ -253,7 +254,7 @@ async function build(
     importHome: "/home/me",
     worktreesRoot: "/state/worktrees",
     rules: {
-      files: { writeManaged: async () => {} } as never,
+      files: inertAutomationsFiles(),
       state: {} as never,
       audit: {
         append: async (e: AuditEntry[]) => {
@@ -695,16 +696,21 @@ describe("undoImport", () => {
     const { taskId } = await importWorktree(h);
     await (
       h.manager as unknown as {
-        executeRuleMove(
+        executeAutomationMove(
           t: Task,
           m: unknown,
           p: string[],
           w: string[],
         ): Promise<unknown>;
       }
-    ).executeRuleMove(
+    ).executeAutomationMove(
       (await h.tasks.getTask(taskId)) as Task,
-      { state: "working" },
+      {
+        stageId: "in-progress",
+        stageLabel: "In progress",
+        phase: "in-progress",
+        enter: false,
+      },
       [],
       [],
     );

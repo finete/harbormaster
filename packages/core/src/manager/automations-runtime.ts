@@ -742,7 +742,8 @@ export class AutomationsRuntime {
           if (oldest !== undefined) this.parsedFiles.delete(oldest);
         }
       }
-      if (!quiet) {
+      // A moved-aside legacy file is listed with its reason, not a warning.
+      if (!quiet && parsed.scope.kind !== "legacy-repo") {
         this.reportOnce(
           warnings,
           parsed.problems.map(
@@ -763,7 +764,15 @@ export class AutomationsRuntime {
     const serialized = JSON.stringify(this.types);
     if (serialized === this.publishedTypes) return;
     this.publishedTypes = serialized;
-    this.deps.onTaskTypes?.(this.types);
+    try {
+      this.deps.onTaskTypes?.(this.types);
+    } catch (error) {
+      // A failing hook must never stop the tick; the manager keeps its last types.
+      this.deps.logger?.warn(
+        "automations",
+        `could not hand the task types to the manager: ${describe(error)}`,
+      );
+    }
   }
 
   private loadAddons(): Promise<{
@@ -1088,7 +1097,7 @@ function logAutomationFileProblems(
   logger: CoreLogger | undefined,
   parsed: AutomationFile,
 ): void {
-  if (!logger) return;
+  if (!logger || parsed.scope.kind === "legacy-repo") return;
   for (const problem of parsed.problems) {
     const automationId = /automation "([^"]+)"/.exec(problem)?.[1];
     logger.warn("automations", `automations not loaded: ${problem}`, {
