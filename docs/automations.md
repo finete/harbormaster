@@ -32,6 +32,14 @@ any of them in review.
 | A15 | **Change type / Continue as** (C8): `changeTaskType` is allowed when the task is in `backlog` or satisfies the new type's `needs` (`branch`: has a repository worktree binding; `pull-request`: has `pr`; `nothing`); the stage maps to the new type's first stage in the same phase unless `stageId` is given; a refusal returns `ChangeTaskTypeRefusal`. `continueAsType` creates a new task (same repository / folder, the new type's default folder setup, `launchedFromTaskId` = source, first session forks the source's latest session via `forkFromSessionPath`); the source is untouched. UI: the task menu's "Change type…" lists types; refused ones show "Continue as <type>". |
 | A16 | **Agent-facing aliases for one release:** CLI `rules …` → `automations …` (prints the new name to stderr); `events --rule` → `--automation`; ops `rules_*` → `automations_*` (old names accepted); `launch_task` `mode` (`task` → `development`, `review`, `chat`) accepted when `type` is absent; the socket op names likewise. |
 
+## Accepted implementation deviations (child A)
+
+- `Task.phase` / `type` / `stage` are required in core; the legacy `state` / `awaiting` exist only on disk (dual-written on save, stripped on load). `BoardColumn.state` is gone (`id`, `phase` required).
+- The environment-less deploy wait is `environment: {id: "__production", label: "Production deploy"}`, not absent, so the dual-write stays lossless.
+- A scratch task (no repository, no folder) migrates to `chat` (it cannot satisfy Development's `branch` need).
+- All tasks view: a task whose stage id equals its phase id (`backlog`, `in-progress`, `done`) gets no stage heading (repository groups only, as before); every other stage, and every waiting stage, is headed with its type tag.
+- Contracts: `TaskSearchResult` carries `phase` / `stage` / `stageLabel` / `type` (no `state`); `TaskUsageRow.phase`; `Task.continuedFrom` (fork source of a `continueAsType` task, used once); `DeploymentPipeline.environments` (with the legacy `stages` alias); `GlobalConfig.launch.defaultType`.
+
 ## Built-in types (shipped files)
 
 | Type | folder / needs | Stages (`id` label · phase · behavior) |
