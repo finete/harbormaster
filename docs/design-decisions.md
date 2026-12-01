@@ -39,10 +39,10 @@ control the other:
 | 13 | Multi-agent future | Harness adapter interface in core (spawn / attach / presence / running-detection). Pi is the only adapter v1. |
 | 14 | Name | Harbormaster (npm free, no serious collisions). Private repo `finete/harbormaster`, default branch `main`, monorepo. |
 | 15 | Internal architecture | Volatility-based layering (Manager / Engine / Resource Access / Utility), carried over from pi-home's `src/` layout. See "Layering" below. Accessor separation and call-chain direction are hard rules; "all rules in Engines" is advisory. |
-| 16 | Workflow verbs | Exactly three invariant verbs — **toworking / toawait / todone** (+ **reopen** for Done work). See "Three verbs, awaiting kinds are data" below. |
+| 16 | Workflow verbs | **Revised 2026-11-30 by `docs/language.md` N12 / `docs/automations.md`:** one `moveTask(taskId, stageId)` over a type's stages plus Done / Drop (`toDone` with an ending), Reopen, Archive. Original: exactly three invariant verbs — **toworking / toawait / todone** (+ **reopen** for Done work). See "Three verbs, awaiting kinds are data" below. |
 | 17 | Terminal renderer | xterm's DOM renderer only; no `@xterm/addon-webgl`. See "Terminal renderer: DOM" below. |
 | 18 | Release re-platforming (2026-11-11) | See `docs/release-plan.md`. Supersedes #13's "extension-driven presence" and the mover engine: agent status via OSC 7501 parsed by the pty owner; one core tool catalog exposed as MCP + `harbormaster` CLI over a local socket; per-agent glue is inbox delivery only; board automation is an event → condition → action rules engine (CloudEvents + CEL + YAML, addon sources); one inbox for everything needing a human; TUI board and pi-home migration deleted. |
-| 19 | Column names | The second column is **Working** (`working`), not Dev; rules `move` targets equal the state ids (`working \| awaiting \| done`); an agent mid-turn is **running**, never "working". See "Column names: Working, and running agents" below. |
+| 19 | Column names | **Revised 2026-11-30 by `docs/language.md` N4:** phases Backlog / In progress / Waiting / Done; types own stages. Original: the second column is **Working** (`working`), not Dev; rules `move` targets equal the state ids (`working \| awaiting \| done`); an agent mid-turn is **running**, never "working". See "Column names: Working, and running agents" below. |
 
 ## Layering
 
@@ -99,6 +99,8 @@ each other: see `docs/task-messaging.md`.
 
 ## Three verbs, awaiting kinds are data
 
+> **Superseded (2026-11-30)** by `docs/language.md` and `docs/automations.md`: awaiting kinds became stage behaviors of a type's stages (A4), and the verbs are Start · Move to… · Done · Drop · Reopen · Archive (N12). Kept as history.
+
 The workflow surface (commands, buttons, keys, IPC names) has exactly three
 invariant verbs — **toworking** (`startTask` / `moveTask(…, "working")`),
 **toawait** (`toAwait(taskId, kindId, options)`), **todone** (`toDone`) —
@@ -128,6 +130,8 @@ without new commands; rules already consume kinds purely as data.
   card is its hover × (Archive, which asks first).
 
 ## Column names: Working, and running agents
+
+> **Superseded (2026-11-30)** by `docs/language.md` N4: the phases are Backlog / In progress / Waiting / Done ("Working" read as "agent running" in other tools). "Running" for an agent mid-turn still stands. Kept as history.
 
 The column between Backlog and Awaiting was `dev`. That is too
 code-specific for a board that also holds research, writing and reviewing

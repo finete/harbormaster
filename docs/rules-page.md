@@ -29,6 +29,8 @@ points here.
 
 ### Domain language
 
+> **Superseded (2026-11-30):** the page is now **Automations** (`docs/language.md` N6, N7; `docs/automations.md` "UI"): type tiles with a drill-in, a General section, and moved-aside per-repository files listed as not loaded. The sheet, activity and Edit split button below carry over with the new words; the per-repository header strings are gone.
+
 The product word is **Rules**. "Automation" is the internal config field
 (`config.automation`), never UI copy: the switch is "Rules on/off", the
 banner says "Rules are turned off — they're loaded but never run."

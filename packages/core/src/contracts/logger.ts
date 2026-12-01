@@ -19,7 +19,7 @@ export type CoreLogScope =
   | "orphans"
   | "session"
   | "state"
-  | "rules"
+  | "automations"
   | "launch"
   | "usage"
   | "config"
@@ -90,6 +90,8 @@ export interface CoreLogFields {
   sessionDir?: string | undefined;
   /** A state/rules file path. */
   file?: string | undefined;
+  /** The automation an automations-file problem names. */
+  automationId?: string | undefined;
   ruleId?: string | undefined;
 }
 

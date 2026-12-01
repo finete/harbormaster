@@ -14,6 +14,10 @@
 // Deployment version URLs are fetched through the same `VersionAccess` the
 // version-endpoint source uses, so a TLS-inspecting proxy shows up here.
 
+import type {
+  AutomationFile,
+  AutomationsFileAccess,
+} from "../contracts/automations.js";
 import type { OrphanWorktreeReport } from "../contracts/commands.js";
 import {
   type DoctorCheck,
@@ -28,13 +32,13 @@ import {
 import type { VersionAccess } from "../contracts/github.js";
 import type { HarnessDescriptor } from "../contracts/harness.js";
 import { DEFAULT_HARNESS_ID, type GlobalConfig } from "../contracts/model.js";
-import type { RuleFile, RulesFileAccess } from "../contracts/rules.js";
 import type {
   ConfigAccess,
   TaskStateAccess,
   WorkspaceBindingAccess,
 } from "../contracts/services.js";
 import type { RepositoryInfo } from "../contracts/workspace.js";
+import { parseAutomationFile } from "../engines/automations/automation-files.js";
 import {
   agentCheck,
   codeRootCheck,
@@ -61,7 +65,6 @@ import {
   versionEndpointCheck,
   versionEndpointTargets,
 } from "../engines/doctor.js";
-import { parseRuleFile } from "../engines/rules/rule-files.js";
 import { PI_HARNESS_ID } from "../harness/pi-adapter.js";
 import { forEachConcurrently } from "../utilities/concurrency.js";
 import { probeAgentCommand } from "./agent-probe.js";
@@ -86,7 +89,7 @@ export interface DoctorRuntimeDependencies {
   tasks: TaskStateAccess;
   bindings: WorkspaceBindingAccess;
   /** The rules dir (read verbs only). */
-  rules?: RulesFileAccess;
+  rules?: AutomationsFileAccess;
   now: () => Date;
   /** Every known repository for a config (the manager's discovery). */
   repositories: (config: GlobalConfig) => Promise<RepositoryInfo[]>;
@@ -307,10 +310,14 @@ export class DoctorRuntime {
 
   private async rulesCheck(): Promise<DoctorCheck> {
     const rules = this.deps.rules;
-    if (!rules) return skippedCheck("state.rules", "Rules are not configured");
-    let files: RuleFile[];
+    if (!rules) {
+      return skippedCheck("state.rules", "Automations are not configured");
+    }
+    let files: AutomationFile[];
     try {
-      files = (await rules.readRuleFiles()).map((text) => parseRuleFile(text));
+      files = (await rules.readFiles()).map((text) =>
+        parseAutomationFile(text),
+      );
     } catch (error) {
       return rulesCheck({ error: describe(error) });
     }

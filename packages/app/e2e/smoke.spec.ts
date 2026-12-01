@@ -155,7 +155,7 @@ test("fresh state dir renders an empty board and an empty sidebar hint", async (
 
   await window.getByTestId("board-button").click();
   await expect(window.getByTestId("board-view")).toBeVisible();
-  for (const id of ["backlog", "working", "awaiting", "done"]) {
+  for (const id of ["backlog", "in-progress", "waiting", "done"]) {
     await expect(window.getByTestId(`column-${id}`)).toBeVisible();
   }
   await expect(window.locator('[data-testid^="card-"]')).toHaveCount(0);
@@ -398,65 +398,75 @@ test("the rail lists only opened tasks: a parked backlog task stays off the rail
   ).toHaveCount(2);
 });
 
-test("dragging a card into awaiting opens the Await picker; cancel keeps the card in place", async () => {
+test("dragging a card into Waiting opens the Move to… picker: cancel keeps it in place; confirming (the next stage preselected) moves it under its stage heading with the type tag", async () => {
   await window.getByTestId("board-button").click();
 
-  // "Task Alpha" is still in backlog; move it to working first (allowed
-  // transition, no dialog) so working -> awaiting is a legal move to drag next.
-  await dragTo(cardLocator("Task Alpha"), window.getByTestId("column-working"));
-  await expect(window.getByTestId("column-working-cards")).toContainText(
-    "Task Alpha",
-  );
-
+  // "Task Alpha" is still in backlog; move it to In progress first (allowed
+  // transition, no dialog) so In progress -> Waiting is a legal move to drag next.
   await dragTo(
     cardLocator("Task Alpha"),
-    window.getByTestId("column-awaiting"),
+    window.getByTestId("column-in-progress"),
   );
-  await expect(window.getByTestId("await-picker")).toBeVisible();
-
-  await window.getByTestId("await-picker-cancel").click();
-  await expect(window.getByTestId("await-picker")).toHaveCount(0);
-
-  // card stayed in working; it was never moved.
-  await expect(window.getByTestId("column-working-cards")).toContainText(
+  await expect(window.getByTestId("column-in-progress-cards")).toContainText(
     "Task Alpha",
   );
-  await expect(window.getByTestId("column-awaiting-cards")).not.toContainText(
+
+  await dragTo(cardLocator("Task Alpha"), window.getByTestId("column-waiting"));
+  await expect(window.getByTestId("move-to-picker")).toBeVisible();
+
+  await window.getByTestId("move-to-picker-cancel").click();
+  await expect(window.getByTestId("move-to-picker")).toHaveCount(0);
+
+  // card stayed in In progress; it was never moved.
+  await expect(window.getByTestId("column-in-progress-cards")).toContainText(
     "Task Alpha",
   );
-});
-
-test("confirming the Await picker (review preselected) moves the card and shows the Review group header", async () => {
-  await dragTo(
-    cardLocator("Task Alpha"),
-    window.getByTestId("column-awaiting"),
-  );
-  await expect(window.getByTestId("await-picker")).toBeVisible();
-
-  // Review is the preselected kind; the registry lists all three.
-  await expect(window.getByTestId("await-picker-kind-review")).toBeChecked();
-  await expect(window.getByTestId("await-picker-kind-slack")).toBeVisible();
-  await expect(window.getByTestId("await-picker-kind-deploy")).toBeVisible();
-  // A repository-less task has no PR to merge: deploy doesn't apply.
-  await expect(window.getByTestId("await-picker-kind-deploy")).toBeDisabled();
-  await window.getByTestId("await-picker-confirm").click();
-  await expect(window.getByTestId("await-picker")).toHaveCount(0);
-
-  await expect(window.getByTestId("column-awaiting-cards")).toContainText(
+  await expect(window.getByTestId("column-waiting-cards")).not.toContainText(
     "Task Alpha",
   );
-  await expect(window.getByTestId("column-working-cards")).not.toContainText(
+
+  // Again, and confirm this time.
+  await dragTo(cardLocator("Task Alpha"), window.getByTestId("column-waiting"));
+  await expect(window.getByTestId("move-to-picker")).toBeVisible();
+
+  // These cards are Chat tasks (no folder: a Development task needs a git
+  // branch). Waiting on reply is the suggested stage (the drop landed on it
+  // too); Backlog is listed, the current stage is not choosable, and Done
+  // has its own verbs.
+  await expect(
+    window.getByTestId("move-to-picker-stage-waiting-on-reply"),
+  ).toBeChecked();
+  await expect(
+    window.getByTestId("move-to-picker-stage-backlog"),
+  ).toBeVisible();
+  await expect(
+    window.getByTestId("move-to-picker-stage-in-progress"),
+  ).toBeDisabled();
+  await expect(window.getByTestId("move-to-picker-stage-done")).toHaveCount(0);
+  await window.getByTestId("move-to-picker-confirm").click();
+  await expect(window.getByTestId("move-to-picker")).toHaveCount(0);
+
+  await expect(window.getByTestId("column-waiting-cards")).toContainText(
     "Task Alpha",
   );
   await expect(
+    window.getByTestId("column-in-progress-cards"),
+  ).not.toContainText("Task Alpha");
+  await expect(
     window
-      .getByTestId("column-awaiting-cards")
+      .getByTestId("column-waiting-cards")
       .getByTestId("group-primary-label")
       .first(),
-  ).toHaveText("Review");
+  ).toHaveText("Waiting on reply");
+  await expect(
+    window
+      .getByTestId("column-waiting-cards")
+      .getByTestId("group-type-tag")
+      .first(),
+  ).toHaveText("Chat");
 });
 
-test("the workspace header keeps the verbs (Await… · Done, no kind names) and Await… opens the same kind picker", async () => {
+test("the workspace header keeps the verbs (Move to… · Done · Drop, no stage names) and Move to… opens the same stage picker", async () => {
   const alphaCard = cardLocator("Task Alpha");
   const taskId = (await alphaCard.getAttribute("data-testid"))?.replace(
     "card-",
@@ -469,13 +479,14 @@ test("the workspace header keeps the verbs (Await… · Done, no kind names) and
     .getByTestId(`task-workspace-${taskId}`)
     .getByTestId(`task-actions-${taskId}`);
   await expect(actions).toBeVisible();
-  await expect(actions.getByTestId(`await-button-${taskId}`)).toContainText(
-    "Await…",
+  await expect(actions.getByTestId(`move-to-button-${taskId}`)).toContainText(
+    "Move to…",
   );
   await expect(actions.getByTestId(`to-done-button-${taskId}`)).toBeVisible();
+  await expect(actions.getByTestId(`drop-task-button-${taskId}`)).toBeVisible();
   await expect(actions).not.toContainText("review");
   // The only "Review" is the Review split button (docs/plannotator.md
-  // decision 1), not a kind name beside the verbs.
+  // decision 1), not a stage name beside the verbs.
   await expect(actions.getByTestId(`review-button-${taskId}`)).toHaveText(
     "Review",
   );
@@ -483,11 +494,17 @@ test("the workspace header keeps the verbs (Await… · Done, no kind names) and
     .poll(async () => (await actions.innerText()).split("Review").length - 1)
     .toBe(1);
 
-  await actions.getByTestId(`await-button-${taskId}`).click();
-  await expect(window.getByTestId("await-picker")).toBeVisible();
-  await expect(window.getByTestId("await-picker-kind-review")).toBeChecked();
-  await window.getByTestId("await-picker-cancel").click();
-  await expect(window.getByTestId("await-picker")).toHaveCount(0);
+  await actions.getByTestId(`move-to-button-${taskId}`).click();
+  await expect(window.getByTestId("move-to-picker")).toBeVisible();
+  // Alpha already sits in Waiting on reply: that stage is not a choice.
+  await expect(
+    window.getByTestId("move-to-picker-stage-waiting-on-reply"),
+  ).toBeDisabled();
+  await expect(
+    window.getByTestId("move-to-picker-stage-in-progress"),
+  ).toBeEnabled();
+  await window.getByTestId("move-to-picker-cancel").click();
+  await expect(window.getByTestId("move-to-picker")).toHaveCount(0);
 
   await window.getByTestId("board-button").click();
   await expect(window.getByTestId("board-view")).toBeVisible();
@@ -499,7 +516,7 @@ test("Cmd+Shift+B toggles board and workspace; Cmd+B and the hide button hide th
   // and workspace hidden while in board view.
   await expect(window.getByTestId("board-view")).toBeVisible();
   await expect(window.getByTestId("workspace-view")).toBeHidden();
-  // The sidebar stays beside the board (like the Inbox / Rules pages), its
+  // The sidebar stays beside the board (like the Inbox / Automations pages), its
   // Board row marked active; hidden, the board header offers to show it.
   const sidebar = window.getByTestId("sidebar");
   await expect(sidebar).toBeVisible();
@@ -513,7 +530,7 @@ test("Cmd+Shift+B toggles board and workspace; Cmd+B and the hide button hide th
   await expect(sidebar).toBeVisible();
 
   // Clicking the active Board row returns to the workspace view, like the
-  // Inbox / Rules rows; board becomes hidden.
+  // Inbox / Automations rows; board becomes hidden.
   await sidebar.getByTestId("board-button").click();
   await expect(window.getByTestId("workspace-view")).toBeVisible();
   await expect(window.getByTestId("board-view")).toBeHidden();
@@ -558,8 +575,8 @@ test("sidebar rows group under a repository header with a state chip per task", 
   const beta = window
     .locator('[data-testid^="sidebar-task-row-"]')
     .filter({ hasText: "Task Beta" });
-  // Alpha was confirmed into Awaiting / Review above; Beta never left backlog.
-  await expect(alpha.getByTestId("state-chip")).toHaveText("Review");
+  // Alpha was confirmed into Waiting / Waiting on reply above; Beta never left backlog.
+  await expect(alpha.getByTestId("state-chip")).toHaveText("Waiting on reply");
   await expect(beta.getByTestId("state-chip")).toHaveText("Backlog");
   // Every row carries a quiet repo chip; repository-less tasks read "scratch".
   await expect(alpha.getByTestId("sidebar-row-repo-chip")).toHaveText(

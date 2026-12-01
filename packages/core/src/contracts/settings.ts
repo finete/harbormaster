@@ -5,6 +5,7 @@
 // against it (engines/settings.ts). Plain data only: no functions, no
 // Electron or filesystem types.
 
+import type { JsonSchema } from "./automations.js";
 import {
   DEFAULT_HARNESS_ID,
   DEFAULT_LAUNCH_BYPASS_PERMISSIONS,
@@ -15,7 +16,6 @@ import {
   DEFAULT_PARENT_REPLY_TIMEOUT_MINUTES,
   MESSAGE_DIRECT_ROUTES,
 } from "./model.js";
-import type { JsonSchema } from "./rules.js";
 
 /** Settings page sections, most used first (decision S7). */
 export type SettingSectionId =
@@ -58,7 +58,7 @@ export interface SettingDescription {
   allowEmpty?: boolean;
   /** Display unit of a stored number (the UI may convert, e.g. ms shown as minutes). */
   unit?: "ms" | "minutes";
-  /** Shown read-only on the Settings page (changed elsewhere, e.g. `automation` on the Rules page, S13). */
+  /** Shown read-only on the Settings page (changed elsewhere, e.g. `automation` on the Automations page, S13). */
   uiReadOnly?: boolean;
   /** Not given a control; the Settings page offers "Edit in config.json" (S1). */
   fileOnly?: boolean;
@@ -136,8 +136,8 @@ export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
     type: "boolean",
     default: true,
     uiReadOnly: true,
-    title: "Automation",
-    help: "Whether board rules run. Managed on the Rules page.",
+    title: "Automations",
+    help: "Whether automations run. Managed on the Automations page.",
     section: "general",
   },
   // --- Agents ----------------------------------------------------------
@@ -147,6 +147,14 @@ export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
     default: DEFAULT_HARNESS_ID,
     title: "Default agent",
     help: "The agent new tasks start with.",
+    section: "agents",
+  },
+  {
+    key: "launch.defaultType",
+    type: "string",
+    default: "development",
+    title: "Default task type",
+    help: 'The type "+ New task" opens on: development, review, chat, or one of your own type ids.',
     section: "agents",
   },
   {

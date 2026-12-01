@@ -4,16 +4,19 @@
 // nearest adjacent non-empty column). Kept dependency-free from React so it
 // is cheaply unit-testable (see tests/board-selection.test.ts).
 import type { BoardColumn, BoardGroup } from "../../../preload/api";
+import { groupScope } from "./board-view";
 import {
   hiddenNestedChildIds,
   hoistChildrenIntoParentGroups,
 } from "./task-lineage";
+import { columnId, columnPhase } from "./task-stage";
 
 export type MoveDirection = "left" | "right" | "up" | "down";
 
 /** One column's cards, already flattened across its (possibly hidden) groups, in on-screen order. */
 export interface SelectionColumn {
-  state: BoardColumn["state"];
+  /** The column id (a phase in All tasks, a stage id in a type's view). */
+  id: string;
   taskIds: string[];
 }
 
@@ -22,8 +25,8 @@ export type SelectionGrid = SelectionColumn[];
 /**
  * The groups `BoardColumn.tsx` renders: the archived-task filter
  * (done-column-only, hidden unless `showArchived`), then the lineage rule
- * (lib/task-lineage.ts): a child whose parent is in this column — and, in
- * Awaiting, under the same awaiting kind — moves into the parent's repo
+ * (lib/task-lineage.ts): a child whose parent is in this column — and under
+ * the same stage heading (`groupScope`) — moves into the parent's repo
  * group. Extracted so the keyboard grid always matches what's actually on
  * screen. Core's own grouping (engines/board-grouping.ts) stays per-repo.
  */
@@ -32,7 +35,7 @@ export function visibleGroupsForColumn(
   showArchived: boolean,
 ): BoardGroup[] {
   const groups =
-    column.state !== "done" || showArchived
+    columnPhase(column) !== "done" || showArchived
       ? column.groups
       : column.groups
           .map((group) => ({
@@ -44,30 +47,30 @@ export function visibleGroupsForColumn(
     items: (group) => group.tasks,
     task: (task) => task,
     withItems: (group, tasks) => ({ ...group, tasks }),
-    scope: (group) => group.primaryLabel ?? "",
+    scope: groupScope,
   });
 }
 
 /**
  * Stable identity of one board group for its saved collapse state: the
- * same core group id (a repository id, "scratch", or the awaiting column's
- * `<reason>::<repo>`) can appear in several columns, and each column's copy
- * collapses independently.
+ * same core group id (a repository id, "scratch", or a stage group's
+ * `<stage>::<repo>`) can appear in several columns, and each column's copy
+ * collapses independently. `columnKey` is the column id (`columnId`).
  */
 export function boardGroupKey(
-  state: BoardColumn["state"],
+  columnKey: string,
   groupId: BoardGroup["id"],
 ): string {
-  return `${state}:${groupId}`;
+  return `${columnKey}:${groupId}`;
 }
 
-/** Whether `group` in `state`'s column is collapsed per the saved key set. */
+/** Whether `group` in the column `columnKey` is collapsed per the saved key set. */
 export function isBoardGroupCollapsed(
   collapsed: ReadonlySet<string> | undefined,
-  state: BoardColumn["state"],
+  columnKey: string,
   groupId: BoardGroup["id"],
 ): boolean {
-  return collapsed?.has(boardGroupKey(state, groupId)) ?? false;
+  return collapsed?.has(boardGroupKey(columnKey, groupId)) ?? false;
 }
 
 /**
@@ -83,18 +86,22 @@ export function buildSelectionGrid(
   columns: BoardColumn[],
   showArchived: boolean,
   collapsedGroups?: ReadonlySet<string>,
-  collapsedColumns?: ReadonlySet<BoardColumn["state"]>,
+  collapsedColumns?: ReadonlySet<string>,
   /** Lineage "N children" collapse state (see lib/task-lineage.ts); a collapsed parent's same-group children are off screen, so they must never be selectable either. */
   collapsedLineageParents?: ReadonlySet<string>,
 ): SelectionGrid {
   return columns.map((column) => ({
-    state: column.state,
-    taskIds: collapsedColumns?.has(column.state)
+    id: columnId(column),
+    taskIds: collapsedColumns?.has(columnId(column))
       ? []
       : visibleGroupsForColumn(column, showArchived)
           .filter(
             (group) =>
-              !isBoardGroupCollapsed(collapsedGroups, column.state, group.id),
+              !isBoardGroupCollapsed(
+                collapsedGroups,
+                columnId(column),
+                group.id,
+              ),
           )
           .flatMap((group) => {
             const hidden = collapsedLineageParents

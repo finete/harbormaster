@@ -8,7 +8,13 @@ import type {
   MessageSender,
   TaskSearchResult,
 } from "../contracts/messaging.js";
-import { TASK_STATE_LABELS } from "./child-status.js";
+import type { TaskTypeDefinition } from "../contracts/stages.js";
+import {
+  describePlacement,
+  formatPlacement,
+  placementDetails,
+  type TaskPlacement,
+} from "./task-placement.js";
 
 /** Human label for a find result's run state (matches `subtask_status`'s wording). */
 const RUN_LABELS: Record<TaskSearchResult["run"], string> = {
@@ -18,11 +24,61 @@ const RUN_LABELS: Record<TaskSearchResult["run"], string> = {
   "not-running": "not running",
 };
 
-/** One match: `"<title>" (<id>) · <column> · <run state> · <relation> · <direct | needs approval>[ · <repo>[@<branch>]][ · PR #n]`. */
-export function formatTaskSearchLine(result: TaskSearchResult): string {
+/**
+ * One `find_tasks` match as the tool reports it: the search result plus
+ * where the task sits as agents read it (`type`, `stage` label, `phase`, and
+ * the Done `ending`).
+ */
+export type TaskSearchEntry = Omit<
+  TaskSearchResult,
+  "stage" | "environment" | "outcome"
+> &
+  Partial<ReturnType<typeof placementDetails>> & { typeLabel?: string };
+
+/** Attach each result's placement among the loaded `types` (the result carries type, stage, phase, environment and ending). */
+export function placeSearchResults(
+  results: readonly TaskSearchResult[],
+  types: readonly TaskTypeDefinition[],
+): TaskSearchEntry[] {
+  return results.map((result): TaskSearchEntry => {
+    const { stage, environment, outcome, ...rest } = result;
+    const placement = describePlacement(
+      {
+        type: result.type,
+        stage,
+        phase: result.phase,
+        ...(environment ? { environment } : {}),
+        ...(outcome ? { outcome } : {}),
+      },
+      types,
+    );
+    return {
+      ...rest,
+      typeLabel: placement.typeLabel,
+      ...placementDetails(placement),
+    };
+  });
+}
+
+function placementOf(entry: TaskSearchEntry): TaskPlacement | undefined {
+  if (!entry.type || !entry.stage || !entry.phase) return undefined;
+  return {
+    type: entry.type,
+    typeLabel: entry.typeLabel ?? entry.type,
+    stageId: entry.stageId ?? entry.stage,
+    stage: entry.stage,
+    phase: entry.phase,
+    ...(entry.environment ? { environment: entry.environment } : {}),
+    ...(entry.ending ? { ending: entry.ending } : {}),
+  };
+}
+
+/** One match: `"<title>" (<id>) · <Type> · <stage> (<Phase>) · <run state> · <relation> · <direct | needs approval>[ · <repo>[@<branch>]][ · PR #n]`. */
+export function formatTaskSearchLine(result: TaskSearchEntry): string {
+  const placement = placementOf(result);
   const parts: string[] = [
     `"${result.title}" (${result.id})`,
-    TASK_STATE_LABELS[result.state],
+    ...(placement ? [formatPlacement(placement)] : []),
     RUN_LABELS[result.run],
     result.relation === "none" ? "unrelated" : result.relation,
   ];
@@ -44,7 +100,7 @@ export function formatTaskSearchLine(result: TaskSearchResult): string {
 
 /** Plain readable text for every match, one per line; a hint when there are none. */
 export function formatTaskSearchText(
-  results: readonly TaskSearchResult[],
+  results: readonly TaskSearchEntry[],
   query: string,
 ): string {
   if (!results.length) {

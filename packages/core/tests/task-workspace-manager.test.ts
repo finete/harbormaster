@@ -340,7 +340,7 @@ describe.skipIf(!gitAvailable)("CoreManager git workspace wiring", () => {
       protectedPaths: [live],
     });
 
-    expect("task" in result && result.task.state).toBe("done");
+    expect("task" in result && result.task.phase).toBe("done");
     // The leftover is the app's business (audit log + orphan scan), never a
     // warning back to the user.
     expect(result).not.toHaveProperty("warning");

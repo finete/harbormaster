@@ -8,11 +8,12 @@ import type { JSX } from "react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import "dockview-react/dist/styles/dockview.css";
 import { RefreshCw, X } from "lucide-react";
-import type { TaskState } from "../../../preload/api";
+import type { TaskPhase } from "../../../preload/api";
 import { flattenBoard, useBoard, useManualRefresh } from "../core-client";
 import { modKeyLabel } from "../lib/platform";
 import { registerWorkspaceFocus } from "../lib/renderer-diagnostics";
 import { registerReviewSource } from "../lib/review-close";
+import { taskPhase } from "../lib/task-stage";
 import {
   reviewPanelId,
   type TaskUrlOpen,
@@ -101,9 +102,9 @@ export const TaskWorkspace = memo(function TaskWorkspace({
   const [cwd, setCwd] = useState<string | undefined>(undefined);
   // The task state the binding was read for (`null`: not read yet). A read
   // from before a state change is stale: right after a Done task resumes,
-  // the board says Working while `cwd` still holds the Done read (none),
+  // the board says In progress while `cwd` still holds the Done read (none),
   // and the first pane must wait for the new cycle's worktree.
-  const [cwdReadFor, setCwdReadFor] = useState<TaskState | undefined | null>(
+  const [cwdReadFor, setCwdReadFor] = useState<TaskPhase | undefined | null>(
     null,
   );
   // Read by the split-button header action and the tab-strip void-click
@@ -113,7 +114,7 @@ export const TaskWorkspace = memo(function TaskWorkspace({
   const cwdRef = useRef(cwd);
   cwdRef.current = cwd;
   const apiRef = useRef<DockviewApi | null>(null);
-  // Live task record for the header's Start/Await…/Done/Reopen actions; the same
+  // Live task record for the header's Start/Move to…/Done/Drop/Reopen actions; the same
   // live board every other view reads (see core-client.ts), so the actions'
   // enabled state always reflects the latest state/branch/repositoryId.
   const columns = useBoard();
@@ -126,8 +127,8 @@ export const TaskWorkspace = memo(function TaskWorkspace({
   );
 
   // Re-resolved whenever the task changes column: a parked backlog task
-  // has no binding yet, and `startTask` creates one as it moves to Working.
-  const taskState = task?.state;
+  // has no binding yet, and Start creates one as it moves to In progress.
+  const taskState = task ? taskPhase(task) : undefined;
   useEffect(() => {
     let cancelled = false;
     void window.harbormaster.core.getTaskWorkspace(taskId).then((binding) => {

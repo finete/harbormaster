@@ -37,14 +37,18 @@ export const DEFAULT_HARNESS_ID = "pi";
 /** Permanent, repository-backed work vs. local-only scratch work. */
 export type TaskKind = "task" | "temp_task";
 
-/** Board column a task currently sits in. */
+/**
+ * Legacy board column ids (before the phase rename, docs/language.md
+ * "Persisted state"). Kept ONLY for the load-time migration and the legacy
+ * dual-write in `access/json-task-state-access.ts`, plus the audit-log
+ * readers; every other reader uses `Task.phase` / `Task.stage`.
+ */
 export type TaskState = "backlog" | "working" | "awaiting" | "done";
 
 /**
- * Why a task sitting in the "awaiting" column is blocked. Ported from
- * pi-home's richer AwaitingContext, pruned to the board-grouping fields this
- * phase needs: no PR metadata, Slack thread state, or deployment-pipeline
- * wiring yet (those return once git/GitHub access is ported).
+ * Legacy: why a task sitting in the "awaiting" column was blocked. Replaced
+ * by `Task.stage` + `stageInputs` + `environment`; kept for the migration
+ * and the dual-write (older builds still read it).
  */
 export type AwaitingKind =
   | { kind: "review" }
@@ -52,11 +56,7 @@ export type AwaitingKind =
   | { kind: "author-response" }
   | { kind: "deploy"; stageId: string; stageLabel: string };
 
-/**
- * Identifier of a registered awaiting kind (see
- * `engines/awaiting-kinds.ts`). Kinds are data the one `toAwait` verb is
- * parameterized with — never verbs of their own.
- */
+/** Legacy awaiting kind id (the stage behavior ids reuse them). */
 export type AwaitingKindId = AwaitingKind["kind"];
 
 /**
@@ -95,9 +95,11 @@ export interface TaskPullRequest {
 }
 
 /**
- * One configured deployment-pipeline stage for a repository. A stage without
- * a hook is a manual gate: rules enter it but nothing advances past it on
- * its own. Ported from pi-home's `DeploymentStageConfig`.
+ * One configured deploy environment of a repository (staging, production;
+ * docs/language.md N3, "Environment"; formerly a deployment "stage"). An
+ * environment without a hook is a manual gate: automations enter it but
+ * nothing advances past it on its own. Ported from pi-home's
+ * `DeploymentStageConfig`.
  */
 export interface DeploymentStageConfig {
   id: string;
@@ -112,7 +114,14 @@ export interface DeploymentStageConfig {
 export interface DeploymentPipeline {
   /** Display template with `{major}`/`{minor}`/`{patch}` placeholders; stored but not yet interpreted in this phase. */
   releaseBranch?: string;
-  /** Ordered stages; a merged PR enters the first and lands (done) after the last. */
+  /** Ordered environments; a merged PR enters the first and lands (done) after the last. Config key `deployment.environments` (A13). */
+  environments: DeploymentStageConfig[];
+  /**
+   * Legacy name of `environments` (the same array): config files written
+   * before the rename say `stages`, and the other Mac may run an older
+   * build, so the loader fills both and a write keeps both for the
+   * transition. New code reads `environments`.
+   */
   stages: DeploymentStageConfig[];
 }
 
@@ -160,14 +169,6 @@ export interface CustomAgentConfig {
   reviewCommand?: string;
 }
 
-/** Ordered list of board columns; the source of truth for board layout. */
-export const TASK_STATES: readonly TaskState[] = [
-  "backlog",
-  "working",
-  "awaiting",
-  "done",
-];
-
 /**
  * One unit of work on the board. Permanent (`"task"`) and scratch
  * (`"temp_task"`) work share a shape in phase 1; pi-home's richer
@@ -178,7 +179,25 @@ export const TASK_STATES: readonly TaskState[] = [
 export interface Task {
   id: string;
   kind: TaskKind;
-  state: TaskState;
+  /**
+   * Legacy column (docs/language.md "Rename impact"). Never set on a task
+   * handed out by core: the access layer's load-time migration consumes it
+   * and its dual-write regenerates it (with `awaiting`) from `phase` /
+   * `stage` on every save, so a previous release still reads the file.
+   */
+  state?: TaskState;
+  /** The phase of `stage` (docs/language.md N4). */
+  phase: import("./stages.js").TaskPhase;
+  /** The task's type (docs/language.md C2). */
+  type: import("./stages.js").TaskTypeId;
+  /** Id of the task's stage within its type. */
+  stage: string;
+  /** Inputs given on entering the current stage (e.g. `permalink`); cleared on leaving it. */
+  stageInputs?: Record<string, string>;
+  /** Deploy environment while in a `deploy`-behavior stage; cleared on leaving it. */
+  environment?: import("./stages.js").TaskEnvironment;
+  /** How a Done task ended; set on entering Done, cleared on leaving it. */
+  outcome?: import("./stages.js").TaskOutcome;
   title: string;
   initialPrompt: string;
   /**
@@ -230,7 +249,7 @@ export interface Task {
    * sets it anymore.
    */
   pihomeIssueId?: string;
-  /** Set only while `state === "awaiting"`; cleared on any move out of it. */
+  /** Legacy (see `state`): derived from `stage` on save, consumed on load. */
   awaiting?: AwaitingKind;
   createdAt: string;
   updatedAt: string;
@@ -269,6 +288,13 @@ export interface Task {
    * creates no lineage — no nesting, no Done confirmation, no polling.
    */
   launchedFromTaskId?: string;
+  /**
+   * Set by `continueAsType` (docs/language.md C8): the task whose
+   * conversation this one continues. `sessionPath` is the source's latest
+   * session file, forked into this task's first session launch and then
+   * dropped (the fork happens once).
+   */
+  continuedFrom?: { taskId: string; sessionPath?: string };
   /** Present only for a task created by `launchTask`: its background-launch queue/run state. */
   launch?: TaskLaunch;
   /**
@@ -350,7 +376,12 @@ export interface TaskLaunch {
  */
 export interface BoardGroup {
   id: string;
-  /** Awaiting-reason heading ("Review", "Slack response", a deploy stage label); unset outside the awaiting column. */
+  /** All tasks view: the stage the group's tasks sit in (with its type). */
+  stageId?: string;
+  typeId?: string;
+  /** Short type label for the group's tag ("Dev", "Review", "Chat"). */
+  typeLabel?: string;
+  /** Heading of the group: the stage label (All tasks), or the deploy environment label (a type's deploy stage); unset when the column needs none. */
   primaryLabel?: string;
   /** Short repository name (last path segment), or "scratch" for repository-less tasks. */
   repoLabel?: string;
@@ -359,7 +390,12 @@ export interface BoardGroup {
 
 /** Manager-composed, never persisted: one board column and its grouped tasks in order. */
 export interface BoardColumn {
-  state: TaskState;
+  /** Column id: the phase (All tasks view) or the stage id (a type's view). */
+  id: string;
+  /** The phase (All tasks view) or the phase of the column's stage. */
+  phase: import("./stages.js").TaskPhase;
+  /** Set in a type's view: the stage this column shows. */
+  stageId?: string;
   title: string;
   groups: BoardGroup[];
 }
@@ -475,7 +511,7 @@ export interface PresenceRecord {
    * (`working`); `blocked` is "your move", `error` carries a warning.
    * These are the protocol's own state names: its `working` is what
    * Harbormaster calls a *running* agent (decision #19), unrelated to the
-   * Working column.
+   * In progress column.
    */
   status?: {
     state: "idle" | "working" | "blocked" | "done" | "error";
@@ -517,6 +553,8 @@ export interface GlobalConfig {
     defaultModel?: string;
     /** Agent (harness id) for new tasks (decision R8); absent = `DEFAULT_HARNESS_ID`. */
     defaultHarness?: string;
+    /** Type of the task "+ New task" opens the composer on (docs/language.md N9); absent = `DEFAULT_TASK_TYPE_ID` (`development`). */
+    defaultType?: string;
     /** Launched (background) tasks skip permission prompts (decision R7); absent = `DEFAULT_LAUNCH_BYPASS_PERMISSIONS`. */
     bypassPermissions?: boolean;
   };
@@ -636,7 +674,7 @@ export interface ReviewSupport {
 }
 
 /**
- * One Working task's worktree state from the last refresh pass
+ * One In progress task's worktree state from the last refresh pass
  * (`CoreCommands.listWorktreeStatus`). `checkedAt` is when git last
  * answered: a `git status` that timed out keeps the previous entry.
  */

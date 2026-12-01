@@ -3,6 +3,7 @@ import type { JSX } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { Task } from "../../../preload/api";
 import { reopenTaskMutation } from "../lib/task-mutations";
+import { taskPhase } from "../lib/task-stage";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 
@@ -11,7 +12,7 @@ import { Kbd } from "./ui/kbd";
  * run in: Done cleanup removed its worktree (a folder or scratch task's
  * binding is parked), or it went Done straight from Backlog and never had
  * one, so there is no agent to attach to. Resume is the header's Reopen
- * without the objective question: back to Working in a fresh worktree (or
+ * without the objective question: back to In progress in a fresh worktree (or
  * its folder / scratch directory), and the workspace's first pane picks the
  * previous conversation back up. Opening a Done task never changes its
  * state by itself.
@@ -34,7 +35,7 @@ export function ResumeEmptyState({
   }, [active]);
   // The reopen landed (the task left Done) and the workspace is waiting on
   // the new cycle's worktree before it starts the agent.
-  const starting = task.state !== "done";
+  const starting = taskPhase(task) !== "done";
   const where = task.repositoryId
     ? "a fresh branch and worktree"
     : task.folderPath
@@ -60,8 +61,8 @@ export function ResumeEmptyState({
         {task.archivedAt ? "This task is archived" : "This task is done"}
       </p>
       <p className="max-w-sm text-xs text-muted-foreground">
-        No agent runs here. Resume moves it back to Working in {where} and picks
-        up where it left off.
+        No agent runs here. Resume moves it back to In progress in {where} and
+        picks up where it left off.
       </p>
       <Button
         ref={buttonRef}

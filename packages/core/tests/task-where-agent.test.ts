@@ -339,9 +339,9 @@ describe.skipIf(!gitAvailable)("registered folders", () => {
       initialPrompt: "",
       folderPath: folder,
     });
-    expect(task.state).toBe("backlog");
+    expect(task.phase).toBe("backlog");
     expect(await f.core.commands.getTaskWorkspace(task.id)).toBeUndefined();
-    await f.core.commands.startTask(task.id);
+    await f.core.commands.moveTask(task.id, "in-progress");
     expect(await f.core.commands.getTaskWorkspace(task.id)).toMatchObject({
       worktreePath: folder,
       inPlace: true,
@@ -490,7 +490,7 @@ describe.skipIf(!gitAvailable)("createTask parent + baseRef", () => {
       baseRef: "feature",
     });
     expect(task.baseRef).toBe("feature");
-    await f.core.commands.startTask(task.id);
+    await f.core.commands.moveTask(task.id, "in-progress");
     const binding = await f.core.commands.getTaskWorkspace(task.id);
     const head = await git(["rev-parse", "HEAD"], binding?.worktreePath);
     expect(head).toBe(featureHead);

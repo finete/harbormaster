@@ -1,4 +1,4 @@
-// Integration tests: CoreManager.toAwait/toDone/refresh wired to real git
+// Integration tests: CoreManager.moveTask (stage behaviors)/toDone/refresh wired to real git
 // repository/worktree access (createCore()'s actual wiring) against real
 // temp git repos — same fixture pattern as tests/task-workspace-manager.test.ts
 // — with a fake PullRequestAccess/VersionAccess injected via CoreOptions so
@@ -256,270 +256,297 @@ async function writeConfig(
   );
 }
 
-describe.skipIf(!gitAvailable)("CoreManager toAwait: review kind", () => {
-  it("pushes the branch, opens a PR, stores task.pr, and moves the task to awaiting/review", async () => {
-    const f = await fixture();
-    const [repo] = await f.core.commands.listRepositories();
-    if (!repo) throw new Error("fixture repo not discovered");
-    const task = await f.core.commands.createTask({
-      title: "Add widget",
-      initialPrompt: "do it",
-      repositoryId: repo.id,
-      start: true,
-    });
-    await f.core.commands.moveTask(task.id, "working");
+describe.skipIf(!gitAvailable)(
+  "CoreManager moveTask: review behavior (In review)",
+  () => {
+    it("pushes the branch, opens a PR, stores task.pr, and moves the task to In review", async () => {
+      const f = await fixture();
+      const [repo] = await f.core.commands.listRepositories();
+      if (!repo) throw new Error("fixture repo not discovered");
+      const task = await f.core.commands.createTask({
+        title: "Add widget",
+        initialPrompt: "do it",
+        repositoryId: repo.id,
+        start: true,
+      });
+      await f.core.commands.moveTask(task.id, "in-progress");
 
-    f.pullRequests.ensureOpenResult = pr({ reviewRequested: false });
+      f.pullRequests.ensureOpenResult = pr({ reviewRequested: false });
 
-    const result = await f.core.commands.toAwait(task.id, "review");
+      const result = await f.core.commands.moveTask(task.id, "in-review");
 
-    expect(result.state).toBe("awaiting");
-    expect(result.awaiting).toEqual({ kind: "review" });
-    expect(result.pr).toMatchObject({ number: 7, state: "open" });
-    expect(f.pullRequests.ensureOpenCalls).toHaveLength(1);
-    expect(f.pullRequests.ensureOpenCalls[0]).toMatchObject({
-      repositoryId: repo.id,
-      branch: task.branch,
-      title: task.title,
-      baseBranch: "main",
-    });
-    expect(f.pullRequests.squashMergeCalls).toEqual([]);
+      expect(result).toMatchObject({ phase: "waiting", stage: "in-review" });
+      expect(result.environment).toBeUndefined();
+      expect(result.pr).toMatchObject({ number: 7, state: "open" });
+      expect(f.pullRequests.ensureOpenCalls).toHaveLength(1);
+      expect(f.pullRequests.ensureOpenCalls[0]).toMatchObject({
+        repositoryId: repo.id,
+        branch: task.branch,
+        title: task.title,
+        baseBranch: "main",
+      });
+      expect(f.pullRequests.squashMergeCalls).toEqual([]);
 
-    // The branch really was pushed to the fixture's own remote.
-    const remoteBranches = await git(["branch", "-r"], f.checkout);
-    expect(remoteBranches).toContain(`origin/${task.branch}`);
-  });
-
-  it("leaves the task unmoved when ensureOpen fails (the branch push already happened, but no state is corrupted)", async () => {
-    const f = await fixture();
-    const [repo] = await f.core.commands.listRepositories();
-    if (!repo) throw new Error("fixture repo not discovered");
-    const task = await f.core.commands.createTask({
-      title: "Add widget",
-      initialPrompt: "do it",
-      repositoryId: repo.id,
-      start: true,
-    });
-    await f.core.commands.moveTask(task.id, "working");
-
-    f.pullRequests.ensureOpenError = new Error("gh: network unreachable");
-
-    await expect(f.core.commands.toAwait(task.id, "review")).rejects.toThrow(
-      "network unreachable",
-    );
-
-    const reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("working");
-    expect(reloaded?.pr).toBeUndefined();
-  });
-
-  it("moves a repository-less task straight to awaiting/review: nothing to push, no PR (pi-home's scratch path)", async () => {
-    const f = await fixture();
-    const task = await f.core.commands.createTask({
-      title: "Scratch",
-      initialPrompt: "x",
-      kind: "temp_task",
-    });
-    await f.core.commands.moveTask(task.id, "working");
-    const result = await f.core.commands.toAwait(task.id, "review");
-    expect(result.state).toBe("awaiting");
-    expect(result.awaiting).toEqual({ kind: "review" });
-    expect(result.pr).toBeUndefined();
-    expect(f.pullRequests.ensureOpenCalls).toEqual([]);
-  });
-
-  it("rejects a repository-backed backlog task (no branch yet) and unknown kinds, leaving the task unmoved", async () => {
-    const f = await fixture();
-    const [repo] = await f.core.commands.listRepositories();
-    if (!repo) throw new Error("fixture repo not discovered");
-    const parked = await f.core.commands.createTask({
-      title: "Parked",
-      initialPrompt: "",
-      repositoryId: repo.id,
-    });
-    // backlog -> awaiting is not an allowed transition at all.
-    await expect(f.core.commands.toAwait(parked.id, "review")).rejects.toThrow(
-      /Cannot move a task from "backlog"/,
-    );
-    const started = await f.core.commands.startTask(parked.id);
-    await expect(
-      // biome-ignore lint/suspicious/noExplicitAny: deliberately invalid kind id.
-      f.core.commands.toAwait(started.id, "carrier-pigeon" as any),
-    ).rejects.toThrow("Unknown awaiting kind: carrier-pigeon");
-    expect((await f.core.commands.getTask(started.id))?.state).toBe("working");
-  });
-});
-
-describe.skipIf(!gitAvailable)("CoreManager toAwait: slack kind", () => {
-  it("stores the trimmed permalink without any external call; a blank permalink is omitted", async () => {
-    const f = await fixture();
-    const task = await f.core.commands.createTask({
-      title: "Ask in Slack",
-      initialPrompt: "",
-      start: true,
-    });
-    const withLink = await f.core.commands.toAwait(task.id, "slack", {
-      inputs: { permalink: "  https://acme.slack.com/archives/C1/p2  " },
-    });
-    expect(withLink.state).toBe("awaiting");
-    expect(withLink.awaiting).toEqual({
-      kind: "slack",
-      permalink: "https://acme.slack.com/archives/C1/p2",
+      // The branch really was pushed to the fixture's own remote.
+      const remoteBranches = await git(["branch", "-r"], f.checkout);
+      expect(remoteBranches).toContain(`origin/${task.branch}`);
     });
 
-    const other = await f.core.commands.createTask({
-      title: "Ask again",
-      initialPrompt: "",
-      start: true,
-    });
-    const blank = await f.core.commands.toAwait(other.id, "slack", {
-      inputs: { permalink: "   ", unrelated: "ignored" },
-    });
-    expect(blank.awaiting).toEqual({ kind: "slack" });
-    expect(f.pullRequests.ensureOpenCalls).toEqual([]);
-    expect(f.pullRequests.squashMergeCalls).toEqual([]);
-  });
-});
+    it("leaves the task unmoved when ensureOpen fails (the branch push already happened, but no state is corrupted)", async () => {
+      const f = await fixture();
+      const [repo] = await f.core.commands.listRepositories();
+      if (!repo) throw new Error("fixture repo not discovered");
+      const task = await f.core.commands.createTask({
+        title: "Add widget",
+        initialPrompt: "do it",
+        repositoryId: repo.id,
+        start: true,
+      });
+      await f.core.commands.moveTask(task.id, "in-progress");
 
-describe.skipIf(!gitAvailable)("CoreManager toAwait: deploy kind", () => {
-  async function reviewedTask(f: Fixture) {
-    const [repo] = await f.core.commands.listRepositories();
-    if (!repo) throw new Error("fixture repo not discovered");
-    const task = await f.core.commands.createTask({
-      title: "Ship widget",
-      initialPrompt: "do it",
-      repositoryId: repo.id,
-      start: true,
+      f.pullRequests.ensureOpenError = new Error("gh: network unreachable");
+
+      await expect(
+        f.core.commands.moveTask(task.id, "in-review"),
+      ).rejects.toThrow("network unreachable");
+
+      const reloaded = await f.core.commands.getTask(task.id);
+      expect(reloaded?.phase).toBe("in-progress");
+      expect(reloaded?.pr).toBeUndefined();
     });
-    f.pullRequests.ensureOpenResult = pr();
-    await f.core.commands.toAwait(task.id, "review");
-    f.pullRequests.statusByBranch.set(task.branch!, pr());
-    return { repo, task };
-  }
 
-  it("squash-merges a still-open PR, then waits at the stage-less production wait when the repository has no pipeline", async () => {
-    const f = await fixture();
-    const { repo, task } = await reviewedTask(f);
-
-    const result = await f.core.commands.toAwait(task.id, "deploy");
-
-    expect(f.pullRequests.squashMergeCalls).toEqual([
-      { repositoryId: repo.id, pullRequestNumber: 7, branch: task.branch },
-    ]);
-    expect(result.state).toBe("awaiting");
-    expect(result.awaiting).toEqual({
-      kind: "deploy",
-      stageId: "__production",
-      stageLabel: "Production deploy",
+    it("rejects a repository-backed backlog task (no branch yet) and unknown stages, leaving the task unmoved", async () => {
+      const f = await fixture();
+      const [repo] = await f.core.commands.listRepositories();
+      if (!repo) throw new Error("fixture repo not discovered");
+      const parked = await f.core.commands.createTask({
+        title: "Parked",
+        initialPrompt: "",
+        repositoryId: repo.id,
+      });
+      // backlog -> waiting is not an allowed transition at all.
+      await expect(
+        f.core.commands.moveTask(parked.id, "in-review"),
+      ).rejects.toThrow(/Cannot move a task from "backlog"/);
+      const started = await f.core.commands.moveTask(parked.id, "in-progress");
+      await expect(
+        f.core.commands.moveTask(started.id, "carrier-pigeon"),
+      ).rejects.toThrow('No stage "carrier-pigeon" in type "development"');
+      expect((await f.core.commands.getTask(started.id))?.phase).toBe(
+        "in-progress",
+      );
     });
-    expect(result.pr).toMatchObject({
-      number: 7,
-      state: "merged",
-      mergeCommit: { oid: "abcdef1234567", targetBranch: "main" },
-    });
-  });
+  },
+);
 
-  it("enters the first configured deployment stage", async () => {
-    const f = await fixture();
-    const { repo, task } = await reviewedTask(f);
-    await writeConfig(f, {
-      repositories: {
-        [repo.id]: {
-          deployment: {
-            stages: [
-              { id: "pre", label: "Preprod deploy" },
-              { id: "prod", label: "Production" },
-            ],
+describe.skipIf(!gitAvailable)(
+  "CoreManager moveTask: slack behavior (Waiting on reply)",
+  () => {
+    it("stores the trimmed permalink without any external call; a blank permalink is omitted", async () => {
+      const f = await fixture();
+      const task = await f.core.commands.createTask({
+        title: "Ask in Slack",
+        initialPrompt: "",
+        start: true,
+      });
+      const withLink = await f.core.commands.moveTask(
+        task.id,
+        "waiting-on-reply",
+        {
+          inputs: { permalink: "  https://acme.slack.com/archives/C1/p2  " },
+        },
+      );
+      expect(withLink).toMatchObject({
+        phase: "waiting",
+        stage: "waiting-on-reply",
+        stageInputs: { permalink: "https://acme.slack.com/archives/C1/p2" },
+      });
+
+      const other = await f.core.commands.createTask({
+        title: "Ask again",
+        initialPrompt: "",
+        start: true,
+      });
+      const blank = await f.core.commands.moveTask(
+        other.id,
+        "waiting-on-reply",
+        {
+          inputs: { permalink: "   ", unrelated: "ignored" },
+        },
+      );
+      expect(blank.stage).toBe("waiting-on-reply");
+      expect(blank.stageInputs).toBeUndefined();
+      expect(f.pullRequests.ensureOpenCalls).toEqual([]);
+      expect(f.pullRequests.squashMergeCalls).toEqual([]);
+    });
+  },
+);
+
+describe.skipIf(!gitAvailable)(
+  "CoreManager moveTask: deploy behavior (Deploying)",
+  () => {
+    async function reviewedTask(f: Fixture) {
+      const [repo] = await f.core.commands.listRepositories();
+      if (!repo) throw new Error("fixture repo not discovered");
+      const task = await f.core.commands.createTask({
+        title: "Ship widget",
+        initialPrompt: "do it",
+        repositoryId: repo.id,
+        start: true,
+      });
+      f.pullRequests.ensureOpenResult = pr();
+      await f.core.commands.moveTask(task.id, "in-review");
+      f.pullRequests.statusByBranch.set(task.branch!, pr());
+      return { repo, task };
+    }
+
+    it("squash-merges a still-open PR, then waits at the stage-less production wait when the repository has no pipeline", async () => {
+      const f = await fixture();
+      const { repo, task } = await reviewedTask(f);
+
+      const result = await f.core.commands.moveTask(task.id, "deploying");
+
+      expect(f.pullRequests.squashMergeCalls).toEqual([
+        { repositoryId: repo.id, pullRequestNumber: 7, branch: task.branch },
+      ]);
+      expect(result).toMatchObject({ phase: "waiting", stage: "deploying" });
+      expect(result.environment).toEqual({
+        id: "__production",
+        label: "Production deploy",
+      });
+      expect(result.pr).toMatchObject({
+        number: 7,
+        state: "merged",
+        mergeCommit: { oid: "abcdef1234567", targetBranch: "main" },
+      });
+    });
+
+    it("enters the first configured deploy environment (read from `environments`)", async () => {
+      const f = await fixture();
+      const { repo, task } = await reviewedTask(f);
+      await writeConfig(f, {
+        repositories: {
+          [repo.id]: {
+            deployment: {
+              environments: [
+                { id: "pre", label: "Preprod deploy" },
+                { id: "prod", label: "Production" },
+              ],
+            },
           },
         },
-      },
+      });
+
+      const result = await f.core.commands.moveTask(task.id, "deploying");
+
+      expect(f.pullRequests.squashMergeCalls).toHaveLength(1);
+      expect(result.environment).toEqual({
+        id: "pre",
+        label: "Preprod deploy",
+      });
+      // The next refresh keeps it there (the automations consume it as data).
+      await f.core.commands.refresh();
+      expect(
+        (await f.core.commands.getTask(task.id))?.environment,
+      ).toMatchObject({ id: "pre" });
     });
 
-    const result = await f.core.commands.toAwait(task.id, "deploy");
+    it("never merges an already-merged PR; it just enters the pipeline", async () => {
+      const f = await fixture();
+      const { task } = await reviewedTask(f);
+      f.pullRequests.statusByBranch.set(
+        task.branch!,
+        pr({
+          state: "MERGED",
+          mergeCommit: { oid: "fedcba7654321", targetBranch: "main", url: "u" },
+        }),
+      );
 
-    expect(f.pullRequests.squashMergeCalls).toHaveLength(1);
-    expect(result.awaiting).toEqual({
-      kind: "deploy",
-      stageId: "pre",
-      stageLabel: "Preprod deploy",
+      const result = await f.core.commands.moveTask(task.id, "deploying");
+
+      expect(f.pullRequests.squashMergeCalls).toEqual([]);
+      expect(result.environment).toMatchObject({ id: "__production" });
+      expect(result.pr).toMatchObject({ state: "merged" });
     });
-    // The next refresh keeps it there (the movers consume the kind as data).
-    await f.core.commands.refresh();
-    expect((await f.core.commands.getTask(task.id))?.awaiting).toMatchObject({
-      stageId: "pre",
+
+    it("rejects without a PR, or when the merge fails, leaving the task unmoved", async () => {
+      const f = await fixture();
+      const [repo] = await f.core.commands.listRepositories();
+      if (!repo) throw new Error("fixture repo not discovered");
+      const task = await f.core.commands.createTask({
+        title: "No PR",
+        initialPrompt: "",
+        repositoryId: repo.id,
+        start: true,
+      });
+      await expect(
+        f.core.commands.moveTask(task.id, "deploying"),
+      ).rejects.toThrow("Task has no pull request to merge");
+      expect((await f.core.commands.getTask(task.id))?.phase).toBe(
+        "in-progress",
+      );
+
+      const reviewed = await reviewedTask(f);
+      f.pullRequests.squashMergeError = new Error("gh: merge conflict");
+      await expect(
+        f.core.commands.moveTask(reviewed.task.id, "deploying"),
+      ).rejects.toThrow("merge conflict");
+      const reloaded = await f.core.commands.getTask(reviewed.task.id);
+      expect(reloaded).toMatchObject({ phase: "waiting", stage: "in-review" });
+      expect(reloaded?.pr?.state).toBe("open");
     });
-  });
 
-  it("never merges an already-merged PR; it just enters the pipeline", async () => {
-    const f = await fixture();
-    const { task } = await reviewedTask(f);
-    f.pullRequests.statusByBranch.set(
-      task.branch!,
-      pr({
-        state: "MERGED",
-        mergeCommit: { oid: "fedcba7654321", targetBranch: "main", url: "u" },
-      }),
-    );
+    it("refuses to re-enter the pipeline from a deployment wait (it would reset to stage 1)", async () => {
+      const f = await fixture();
+      const { task } = await reviewedTask(f);
+      await f.core.commands.moveTask(task.id, "deploying");
+      await expect(
+        f.core.commands.moveTask(task.id, "deploying"),
+      ).rejects.toThrow("already deploying");
+      await expect(
+        f.core.commands.moveTask(task.id, "in-review"),
+      ).rejects.toThrow("already merged");
+    });
+  },
+);
 
-    const result = await f.core.commands.toAwait(task.id, "deploy");
-
-    expect(f.pullRequests.squashMergeCalls).toEqual([]);
-    expect(result.awaiting).toMatchObject({ stageId: "__production" });
-    expect(result.pr).toMatchObject({ state: "merged" });
-  });
-
-  it("rejects without a PR, or when the merge fails, leaving the task unmoved", async () => {
+describe.skipIf(!gitAvailable)("CoreManager listStageOptions", () => {
+  it("lists a Development task's stages in order, with the next available stage suggested and its own stage marked current", async () => {
     const f = await fixture();
     const [repo] = await f.core.commands.listRepositories();
     if (!repo) throw new Error("fixture repo not discovered");
     const task = await f.core.commands.createTask({
-      title: "No PR",
+      title: "Ship",
       initialPrompt: "",
       repositoryId: repo.id,
       start: true,
     });
-    await expect(f.core.commands.toAwait(task.id, "deploy")).rejects.toThrow(
-      "Task has no pull request to merge",
-    );
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("working");
-
-    const reviewed = await reviewedTask(f);
-    f.pullRequests.squashMergeError = new Error("gh: merge conflict");
-    await expect(
-      f.core.commands.toAwait(reviewed.task.id, "deploy"),
-    ).rejects.toThrow("merge conflict");
-    const reloaded = await f.core.commands.getTask(reviewed.task.id);
-    expect(reloaded?.awaiting).toEqual({ kind: "review" });
-    expect(reloaded?.pr?.state).toBe("open");
-  });
-
-  it("refuses to re-enter the pipeline from a deployment wait (it would reset to stage 1)", async () => {
-    const f = await fixture();
-    const { task } = await reviewedTask(f);
-    await f.core.commands.toAwait(task.id, "deploy");
-    await expect(f.core.commands.toAwait(task.id, "deploy")).rejects.toThrow(
-      "already awaiting deployment",
-    );
-    await expect(f.core.commands.toAwait(task.id, "review")).rejects.toThrow(
-      "already merged",
-    );
-  });
-});
-
-describe.skipIf(!gitAvailable)("CoreManager listAwaitingKinds", () => {
-  it("lists the built-in kinds in picker order with review first; no task = all available, no notices", async () => {
-    const f = await fixture();
-    const kinds = await f.core.commands.listAwaitingKinds();
-    expect(kinds.map((kind) => kind.id)).toEqual([
-      "review",
-      "slack",
-      "deploy",
-      "author-response",
+    const options = await f.core.commands.listStageOptions(task.id);
+    expect(options.map((option) => option.stageId)).toEqual([
+      "backlog",
+      "in-progress",
+      "in-review",
+      "waiting-on-reply",
+      "approved",
+      "deploying",
+      "done",
     ]);
-    expect(kinds.every((kind) => kind.available && !kind.notice)).toBe(true);
-    expect(kinds[1]?.fields).toEqual([
-      expect.objectContaining({ id: "permalink", optional: true }),
-    ]);
+    expect(options.find((option) => option.suggested)?.stageId).toBe(
+      "in-review",
+    );
+    expect(options.find((option) => option.current)?.stageId).toBe(
+      "in-progress",
+    );
+    expect(
+      options.find((option) => option.stageId === "waiting-on-reply")?.fields,
+    ).toEqual([expect.objectContaining({ id: "permalink", optional: true })]);
+    // Done is its own verb (`toDone`), never a `moveTask` target.
+    expect(options.find((option) => option.stageId === "done")).toMatchObject({
+      available: false,
+    });
+    expect(
+      options.find((option) => option.stageId === "backlog"),
+    ).toMatchObject({ available: true });
   });
 
   it("resolves availability and the side-effect notice for a task", async () => {
@@ -531,14 +558,14 @@ describe.skipIf(!gitAvailable)("CoreManager listAwaitingKinds", () => {
       initialPrompt: "",
       start: true,
     });
-    const scratchKinds = await f.core.commands.listAwaitingKinds(scratch.id);
-    expect(scratchKinds.find((k) => k.id === "review")).toMatchObject({
-      available: true,
-    });
-    expect(scratchKinds.find((k) => k.id === "review")?.notice).toBeUndefined();
-    expect(scratchKinds.find((k) => k.id === "deploy")).toMatchObject({
-      available: false,
-    });
+    // A scratch task is a Chat: no review or deploy stage to offer.
+    const scratchOptions = await f.core.commands.listStageOptions(scratch.id);
+    expect(scratchOptions.map((option) => option.stageId)).toEqual([
+      "backlog",
+      "in-progress",
+      "waiting-on-reply",
+      "done",
+    ]);
 
     const task = await f.core.commands.createTask({
       title: "Ship",
@@ -547,7 +574,7 @@ describe.skipIf(!gitAvailable)("CoreManager listAwaitingKinds", () => {
       start: true,
     });
     f.pullRequests.ensureOpenResult = pr({ number: 12 });
-    await f.core.commands.toAwait(task.id, "review");
+    await f.core.commands.moveTask(task.id, "in-review");
     await writeConfig(f, {
       repositories: {
         [repo.id]: {
@@ -555,15 +582,35 @@ describe.skipIf(!gitAvailable)("CoreManager listAwaitingKinds", () => {
         },
       },
     });
-    const kinds = await f.core.commands.listAwaitingKinds(task.id);
-    expect(kinds.find((k) => k.id === "review")?.notice).toContain(
-      `Pushes ${task.branch}`,
+    const options = await f.core.commands.listStageOptions(task.id);
+    const byId = Object.fromEntries(
+      options.map((option) => [option.stageId, option]),
     );
-    expect(kinds.find((k) => k.id === "deploy")).toMatchObject({
+    expect(byId["in-review"]).toMatchObject({ current: true, available: true });
+    expect(byId["in-review"]?.notice).toContain(`Pushes ${task.branch}`);
+    // Config read through the legacy `stages` key still names the environment.
+    expect(byId.deploying).toMatchObject({
       available: true,
       notice:
-        "Squash-merges PR #12 and enters the deployment pipeline (first stage: Preprod deploy)",
+        "Squash-merges PR #12 and enters the deployment pipeline (first environment: Preprod deploy)",
     });
+    // The task waits in review: In progress is the way back.
+    expect(byId["in-progress"]).toMatchObject({ available: true });
+  });
+
+  it("marks stages unreachable from the backlog (Start goes to In progress) and offers Start as the suggestion", async () => {
+    const f = await fixture();
+    const parked = await f.core.commands.createTask({
+      title: "Later",
+      initialPrompt: "",
+    });
+    const options = await f.core.commands.listStageOptions(parked.id);
+    expect(options.find((option) => option.suggested)?.stageId).toBe(
+      "in-progress",
+    );
+    expect(
+      options.find((option) => option.stageId === "waiting-on-reply"),
+    ).toMatchObject({ available: false });
   });
 });
 
@@ -596,7 +643,7 @@ describe.skipIf(!gitAvailable)("CoreManager toDone", () => {
       ],
     });
     // Not moved, nothing removed (a cancelled dialog = this state).
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("working");
+    expect((await f.core.commands.getTask(task.id))?.phase).toBe("in-progress");
     expect(
       (await f.core.commands.getTaskWorkspace(task.id))?.worktreePath,
     ).toBe(worktree);
@@ -611,7 +658,9 @@ describe.skipIf(!gitAvailable)("CoreManager toDone", () => {
     expect(isToDoneConfirmation(result)).toBe(false);
     expect(result).toMatchObject({
       task: {
-        state: "done",
+        phase: "done",
+        stage: "done",
+        outcome: "completed",
         cleanup: { mode: "forced", attempts: 1, deleteBranch: true },
       },
     });
@@ -654,7 +703,7 @@ describe.skipIf(!gitAvailable)("CoreManager toDone", () => {
       ],
     });
     // Untouched after the question.
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("working");
+    expect((await f.core.commands.getTask(task.id))?.phase).toBe("in-progress");
     expect(await git(["status", "--porcelain"], worktree)).toContain(
       "scratch.txt",
     );
@@ -663,7 +712,7 @@ describe.skipIf(!gitAvailable)("CoreManager toDone", () => {
       force: { confirmed: true },
     });
 
-    expect(result).toMatchObject({ task: { state: "done" } });
+    expect(result).toMatchObject({ task: { phase: "done" } });
     expect(result).not.toHaveProperty("warning");
     expect(
       (await f.core.commands.getTaskWorkspace(task.id))?.worktreePath,
@@ -701,7 +750,7 @@ describe.skipIf(!gitAvailable)("CoreManager toDone", () => {
       force: { confirmed: true },
       protectedPaths: [],
     });
-    expect(result).toMatchObject({ task: { state: "done" } });
+    expect(result).toMatchObject({ task: { phase: "done" } });
     expect(result).not.toHaveProperty("warning");
     expect(
       (await f.core.commands.getTaskWorkspace(task.id))?.worktreePath,
@@ -727,7 +776,7 @@ describe.skipIf(!gitAvailable)("CoreManager toDone", () => {
       protectedPaths: [worktree],
     });
     expect(result).toMatchObject({
-      task: { state: "done", cleanup: { mode: "forced", attempts: 0 } },
+      task: { phase: "done", cleanup: { mode: "forced", attempts: 0 } },
     });
     expect(result).not.toHaveProperty("warning");
     expect(
@@ -760,7 +809,7 @@ describe.skipIf(!gitAvailable)("CoreManager toDone", () => {
       repositoryId: repo.id,
       start: true,
     });
-    await f.core.commands.moveTask(task.id, "working");
+    await f.core.commands.moveTask(task.id, "in-progress");
     const binding = await f.core.commands.getTaskWorkspace(task.id);
     // A commit unique to the task branch, never merged into local main —
     // GitHub says merged (remotely), but the safe local delete must refuse.
@@ -780,7 +829,7 @@ describe.skipIf(!gitAvailable)("CoreManager toDone", () => {
     });
 
     if (isToDoneConfirmation(result)) throw new Error("unexpected question");
-    expect(result.task.state).toBe("done");
+    expect(result.task.phase).toBe("done");
     expect(result.warning).toBeUndefined();
     // The worktree itself was removed cleanly (it had no uncommitted changes).
     expect(
@@ -793,7 +842,7 @@ describe.skipIf(!gitAvailable)("CoreManager toDone", () => {
 });
 
 describe.skipIf(!gitAvailable)("CoreManager refresh", () => {
-  it("updates task.pr and moves working tasks into awaiting/review on a requested review", async () => {
+  it("updates task.pr and moves In progress tasks into In review on a requested review", async () => {
     const f = await fixture();
     const [repo] = await f.core.commands.listRepositories();
     if (!repo) throw new Error("fixture repo not discovered");
@@ -803,7 +852,7 @@ describe.skipIf(!gitAvailable)("CoreManager refresh", () => {
       repositoryId: repo.id,
       start: true,
     });
-    await f.core.commands.moveTask(task.id, "working");
+    await f.core.commands.moveTask(task.id, "in-progress");
     f.pullRequests.statusByBranch.set(
       task.branch!,
       pr({ reviewRequested: true }),
@@ -813,8 +862,7 @@ describe.skipIf(!gitAvailable)("CoreManager refresh", () => {
 
     expect(warnings).toEqual([]);
     const reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("awaiting");
-    expect(reloaded?.awaiting).toEqual({ kind: "review" });
+    expect(reloaded).toMatchObject({ phase: "waiting", stage: "in-review" });
     expect(reloaded?.pr).toMatchObject({ number: 7, reviewRequested: true });
   });
 
@@ -829,7 +877,7 @@ describe.skipIf(!gitAvailable)("CoreManager refresh", () => {
       repositoryId: repo.id,
       start: true,
     });
-    await f.core.commands.moveTask(task.id, "working");
+    await f.core.commands.moveTask(task.id, "in-progress");
     f.pullRequests.statusByBranch.set(
       task.branch!,
       pr({ reviewRequested: true }),
@@ -838,7 +886,7 @@ describe.skipIf(!gitAvailable)("CoreManager refresh", () => {
     await f.core.commands.refresh();
 
     const reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("working");
+    expect(reloaded?.phase).toBe("in-progress");
     expect(reloaded?.pr).toMatchObject({ reviewRequested: true });
   });
 
@@ -852,7 +900,7 @@ describe.skipIf(!gitAvailable)("CoreManager refresh", () => {
       repositoryId: repo.id,
       start: true,
     });
-    await f.core.commands.moveTask(broken.id, "working");
+    await f.core.commands.moveTask(broken.id, "in-progress");
     const healthy = await f.core.commands.createTask({
       title: "Healthy",
       initialPrompt: "y",
@@ -860,7 +908,7 @@ describe.skipIf(!gitAvailable)("CoreManager refresh", () => {
       start: true,
       branch: "healthy-branch",
     });
-    await f.core.commands.moveTask(healthy.id, "working");
+    await f.core.commands.moveTask(healthy.id, "in-progress");
 
     f.pullRequests.statusErrorByBranch.set(
       broken.branch!,
@@ -875,10 +923,10 @@ describe.skipIf(!gitAvailable)("CoreManager refresh", () => {
 
     expect(warnings).toEqual([expect.stringContaining("rate limited")]);
     const reloadedBroken = await f.core.commands.getTask(broken.id);
-    expect(reloadedBroken?.state).toBe("working");
+    expect(reloadedBroken?.phase).toBe("in-progress");
     expect(reloadedBroken?.pr).toBeUndefined();
     const reloadedHealthy = await f.core.commands.getTask(healthy.id);
-    expect(reloadedHealthy?.state).toBe("awaiting");
+    expect(reloadedHealthy?.phase).toBe("waiting");
   });
 
   it("advances a deployment pipeline exactly one stage per refresh() call", async () => {
@@ -913,7 +961,7 @@ describe.skipIf(!gitAvailable)("CoreManager refresh", () => {
       repositoryId: repo.id,
       start: true,
     });
-    await f.core.commands.moveTask(task.id, "working");
+    await f.core.commands.moveTask(task.id, "in-progress");
 
     const mergeCommit = { oid: "abcdef0123456", targetBranch: "main" };
     f.pullRequests.statusByBranch.set(
@@ -937,33 +985,27 @@ describe.skipIf(!gitAvailable)("CoreManager refresh", () => {
 
     await f.core.commands.refresh();
     let reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("awaiting");
-    expect(reloaded?.awaiting).toEqual({
-      kind: "deploy",
-      stageId: "pre",
-      stageLabel: "Preprod",
-    });
+    expect(reloaded).toMatchObject({ phase: "waiting", stage: "deploying" });
+    expect(reloaded?.environment).toEqual({ id: "pre", label: "Preprod" });
 
     await f.core.commands.refresh();
     reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.awaiting).toEqual({
-      kind: "deploy",
-      stageId: "prod",
-      stageLabel: "Production",
+    expect(reloaded?.environment).toEqual({
+      id: "prod",
+      label: "Production",
     });
 
     // Still stuck at "prod" until the prod deploy actually happens.
     await f.core.commands.refresh();
     reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.awaiting).toEqual({
-      kind: "deploy",
-      stageId: "prod",
-      stageLabel: "Production",
+    expect(reloaded?.environment).toEqual({
+      id: "prod",
+      label: "Production",
     });
 
     f.pullRequests.containsCommitResult = () => true;
     await f.core.commands.refresh();
     reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("done");
+    expect(reloaded?.phase).toBe("done");
   });
 });

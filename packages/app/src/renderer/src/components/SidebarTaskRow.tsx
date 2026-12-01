@@ -9,7 +9,7 @@ import type {
 } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { Task } from "../../../preload/api";
-import { useMessagingStates } from "../core-client";
+import { useMessagingStates, useTaskTypes } from "../core-client";
 import { taskAgentLabel } from "../lib/task-agent";
 import { lineageIndentPx } from "../lib/task-lineage";
 import {
@@ -38,7 +38,7 @@ import { RunningSpinner } from "./ui/running-spinner";
 
 /**
  * Bordered chip tones from the design system's status tokens only: neutral
- * grey ramp for backlog/working, needs-you amber for awaiting (blocked), ok mint
+ * grey ramp for backlog/in progress, needs-you amber for waiting (blocked), ok mint
  * for done ("done, wants a look").
  */
 const NEUTRAL_CHIP = "border-border bg-muted text-muted-foreground";
@@ -50,8 +50,8 @@ const ERROR_CHIP =
 
 const STATE_CHIP_CLASS: Record<StateTone, string> = {
   backlog: NEUTRAL_CHIP,
-  working: "border-border bg-muted text-foreground",
-  awaiting: NEEDS_YOU_CHIP,
+  "in-progress": "border-border bg-muted text-foreground",
+  waiting: NEEDS_YOU_CHIP,
   done: OK_CHIP,
 };
 
@@ -300,7 +300,8 @@ export function SidebarTaskRow({
   /** Rendered inside the portaled DragOverlay: no testid collision with the in-flow row, no ref. */
   overlay?: boolean;
 }): JSX.Element {
-  const { task, state, presence } = row;
+  const { task, phase, presence } = row;
+  const types = useTaskTypes();
   const time = relativeTime(activityTimestamp(row), now);
   // Task messaging chips; "waiting on parent" (while its deadline has not
   // passed on this clock) replaces the amber "your move" with a neutral state.
@@ -506,10 +507,11 @@ export function SidebarTaskRow({
           <RepoChip task={task} testId="sidebar-row-repo-chip" />
           <span
             data-testid="state-chip"
-            data-state={state}
-            className={cn(CHIP_BASE, STATE_CHIP_CLASS[state])}
+            data-state={phase}
+            {...(task.stage ? { "data-stage": task.stage } : {})}
+            className={cn(CHIP_BASE, STATE_CHIP_CLASS[phase])}
           >
-            {stateChipLabel(task, state)}
+            {stateChipLabel(task, phase, types)}
           </span>
           <PrChip task={task} />
           {waiting && (

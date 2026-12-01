@@ -48,7 +48,8 @@ export function runtimeTargets(state: DiagnosticsState | undefined): {
   const seen = new Set<string>();
   for (const entry of state?.tasks ?? []) {
     const taskId = String(entry.task.id ?? "");
-    const taskState = entry.task.state;
+    // `phase` (current); `state` only on a record written before the rename.
+    const taskPhase = entry.task.phase ?? entry.task.state;
     const presence = entry.presence as
       | { live?: boolean; record?: { pid?: number; sessionPath?: string } }
       | undefined;
@@ -64,7 +65,11 @@ export function runtimeTargets(state: DiagnosticsState | undefined): {
         ...(record.sessionPath ? { sessionPath: record.sessionPath } : {}),
       });
     }
-    const open = taskState === "working" || taskState === "awaiting";
+    const open =
+      taskPhase === "in-progress" ||
+      taskPhase === "waiting" ||
+      taskPhase === "working" ||
+      taskPhase === "awaiting";
     const path =
       (live ? record?.sessionPath : undefined) ??
       (typeof entry.binding?.sessionPath === "string"

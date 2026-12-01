@@ -5,7 +5,7 @@
 // default agent is Claude Code (a fake `claude --version`); the code
 // review step (its own screen, no longer on the agent step) shows the
 // Plannotator settings for the chosen agent; the GitHub screen shows the account from a stubbed `gh auth status` and leaves the
-// source on with the default rules written; the import step brings in one
+// source on with the default automations written; the import step brings in one
 // recorded Pi session, so Start lands on the board with it highlighted and
 // listed on the rail as not started (an import-less Start opens the New task
 // composer on the picked repository instead), and the first task is created
@@ -291,7 +291,7 @@ test("fresh state dir: the six-screen wizard sets everything up, Start opens the
     await window.getByTestId("onboarding-next").click();
     await expect(wizard).toHaveAttribute("data-step", "github");
 
-    // Screen 4: the gh account; GitHub stays on and the default rules exist.
+    // Screen 4: the gh account; GitHub stays on and the default automations exist.
     await expect(window.getByTestId("onboarding-gh-account")).toContainText(
       "octo-e2e",
     );
@@ -301,7 +301,9 @@ test("fresh state dir: the six-screen wizard sets everything up, Start opens the
     await window.getByTestId("onboarding-next").click();
     await expect(wizard).toHaveAttribute("data-step", "import");
     expect(readConfig().sources?.github?.enabled).toBe(true);
-    expect(existsSync(path.join(stateDir, "rules", "rules.yaml"))).toBe(true);
+    expect(existsSync(path.join(stateDir, "automations", "general.yaml"))).toBe(
+      true,
+    );
 
     // Import step ("Bring in your recent work?"): the recorded Pi session is
     // listed and pre-ticked; the primary button imports it, Skip is there.
@@ -320,10 +322,10 @@ test("fresh state dir: the six-screen wizard sets everything up, Start opens the
 
     // Screen 5 → Start (after an import: the board, see below).
     await expect(window.getByTestId("onboarding-concepts")).toContainText(
-      "rules.yaml",
+      "general.yaml",
     );
-    await expect(window.getByTestId("onboarding-write-rule")).toHaveText(
-      "Write your first rule with your agent",
+    await expect(window.getByTestId("onboarding-write-automation")).toHaveText(
+      "Write your first automation with your agent",
     );
     await expect(window.getByTestId("onboarding-start")).toContainText(
       "Start Harbormaster",

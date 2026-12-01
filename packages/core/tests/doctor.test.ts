@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LocalEnvironmentProbeAccess } from "../src/access/local-environment-probe-access.js";
+import type { AutomationFile } from "../src/contracts/automations.js";
 import {
   type DoctorReport,
   type EnvironmentProbeAccess,
@@ -24,7 +25,6 @@ import {
   type RemoteProbe,
 } from "../src/contracts/doctor.js";
 import type { ProbeOutcome } from "../src/contracts/onboarding.js";
-import type { RuleFile } from "../src/contracts/rules.js";
 import { agentVersionFloor } from "../src/engines/agent-version.js";
 import {
   agentCheck,
@@ -371,23 +371,25 @@ describe("state checks", () => {
     });
   });
 
-  it("rules: problems warn (without repeating the file name); counts otherwise", () => {
-    const file = (problems: string[], rules = 0): RuleFile =>
+  it("automations: problems warn (without repeating the file name); counts otherwise", () => {
+    const file = (problems: string[], automations = 0): AutomationFile =>
       ({
-        file: "rules.yaml",
-        path: "/s/rules/rules.yaml",
-        rules: Array.from({ length: rules }, () => ({})),
+        file: "general.yaml",
+        path: "/s/automations/general.yaml",
+        automations: Array.from({ length: automations }, () => ({})),
         problems,
-      }) as unknown as RuleFile;
+      }) as unknown as AutomationFile;
     expect(rulesCheck({ files: [file([], 2)] })).toMatchObject({
       status: "ok",
-      summary: "2 rules in 1 file",
+      summary: "2 automations in 1 file",
     });
     const broken = rulesCheck({
-      files: [file(["rules.yaml: bad"]), file(["line 3: worse"])],
+      files: [file(["general.yaml: bad"]), file(["line 3: worse"])],
     });
     expect(broken.status).toBe("warn");
-    expect(broken.detail).toBe("rules.yaml: bad\nrules.yaml: line 3: worse");
+    expect(broken.detail).toBe(
+      "general.yaml: bad\ngeneral.yaml: line 3: worse",
+    );
     expect(rulesCheck({ error: "EACCES" }).status).toBe("fail");
   });
 });
@@ -588,21 +590,21 @@ describe("selectRemoteProbes", () => {
   const repos = ["a", "b", "c", "d", "e", "f", "g"].map((id) => ({ id }));
   const task = (
     repositoryId: string | undefined,
-    state: string,
+    phase: string,
     updatedAt: string,
-  ) => ({ repositoryId, state, updatedAt });
+  ) => ({ repositoryId, phase, updatedAt });
 
   it("active-task repositories, newest task first, capped at 5", () => {
     const scope = selectRemoteProbes(repos, [
-      task("a", "working", "2026-01-01T00:00:01Z"),
-      task("b", "awaiting", "2026-01-01T00:00:07Z"),
-      task("c", "working", "2026-01-01T00:00:03Z"),
-      task("b", "working", "2026-01-01T00:00:02Z"),
-      task("d", "working", "2026-01-01T00:00:04Z"),
-      task("e", "awaiting", "2026-01-01T00:00:05Z"),
-      task("f", "working", "2026-01-01T00:00:06Z"),
+      task("a", "in-progress", "2026-01-01T00:00:01Z"),
+      task("b", "waiting", "2026-01-01T00:00:07Z"),
+      task("c", "in-progress", "2026-01-01T00:00:03Z"),
+      task("b", "in-progress", "2026-01-01T00:00:02Z"),
+      task("d", "in-progress", "2026-01-01T00:00:04Z"),
+      task("e", "waiting", "2026-01-01T00:00:05Z"),
+      task("f", "in-progress", "2026-01-01T00:00:06Z"),
       task("g", "done", "2026-01-01T00:00:09Z"),
-      task("zz", "working", "2026-01-01T00:00:09Z"),
+      task("zz", "in-progress", "2026-01-01T00:00:09Z"),
     ]);
     expect(scope.probe.map((repo) => repo.id)).toEqual([
       "b",
@@ -838,14 +840,17 @@ describe("doctor command", () => {
     const root = await tempDir();
     const stateDir = join(root, "state");
     const codeRoot = join(root, "Code");
-    await mkdir(join(stateDir, "rules"), { recursive: true });
+    await mkdir(join(stateDir, "automations"), { recursive: true });
     await mkdir(codeRoot);
     await writeFile(
       join(stateDir, "config.json"),
       JSON.stringify({ codeRoot, branchPrefix: "" }),
     );
     await writeFile(join(stateDir, "tasks.json"), "{ not json");
-    await writeFile(join(stateDir, "rules", "rules.yaml"), "rules: [oops");
+    await writeFile(
+      join(stateDir, "automations", "general.yaml"),
+      "automations: [oops",
+    );
     const before = (await readdir(stateDir)).sort();
     const core = createCore({
       stateDir,
@@ -870,7 +875,9 @@ describe("doctor command", () => {
     expect(byId.get("path.loginShell")?.status).toBe("skip");
     // Read-only: no managed rules guide, no default files, nothing new.
     expect((await readdir(stateDir)).sort()).toEqual(before);
-    expect(await readdir(join(stateDir, "rules"))).toEqual(["rules.yaml"]);
+    expect(await readdir(join(stateDir, "automations"))).toEqual([
+      "general.yaml",
+    ]);
   });
 
   it("a probe that throws or hangs becomes skip, never a rejection", async () => {
@@ -955,10 +962,10 @@ describe("doctor runtime: repos.remote scope and network probes", () => {
     remoteUrl: `https://${host}/acme/${name}.git`,
     checkouts: [],
   });
-  const task = (repositoryId: string, state: string, updatedAt: string) => ({
+  const task = (repositoryId: string, phase: string, updatedAt: string) => ({
     id: `t-${repositoryId}-${updatedAt}`,
     repositoryId,
-    state,
+    phase,
     updatedAt,
   });
 
@@ -1020,7 +1027,7 @@ describe("doctor runtime: repos.remote scope and network probes", () => {
     const report = await runtime({
       repositories: [repo("alpha"), repo("beta"), repo("gamma")],
       tasks: [
-        task("github.com/acme/beta", "working", "2026-01-01T00:00:02Z"),
+        task("github.com/acme/beta", "in-progress", "2026-01-01T00:00:02Z"),
         task("github.com/acme/gamma", "done", "2026-01-01T00:00:09Z"),
       ],
       probes: {
@@ -1099,8 +1106,8 @@ describe("doctor runtime: repos.remote scope and network probes", () => {
     const report = await runtime({
       repositories: [repo("alpha"), repo("own", "git.example.com")],
       tasks: [
-        task("github.com/acme/alpha", "working", "2026-01-01T00:00:01Z"),
-        task("git.example.com/acme/own", "awaiting", "2026-01-01T00:00:02Z"),
+        task("github.com/acme/alpha", "in-progress", "2026-01-01T00:00:01Z"),
+        task("git.example.com/acme/own", "waiting", "2026-01-01T00:00:02Z"),
       ],
       probes: {
         githubAuthStatus: async () => timedOut,
@@ -1129,8 +1136,8 @@ describe("doctor runtime: repos.remote scope and network probes", () => {
     const report = await runtime({
       repositories: [repo("slow"), repo("gone")],
       tasks: [
-        task("github.com/acme/slow", "working", "2026-01-01T00:00:01Z"),
-        task("github.com/acme/gone", "working", "2026-01-01T00:00:02Z"),
+        task("github.com/acme/slow", "in-progress", "2026-01-01T00:00:01Z"),
+        task("github.com/acme/gone", "in-progress", "2026-01-01T00:00:02Z"),
       ],
       probes: {
         remoteReachable: async (root) =>

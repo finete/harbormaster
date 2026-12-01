@@ -15,6 +15,7 @@ import { JsonConfigAccess } from "../src/access/json-config-access.js";
 import { JsonTaskStateAccess } from "../src/access/json-task-state-access.js";
 import { JsonWorkspaceBindingAccess } from "../src/access/json-workspace-binding-access.js";
 import { LocalLaunchFilesAccess } from "../src/access/launch-files-access.js";
+import type { AuditEntry } from "../src/contracts/automations.js";
 import { isToDoneConfirmation } from "../src/contracts/commands.js";
 import type {
   CommitLogEntry,
@@ -23,7 +24,6 @@ import type {
   VersionAccess,
 } from "../src/contracts/github.js";
 import type { Task } from "../src/contracts/model.js";
-import type { AuditEntry } from "../src/contracts/rules.js";
 import type {
   GitRepositoryAccess,
   GitWorktreeAccess,
@@ -33,6 +33,7 @@ import { cleanupNeedsAttention } from "../src/engines/cleanup.js";
 import { CoreManager } from "../src/manager/core-manager.js";
 import { UuidGenerator } from "../src/utilities/defaults.js";
 import { CoreEventBus } from "../src/utilities/event-bus.js";
+import { inertAutomationsFiles } from "./fixtures/automations-files.js";
 
 const REPO: RepositoryInfo = {
   id: "github.com/acme/repo",
@@ -131,8 +132,8 @@ async function harness(
     pullRequests: new NoPullRequests(),
     versions: new NoVersions(),
     rules: {
-      // refresh() writes the managed rules guide on every start.
-      files: { writeManaged: async () => {} } as never,
+      // refresh() syncs the automations folder on every start.
+      files: inertAutomationsFiles(),
       state: {} as never,
       audit: {
         append: async (entries) => {
@@ -146,7 +147,9 @@ async function harness(
   const task: Task = {
     id: "task-1",
     kind: "task",
-    state: "working",
+    phase: "in-progress",
+    stage: "in-progress",
+    type: "development",
     title: "Feature",
     initialPrompt: "",
     repositoryId: REPO.id,
@@ -190,6 +193,7 @@ async function harness(
     ).filter(Boolean).length;
   return {
     manager,
+    tasks,
     worktrees,
     bindings,
     audit,
@@ -225,7 +229,7 @@ describe("confirmed Done: forced cleanup", () => {
       closesPane: true,
     });
     expect(f.worktrees.removeWorktree).not.toHaveBeenCalled();
-    expect((await f.reload()).state).toBe("working");
+    expect((await f.reload()).phase).toBe("in-progress");
   });
 
   it("removes with force, parks the binding, deletes the branch and records completion", async () => {
@@ -271,7 +275,7 @@ describe("confirmed Done: forced cleanup", () => {
     });
     const result = await confirmDone(f.manager, f.task.id);
     if (isToDoneConfirmation(result)) throw new Error("unexpected question");
-    expect(result.task.state).toBe("done");
+    expect(result.task.phase).toBe("done");
     expect(result).not.toHaveProperty("warning");
     expect(result.task.cleanup).toMatchObject({
       mode: "forced",
@@ -419,7 +423,7 @@ describe("confirmed Done: forced cleanup", () => {
       throw new Error("Device or resource busy");
     });
     await confirmDone(f.manager, f.task.id);
-    const moved = await f.manager.moveTask(f.task.id, "working");
+    const moved = await f.manager.moveTask(f.task.id, "in-progress");
     expect(moved.cleanup).toBeUndefined();
     f.at(minutes(600));
     await f.manager.refresh();
@@ -442,7 +446,7 @@ describe("archiveTask", () => {
     if (isToDoneConfirmation(result)) throw new Error("unexpected question");
     const stamp = new Date(START.getTime() + minutes(5)).toISOString();
     expect(result.task).toMatchObject({
-      state: "done",
+      phase: "done",
       completedAt: stamp,
       archivedAt: stamp,
     });
@@ -454,7 +458,7 @@ describe("archiveTask", () => {
     );
     // Never published as a visible (unarchived) Done card on its way off.
     expect(
-      f.published.filter((task) => task.state === "done" && !task.archivedAt),
+      f.published.filter((task) => task.phase === "done" && !task.archivedAt),
     ).toEqual([]);
     expect((await f.reload()).archivedAt).toBe(stamp);
   });
@@ -483,7 +487,7 @@ describe("archiveTask", () => {
     if (isToDoneConfirmation(again)) throw new Error("unexpected question");
     expect(again.task.archivedAt).toBe(stamp);
 
-    const reopened = await f.manager.moveTask(f.task.id, "working");
+    const reopened = await f.manager.moveTask(f.task.id, "in-progress");
     expect(reopened.archivedAt).toBeUndefined();
   });
 });
@@ -496,13 +500,13 @@ describe("startedAt", () => {
     expect((await f.reload()).startedAt).toBeUndefined();
 
     f.at(minutes(10));
-    const started = await f.manager.moveTask(f.task.id, "working");
+    const started = await f.manager.moveTask(f.task.id, "in-progress");
     const stamp = new Date(START.getTime() + minutes(10)).toISOString();
     expect(started.startedAt).toBe(stamp);
 
     f.at(minutes(20));
     await f.manager.moveTask(f.task.id, "backlog");
-    const restarted = await f.manager.moveTask(f.task.id, "working");
+    const restarted = await f.manager.moveTask(f.task.id, "in-progress");
     expect(restarted.startedAt).toBe(stamp);
   });
 
@@ -511,12 +515,19 @@ describe("startedAt", () => {
     async (verb) => {
       const f = await harness(async () => {});
       await f.manager.moveTask(f.task.id, "backlog");
-      await f.manager.moveTask(f.task.id, "done");
+      // A parked idea is discarded to Done with its worktree still in
+      // place (no cleanup question): straight through the store.
+      await f.tasks.patchTask(f.task.id, (task) => ({
+        ...task,
+        phase: "done",
+        stage: "done",
+        outcome: "completed",
+      }));
       expect((await f.reload()).startedAt).toBeUndefined();
 
       f.at(minutes(10));
       if (verb === "moveTask") {
-        await f.manager.moveTask(f.task.id, "working");
+        await f.manager.moveTask(f.task.id, "in-progress");
       } else {
         // Reopen into the still-present worktree (no new cycle to provision).
         Object.assign(f.worktrees, {

@@ -8,11 +8,17 @@
 // plain data shapes cross the bridge.
 import type {
   AddonInfo,
+  AuditActionEntry,
   AuditEntry,
-  AwaitingKindId,
-  AwaitingKindOption,
+  Automation,
+  AutomationsCheckInput,
+  AutomationsCheckResult,
+  AutomationsListing,
   BoardChangedPayload,
   BoardColumn,
+  BoardView,
+  ChangeTaskTypeOptions,
+  ChangeTaskTypeRefusal,
   CodeRootScan,
   ConfigChangedPayload,
   CreateTaskActionInput,
@@ -35,7 +41,6 @@ import type {
   ListInboxOptions,
   ListSlashCommandsInput,
   MessageMode,
-  MoveTaskOptions,
   OnboardingState,
   OrphanWorktreeReport,
   PresenceRecord,
@@ -47,23 +52,23 @@ import type {
   ResolveInboxItemOptions,
   ResolveInboxItemResult,
   ReviewSupport,
-  RulesCheckInput,
-  RulesCheckResult,
-  RulesListing,
   SetDefaultAgentInput,
   SettingsPatch,
   SettingsSnapshot,
   SlashCommandCatalog,
+  StageMoveOptions,
+  StageOption,
   Task,
   TaskMessage,
   TaskMessagingState,
-  TaskState,
+  TaskOutcome,
+  TaskTypeDefinition,
+  TaskTypeId,
   TaskUrlOpenedPayload,
   TaskUsage,
   TaskUsageQuery,
   TaskUsageRow,
   TaskWorkspace,
-  ToAwaitOptions,
   ToDoneResult,
   UndoImportResult,
   UpdateTaskInput,
@@ -83,14 +88,20 @@ export type {
   AuditEntry,
   AuditEventEntry,
   AuditWarningEntry,
-  AwaitingKind,
-  AwaitingKindField,
-  AwaitingKindId,
-  AwaitingKindOption,
+  Automation,
+  AutomationFile,
+  AutomationFileScope,
+  AutomationsCheckInput,
+  AutomationsCheckResult,
+  AutomationsListing,
+  AutomationTypeEntry,
   BoardChangedPayload,
   BoardColumn,
   BoardGroup,
+  BoardView,
   CelOutline,
+  ChangeTaskTypeOptions,
+  ChangeTaskTypeRefusal,
   CodeRootScan,
   ConfigChangedPayload,
   ConfigFileError,
@@ -126,7 +137,6 @@ export type {
   MessageRoute,
   MessageSender,
   MessageStatus,
-  MoveTaskOptions,
   OnboardingState,
   OrphanWorktreeReport,
   PresenceRecord,
@@ -141,13 +151,6 @@ export type {
   ReviewSupport,
   ReviewSupportHarness,
   ReviewSupportPiece,
-  Rule,
-  RuleActionOutcome,
-  RuleActionSpec,
-  RuleActivity,
-  RuleConditionView,
-  RuleFile,
-  RulesListing,
   ScannedRepository,
   SetDefaultAgentInput,
   SettingDescription,
@@ -160,17 +163,28 @@ export type {
   SettingValue,
   SlashCommand,
   SlashCommandCatalog,
+  StageBehaviorId,
+  StageDefinition,
+  StageInputField,
+  StageMoveOptions,
+  StageOption,
   Task,
+  TaskEnvironment,
+  TaskFolderSetup,
   TaskMessage,
   TaskMessagingState,
+  TaskOutcome,
+  TaskPhase,
   TaskState,
+  TaskTypeDefinition,
+  TaskTypeId,
+  TaskTypeNeed,
   TaskUrlOpenedPayload,
   TaskUsage,
   TaskUsageQuery,
   TaskUsageRow,
   TaskWorkspace,
   ThinkingLevel,
-  ToAwaitOptions,
   ToDoneConfirmation,
   ToDoneResult,
   TokenBuckets,
@@ -179,6 +193,12 @@ export type {
   WorkspaceBinding,
   WorktreeStatus,
 } from "@harbormaster/core";
+
+/** The parts of an automation as the Automations page shows them (derived, so a core rename of the `Rule*` types does not reach the renderer). */
+export type AutomationActionSpec = Automation["do"][number];
+export type AutomationConditionView = Automation["condition"];
+export type AutomationActivity = NonNullable<Automation["activity"]>;
+export type AutomationActionOutcome = AuditActionEntry["outcome"];
 
 /**
  * Pushed on `core:messaging-changed` whenever task messaging changes (see
@@ -439,7 +459,11 @@ export interface HarbormasterApi {
     ): Promise<AttachPrimaryResult | undefined>;
   };
   core: {
-    listBoard(): Promise<BoardColumn[]>;
+    /**
+     * The board for a view (default: All tasks, columns = the four phases).
+     * See `CoreCommands.listBoard`.
+     */
+    listBoard(view?: BoardView): Promise<BoardColumn[]>;
     getTask(id: string): Promise<Task | undefined>;
     listRepositories(): Promise<RepositoryInfo[]>;
     /** See `CoreCommands.listLocations`. */
@@ -461,34 +485,34 @@ export interface HarbormasterApi {
     /** Working tasks' dirtiness from the last refresh pass (no git per call). See `CoreCommands.listWorktreeStatus`. */
     listWorktreeStatus(): Promise<Record<string, WorktreeStatus>>;
     createTask(input: CreateTaskInput): Promise<Task>;
+    /** Every loaded task type, built-in first. See `CoreCommands.listTaskTypes`. */
+    listTaskTypes(): Promise<TaskTypeDefinition[]>;
+    /**
+     * The one move verb: the task's type's stages as the "Move to…" picker
+     * shows them (inputs, availability, what entering each will do, the
+     * suggested next stage). See `CoreCommands.listStageOptions`.
+     */
+    listStageOptions(taskId: string): Promise<StageOption[]>;
+    /**
+     * Move a task to a stage of its own type (Start, back, forward; never
+     * into `done`: use `toDone`). Runs the stage behavior's on-entry action
+     * (review: push + open/reuse the PR; deploy: squash-merge + enter the
+     * pipeline). Rejects (task unmoved) when the action fails. See
+     * `CoreCommands.moveTask`.
+     */
     moveTask(
       id: string,
-      state: TaskState,
-      options?: MoveTaskOptions,
+      stageId: string,
+      options?: StageMoveOptions,
     ): Promise<Task>;
-    /**
-     * Start a parked backlog task: creates its branch + worktree + binding
-     * (repository-backed tasks without one) and moves it to `working`. See
-     * `CoreCommands.startTask`.
-     */
-    startTask(taskId: string): Promise<Task>;
-    /**
-     * The registered awaiting kinds (review first), resolved against the
-     * task: availability and what entering each will do. See
-     * `CoreCommands.listAwaitingKinds`.
-     */
-    listAwaitingKinds(taskId?: string): Promise<AwaitingKindOption[]>;
-    /**
-     * The one "await" verb: run the kind's onEnter action (review: push +
-     * open/reuse the PR; deploy: squash-merge + enter the pipeline) and move
-     * the task to `awaiting` with that kind. Rejects (task unmoved) when the
-     * action fails. See `CoreCommands.toAwait`.
-     */
-    toAwait(
+    /** Change the task's type, or a refusal (then "Continue as <type>"). See `CoreCommands.changeTaskType`. */
+    changeTaskType(
       taskId: string,
-      kindId: AwaitingKindId,
-      options?: ToAwaitOptions,
-    ): Promise<Task>;
+      typeId: TaskTypeId,
+      options?: ChangeTaskTypeOptions,
+    ): Promise<Task | ChangeTaskTypeRefusal>;
+    /** "Continue as <type>": a new task with the conversation forked in. See `CoreCommands.continueAsType`. */
+    continueAsType(taskId: string, typeId: TaskTypeId): Promise<Task>;
     /**
      * Move a task to `done`. The first call comes back as the single
      * "Mark done?" question (task NOT moved; its `lines` say what will
@@ -499,7 +523,7 @@ export interface HarbormasterApi {
      */
     toDone(
       taskId: string,
-      options?: { force?: ToDoneForce },
+      options?: { force?: ToDoneForce; outcome?: TaskOutcome },
     ): Promise<ToDoneResult>;
     /**
      * Take a task off the board. A Done task is archived at once; any other
@@ -573,7 +597,7 @@ export interface HarbormasterApi {
      * Returns an unsubscribe fn.
      */
     onRefreshWarning(listener: (warning: string) => void): () => void;
-    /** Fires after every refresh tick (30s loop or manual), success or not: re-read refresh-derived views (the Rules page). */
+    /** Fires after every refresh tick (30s loop or manual), success or not: re-read refresh-derived views (the Automations page). */
     onRefreshed(listener: () => void): () => void;
     /**
      * Subscribes to the main process's offline/reconnecting/restored banner
@@ -633,7 +657,7 @@ export interface HarbormasterApi {
     ): () => void;
     /** Cmd/Ctrl+Shift+ArrowUp/Down intercepted in main; renderer cycles sidebar focus. */
     onCycleTask(listener: (direction: "up" | "down") => void): () => void;
-    /** Persisted inbox items (rule items), unresolved and unsnoozed unless asked. See `CoreCommands.listInbox`. */
+    /** Persisted inbox items (automation items), unresolved and unsnoozed unless asked. See `CoreCommands.listInbox`. */
     listInbox(options?: ListInboxOptions): Promise<InboxItem[]>;
     /** Press an item's button, dismiss it (no options), or snooze it (`snoozeUntil`). See `CoreCommands.resolveInboxItem`. */
     resolveInboxItem(
@@ -642,7 +666,7 @@ export interface HarbormasterApi {
     ): Promise<ResolveInboxItemResult>;
     /** Priority / Other per item via the configured filter. See `CoreCommands.evaluateInboxPriority`. */
     evaluateInboxPriority(items: InboxPriorityInput[]): Promise<boolean[]>;
-    /** Tasks a rule could not land ("deployed and ready to land"). See `CoreCommands.listReadyToLand`. */
+    /** Tasks an automation could not land ("deployed and ready to land"). See `CoreCommands.listReadyToLand`. */
     listReadyToLand(): Promise<ReadyToLandEntry[]>;
     /** The `createTask` action as a command (PR URL + role). See `CoreCommands.createTaskFromAction`. */
     createTaskFromAction(input: CreateTaskActionInput): Promise<Task>;
@@ -650,14 +674,16 @@ export interface HarbormasterApi {
     parsePullRequestUrl(url: string): Promise<PullRequestReference | null>;
     /** The composer's PR card: number, title, author, head → base. See `CoreCommands.previewPullRequest`. */
     previewPullRequest(url: string): Promise<PullRequestPreview>;
-    /** The rules audit log. See `CoreCommands.listEvents`. */
+    /** The automations audit log. See `CoreCommands.listEvents`. */
     listEvents(filter?: ListEventsFilter): Promise<AuditEntry[]>;
-    /** Dry run of the current rules. See `CoreCommands.rulesCheck`. */
-    rulesCheck(input?: RulesCheckInput): Promise<RulesCheckResult>;
-    /** Every rules file as loaded. See `CoreCommands.listRules`. */
-    listRules(): Promise<RulesListing>;
-    /** Turn rules on/off (`config.automation`). See `CoreCommands.setRulesEnabled`. */
-    setRulesEnabled(enabled: boolean): Promise<void>;
+    /** Dry run of the current automations. See `CoreCommands.automationsCheck`. */
+    automationsCheck(
+      input?: AutomationsCheckInput,
+    ): Promise<AutomationsCheckResult>;
+    /** Every type's file, General and the unloaded legacy files. See `CoreCommands.listAutomations`. */
+    listAutomations(): Promise<AutomationsListing>;
+    /** Turn automations on/off (`config.automation`). See `CoreCommands.setAutomationsEnabled`. */
+    setAutomationsEnabled(enabled: boolean): Promise<void>;
     /** Built-in sources and addons. See `CoreCommands.listAddons`. */
     listAddons(): Promise<AddonInfo[]>;
     /** Last lines of a paneless task's screen (main's mirror); `null` when a pane shows it or nothing runs. */
@@ -824,7 +850,7 @@ export interface OnboardingApi {
   setDefaultAgent(input: SetDefaultAgentInput): Promise<OnboardingState>;
   githubAuthStatus(): Promise<GithubAuthStatus>;
   setSourceEnabled(sourceId: string, enabled: boolean): Promise<void>;
-  ensureDefaultRules(): Promise<{ created: boolean }>;
+  ensureDefaultAutomations(): Promise<{ created: string[] }>;
   complete(): Promise<OnboardingState>;
 }
 

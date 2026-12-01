@@ -28,7 +28,7 @@ export const DEFAULT_FIND_TASKS_LIMIT = 20;
 export type LineageTask = Pick<Task, "id" | "parentTaskId">;
 
 /** The task fields routing reads: lineage for the tree walk, state for grant expiry. */
-export type RoutingTask = Pick<Task, "id" | "parentTaskId" | "state">;
+export type RoutingTask = Pick<Task, "id" | "parentTaskId" | "phase">;
 
 /** What the user's setting and grants say about who may message whom directly. */
 export interface DirectRoutePolicy {
@@ -52,7 +52,7 @@ export function isPairGranted(
 ): boolean {
   const first = policy.tasks.get(a);
   const second = policy.tasks.get(b);
-  if (!first || !second || first.state === "done" || second.state === "done")
+  if (!first || !second || first.phase === "done" || second.phase === "done")
     return false;
   return policy.grants.some(
     (grant) =>
@@ -223,7 +223,7 @@ function countPairs(
 }
 
 export interface DeriveMessagingStatesInput {
-  tasks: readonly Pick<Task, "id" | "state" | "parentTaskId">[];
+  tasks: readonly Pick<Task, "id" | "phase" | "parentTaskId">[];
   /** Pair grants on record (only those still in force are reported). */
   grants?: readonly PairGrant[];
   messages: readonly TaskMessage[];
@@ -294,8 +294,8 @@ export function deriveMessagingStates(
     const parent = byId.get(parentId);
     if (!parent) continue;
 
-    if (child.state === "done") continue;
-    if (parent.state === "done" || !input.liveTaskIds.has(parentId)) continue;
+    if (child.phase === "done") continue;
+    if (parent.phase === "done" || !input.liveTaskIds.has(parentId)) continue;
 
     let question: TaskMessage | undefined;
     for (const message of input.messages) {
@@ -365,7 +365,7 @@ export function deriveMessagingStates(
 /** The task fields attachment pruning reads. */
 export type PrunableTask = Pick<
   Task,
-  "state" | "completedAt" | "stateChangedAt"
+  "phase" | "completedAt" | "stateChangedAt"
 >;
 
 function endIsOldEnough(
@@ -374,7 +374,7 @@ function endIsOldEnough(
   retentionMs: number,
 ): boolean {
   if (!task) return true; // deleted counts as Done long ago
-  if (task.state !== "done") return false;
+  if (task.phase !== "done") return false;
   const doneAt = ms(task.completedAt ?? task.stateChangedAt);
   return now.getTime() - doneAt >= retentionMs;
 }
@@ -472,7 +472,9 @@ export type SearchableTask = Pick<
   Task,
   | "id"
   | "title"
-  | "state"
+  | "phase"
+  | "stage"
+  | "type"
   | "repositoryId"
   | "branch"
   | "pr"
@@ -530,7 +532,7 @@ export function matchTasks<T extends SearchableTask>(
     : undefined;
   const matches: TaskMatch<T>[] = [];
   for (const task of tasks) {
-    if (task.state === "done" && !options.includeDone) continue;
+    if (task.phase === "done" && !options.includeDone) continue;
     let score = 0;
     let matched = true;
     for (const token of tokens) {

@@ -2,8 +2,8 @@
 // "Where / How" row of labelled chips under the prompt box (Repository
 // (Popover + Command, shadcn's Combobox pattern), Base, Agent, Model,
 // Thinking (Dropdown Menus, after the AI Elements Model Selector) and
-// Options (permission switch + Parent picker)), the Task / Review / Chat
-// switch, and the split submit button. Each picker is controlled
+// Options (permission switch + Parent picker)), the type switch (segmented
+// up to three types, a dropdown beyond), and the split submit button. Each picker is controlled
 // (`open`/`onOpenChange`) where the composer opens it from a keyboard
 // shortcut and hands focus back to the prompt when it closes.
 
@@ -31,16 +31,18 @@ import type {
 } from "../../../preload/api";
 import { branchMatches, matchBranches } from "../lib/branch-search";
 import {
-  type DraftMode,
+  type DraftType,
   folderWhere,
   parseWhere,
   repoWhere,
   type SubmitAction,
+  typeFolder,
   WHERE_CLONE,
   WHERE_NONE,
   type WhereToken,
 } from "../lib/new-task-draft";
 import { modKeyLabel } from "../lib/platform";
+import { type TypeChoice, typeHint, typeSwitchStyle } from "../lib/task-types";
 import { cn } from "../lib/utils";
 import { Chip, ChipValue } from "./ui/chip";
 import {
@@ -275,54 +277,93 @@ export function WherePicker({
   );
 }
 
-// --- Task / Review / Chat ------------------------------------------------
+// --- Type switch ------------------------------------------------------------
 
-const MODE_HINTS: Record<DraftMode, string> = {
-  task: "Task: its own branch + worktree, tracked on the board through review and merge",
-  review:
-    "Review: paste a pull request; the task checks out its head branch (a reviewer never pushes or opens a PR)",
-  chat: "Chat: no branch or worktree. With a repository, the agent runs in its checkout, so you can ask questions with the code as context",
-};
-
-const MODE_LABELS: Record<DraftMode, string> = {
-  task: "Task",
-  review: "Review",
-  chat: "Chat",
-};
-
-function ModeIcon({ mode }: { mode: DraftMode }): JSX.Element {
-  if (mode === "review") return <GitPullRequest className="size-3.5" />;
-  if (mode === "chat") return <MessageSquare className="size-3.5" />;
-  return <GitBranch className="size-3.5" />;
+/** A type's icon by its folder setup: a branch, a pull request, or a chat. */
+export function TypeIcon({
+  type,
+  className = "size-3.5",
+}: {
+  type: Pick<TypeChoice, "id" | "folder">;
+  className?: string;
+}): JSX.Element {
+  const folder = typeFolder(type.id, [type]);
+  if (folder === "pr-checkout") return <GitPullRequest className={className} />;
+  if (folder === "in-place") return <MessageSquare className={className} />;
+  return <GitBranch className={className} />;
 }
 
-/** Task · Review · Chat: the design system's segmented control. */
-export function ModeSwitch({
+/**
+ * The composer's type switch (docs/language.md N9): the design system's
+ * segmented control for up to three types, a dropdown beyond. Option ids:
+ * `new-task-type-<id>`; the wrapper carries `data-style` and `data-value`.
+ */
+export function TypeSwitch({
   value,
+  types,
   onChange,
 }: {
-  value: DraftMode;
-  onChange: (mode: DraftMode) => void;
+  value: DraftType;
+  types: readonly TypeChoice[];
+  onChange: (type: DraftType) => void;
 }): JSX.Element {
+  if (typeSwitchStyle(types.length) === "segmented") {
+    return (
+      <Segmented
+        ariaLabel="Task type"
+        testId="new-task-type"
+        data-style="segmented"
+        data-value={value}
+        size="sm"
+        value={value}
+        onValueChange={onChange}
+        options={types.map((type) => ({
+          value: type.id,
+          label: (
+            <>
+              <TypeIcon type={type} />
+              {type.label}
+            </>
+          ),
+          title: typeHint(type),
+          testId: `new-task-type-${type.id}`,
+        }))}
+      />
+    );
+  }
+  const current = types.find((type) => type.id === value);
   return (
-    <Segmented
-      ariaLabel="Task, review or chat"
-      testId="new-task-mode"
-      size="sm"
-      value={value}
-      onValueChange={onChange}
-      options={(["task", "review", "chat"] as const).map((mode) => ({
-        value: mode,
-        label: (
-          <>
-            <ModeIcon mode={mode} />
-            {MODE_LABELS[mode]}
-          </>
-        ),
-        title: MODE_HINTS[mode],
-        testId: `new-task-mode-${mode}`,
-      }))}
-    />
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          data-testid="new-task-type"
+          data-style="dropdown"
+          data-value={value}
+          aria-label="Task type"
+          className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border bg-muted px-2 text-xs font-medium text-foreground transition-colors duration-[120ms] ease-out hover:bg-accent"
+        >
+          {current ? <TypeIcon type={current} /> : null}
+          {current?.label ?? value}
+          <ChevronDown className="size-3 text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" data-testid="new-task-type-menu">
+        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+          {types.map((type) => (
+            <DropdownMenuRadioItem
+              key={type.id}
+              value={type.id}
+              title={typeHint(type)}
+              data-testid={`new-task-type-${type.id}`}
+            >
+              <TypeIcon type={type} />
+              {type.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -996,14 +1037,14 @@ export const ACTION_LABELS: Record<SubmitAction, string> = {
   park: "Park in backlog",
 };
 
-/** What each submit action does, for the menu and tooltips (mode/parent aware). */
+/** What each submit action does, for the menu and tooltips (type/parent aware). */
 export function actionHint(
   action: SubmitAction,
-  context: { mode: DraftMode; hasParent: boolean; hasWorktree: boolean },
+  context: { chat: boolean; hasParent: boolean; hasWorktree: boolean },
 ): string {
   switch (action) {
     case "start":
-      return context.mode === "chat"
+      return context.chat
         ? "Open the chat now and send the prompt"
         : context.hasWorktree
           ? "Create its branch + worktree, open it, and send the prompt"

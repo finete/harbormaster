@@ -246,11 +246,11 @@ test("Done's 'Also stop these N tasks' is off every time it opens and stops only
   ).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => alive(leafPid)).toBe(false);
   await expect.poll(() => alive(midPid)).toBe(false);
-  // Stopped, not finished: both stay in Working.
+  // Stopped, not finished: both stay in In progress.
   for (const id of [mid, leaf]) {
     await expect(
       window
-        .getByTestId("column-working-cards")
+        .getByTestId("column-in-progress-cards")
         .locator(`[data-testid="card-${id}"]`),
     ).toBeVisible();
   }
@@ -270,7 +270,7 @@ test("Done's 'Also stop these N tasks' is off every time it opens and stops only
   expect(alive(kidBPid)).toBe(true);
   await expect(
     window
-      .getByTestId("column-working-cards")
+      .getByTestId("column-in-progress-cards")
       .locator(`[data-testid="card-${kidB}"]`),
   ).toBeVisible();
 });

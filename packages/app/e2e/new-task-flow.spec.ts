@@ -1,7 +1,7 @@
 // New-task flow e2e lane (pi-home parity): the New Task dialog's
 // destination choice ("Start now" vs "Park in Backlog"), worktree timing
 // (parked tasks get no branch/worktree until started), starting a parked
-// card via its Start button or a Backlog -> Working drag, the initial prompt
+// card via its Start button or a Backlog -> In progress drag, the initial prompt
 // reaching the first pi pane as its launch argument, and the manual refresh
 // buttons. Real @harbormaster/core + a real git fixture repo; `pi` and `gh`
 // are tiny fakes (HARBORMASTER_PI_COMMAND / HARBORMASTER_GH_COMMAND), so
@@ -33,7 +33,7 @@ import { writeTestClipboardImage } from "./test-clipboard";
 
 const mainEntry = path.join(__dirname, "..", "out", "main", "index.js");
 const REPO_ID = "github.com/test/fixture";
-// Review mode's repository: its origin is a relative local path shaped like
+// The Review type's repository: its origin is a relative local path shaped like
 // a GitHub URL (a bare repo inside the checkout), so its identity is
 // `github.com/test/review` and `git fetch origin pull/7/head` stays offline.
 const REVIEW_REPO_ID = "github.com/test/review";
@@ -108,31 +108,6 @@ function writePr(number: number, overrides: object = {}): void {
       },
     ]),
   );
-}
-
-// Same dnd-kit drag simulation as e2e/smoke.spec.ts.
-async function dragTo(card: Locator, target: Locator): Promise<void> {
-  const cardBox = await card.boundingBox();
-  const targetBox = await target.boundingBox();
-  if (!cardBox || !targetBox) throw new Error("drag source/target not visible");
-  const startX = cardBox.x + cardBox.width / 2;
-  const startY = cardBox.y + 12;
-  const endX = targetBox.x + targetBox.width / 2;
-  const endY = targetBox.y + targetBox.height / 2;
-  await window.mouse.move(startX, startY);
-  await window.mouse.down();
-  const steps = 20;
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    await window.mouse.move(
-      startX + (endX - startX) * t,
-      startY + (endY - startY) * t,
-    );
-    await window.waitForTimeout(20);
-  }
-  await window.waitForTimeout(50);
-  await window.mouse.up();
-  await window.waitForTimeout(250);
 }
 
 async function openNewTaskComposer(): Promise<void> {
@@ -447,10 +422,10 @@ test("the composer gates submit on a title/prompt and a Where; Start is primary,
     "empty scratch directory",
   );
   await expect(window.getByTestId("new-task-branch-preview")).toHaveCount(0);
-  // Chat mode only changes the prompt's framing here.
-  await window.getByTestId("new-task-mode-chat").click();
+  // The Chat type only changes the prompt's framing here.
+  await window.getByTestId("new-task-type-chat").click();
   await expect(prompt).toHaveAttribute("placeholder", "Ask anything\u2026");
-  await window.getByTestId("new-task-mode-task").click();
+  await window.getByTestId("new-task-type-development").click();
   await expect(start).toBeEnabled();
 
   await window.getByTestId("sidebar-draft-close").click();
@@ -589,7 +564,7 @@ test("parking a repo task lands in Backlog and creates no branch or worktree", a
   ).toBe("main");
 });
 
-test("the composer layout at 1200px: the prompt box footer holds only the mode switch and Start, the Where / How chips show full values, Options toggles bypass and sets a parent in its label, and Attach a PR\u2026 reveals the PR field", async () => {
+test("the composer layout at 1200px: the prompt box footer holds only the type switch and Start, the Where / How chips show full values, Options toggles bypass and sets a parent in its label, and Attach a PR\u2026 reveals the PR field", async () => {
   const originalSize = await app.evaluate(
     ({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]?.getSize() ?? [1280, 800],
@@ -601,16 +576,16 @@ test("the composer layout at 1200px: the prompt box footer holds only the mode s
   await openNewTaskComposer();
   await chooseWhere(window, REPO_ID);
 
-  // Inside the prompt box: the mode switch and the Start group, nothing else.
+  // Inside the prompt box: the type switch and the Start group, nothing else.
   const footer = window.getByTestId("new-task-prompt-footer");
   expect(
     await footer.evaluate((el) =>
       Array.from(el.children).map((child) => child.getAttribute("data-testid")),
     ),
-  ).toEqual(["new-task-mode", "new-task-submit-group"]);
+  ).toEqual(["new-task-type", "new-task-submit-group"]);
   await expect(
-    footer.getByTestId("new-task-mode").getByRole("radio"),
-  ).toHaveText(["Task", "Review", "Chat"]);
+    footer.getByTestId("new-task-type").getByRole("radio"),
+  ).toHaveText(["Development", "Review", "Chat"]);
   const group = footer.getByTestId("new-task-submit-group");
   await expect(group.locator("button")).toHaveCount(2);
   await expect(group.getByTestId("new-task-submit")).toBeVisible();
@@ -684,7 +659,7 @@ test("the composer layout at 1200px: the prompt box footer holds only the mode s
   await expect(start).toHaveAttribute("data-action", "background");
   expect((await clipped()).clipped).toEqual([]);
 
-  // Task mode hides the PR field until "Attach a PR…".
+  // A Development draft hides the PR field until "Attach a PR…".
   await expect(window.getByTestId("new-task-pr-url-input")).toHaveCount(0);
   await window.getByTestId("new-task-attach-pr").click();
   await expect(window.getByTestId("new-task-pr-url-input")).toBeFocused();
@@ -702,7 +677,7 @@ test("the composer layout at 1200px: the prompt box footer holds only the mode s
   await expect(window.getByTestId("board-view")).toBeVisible();
 });
 
-test("s on a selected parked card (cards carry no workflow buttons) creates its worktree and moves it to Working", async () => {
+test("s on a selected parked card (cards carry no workflow buttons) creates its worktree and moves it to In progress", async () => {
   const card = cardLocator("Parked Work");
   const taskId = await cardTaskId(card);
   await expect(
@@ -713,7 +688,7 @@ test("s on a selected parked card (cards carry no workflow buttons) creates its 
 
   await expect(
     window
-      .getByTestId("column-working-cards")
+      .getByTestId("column-in-progress-cards")
       .locator(`[data-testid="card-${taskId}"]`),
   ).toBeVisible();
   await expect(card).toContainText(/parked-work-[a-z0-9]{6}/);
@@ -721,13 +696,13 @@ test("s on a selected parked card (cards carry no workflow buttons) creates its 
   expect(taskWorktrees()[0]).toContain("parked-work-");
 });
 
-test("Start now lands in Working with a worktree, and the prompt reaches the first pi pane as its argument", async () => {
+test("Start now lands in In progress with a worktree, and the prompt reaches the first pi pane as its argument", async () => {
   const prompt = "Fix the 'flaky' test\nthen report $HOME";
   await submitNewTask({ title: "Started Work", destination: "start", prompt });
 
   const card = cardLocator("Started Work");
   await expect(
-    window.getByTestId("column-working-cards").filter({ has: card }),
+    window.getByTestId("column-in-progress-cards").filter({ has: card }),
   ).toBeVisible();
   await expect(card).toContainText(/started-work-[a-z0-9]{6}/);
   expect(
@@ -812,7 +787,7 @@ test("Cmd/Ctrl+N from the board opens the draft at the top of the sidebar; a pro
     await expect(window.getByTestId("new-task-composer")).toBeVisible();
   }
   // Chat in the repository: no worktree, pi runs in the checkout itself.
-  await window.getByTestId("new-task-mode-chat").click();
+  await window.getByTestId("new-task-type-chat").click();
   await chooseWhere(window, REPO_ID);
   await expect(window.getByTestId("new-task-where-hint")).toContainText(
     "no branch or worktree",
@@ -845,9 +820,9 @@ test("Cmd/Ctrl+N from the board opens the draft at the top of the sidebar; a pro
   });
   await expect(panel).toContainText(`PI-CWD:${realpathSync(repoCheckout)}`);
   expect(taskWorktrees()).toHaveLength(worktreesBefore);
-  // Chat is never sticky: the next draft opens on Task.
+  // Chat is never sticky: the next draft opens on the default type.
   await window.keyboard.press("ControlOrMeta+N");
-  await expect(window.getByTestId("new-task-mode-task")).toHaveAttribute(
+  await expect(window.getByTestId("new-task-type-development")).toHaveAttribute(
     "data-selected",
     "true",
   );
@@ -944,10 +919,10 @@ test("Open folder runs a task in place, and the picked model, thinking level and
   await expect(panel).toContainText(/PI-ARG:Compare \S*task-attachments/);
 });
 
-test("Review mode: a pasted PR URL resolves into a PR card, Repository / Base / branch follow the PR, and Start creates a reviewer task on the PR head", async () => {
+test("Review type: a pasted PR URL resolves into a PR card, Repository / Base / branch follow the PR, and Start creates a reviewer task on the PR head", async () => {
   await window.keyboard.press("ControlOrMeta+N");
   await expect(window.getByTestId("new-task-composer")).toBeVisible();
-  await window.getByTestId("new-task-mode-review").click();
+  await window.getByTestId("new-task-type-review").click();
   const url = window.getByTestId("new-task-pr-url-input");
   await expect(url).toBeFocused();
   await expect(window.getByTestId("new-task-prompt-input")).toHaveAttribute(
@@ -1010,7 +985,7 @@ test("Review mode: a pasted PR URL resolves into a PR card, Repository / Base / 
             branch: task.branch,
             number: task.pr?.number,
             role: task.pr?.role,
-            state: task.state,
+            phase: task.phase,
           }
         : null;
     })
@@ -1019,7 +994,7 @@ test("Review mode: a pasted PR URL resolves into a PR card, Repository / Base / 
       branch: "octo/parser",
       number: 7,
       role: "reviewer",
-      state: "working",
+      phase: "in-progress",
     });
   // Started: its worktree is on the PR head, detached (a reviewer never
   // takes the branch, which an author's worktree may hold).
@@ -1034,18 +1009,24 @@ test("Review mode: a pasted PR URL resolves into a PR card, Repository / Base / 
 });
 
 // Last in this file on purpose: it walks "Started Work" through the board.
-test("the refresh tick runs the default rules: a requested review moves the card to Awaiting, changes requested on the head sends it back to Working, a merge parks it in Production deploy", async () => {
+test("the refresh tick runs the default rules: a requested review moves the card to In review (Waiting), changes requested on the head sends it back to In progress, a merge parks it in Deploying", async () => {
   await window.getByTestId("board-button").click();
   await expect(window.getByTestId("board-view")).toBeVisible();
   const card = cardLocator("Started Work");
-  const inColumn = (state: string) =>
-    window.getByTestId(`column-${state}-cards`).filter({ has: card });
+  const inColumn = (column: string) =>
+    window.getByTestId(`column-${column}-cards`).filter({ has: card });
   const refresh = () =>
     window.evaluate(() => window.harbormaster.core.refresh());
 
   writePr(44, { reviewRequests: [{ login: "reviewer" }] });
   await refresh();
-  await expect(inColumn("awaiting")).toHaveCount(1);
+  await expect(inColumn("waiting")).toHaveCount(1);
+  await expect(
+    window
+      .getByTestId("column-waiting-cards")
+      .getByTestId("group-primary-label")
+      .filter({ hasText: "In review" }),
+  ).toBeVisible();
 
   writePr(44, {
     reviewDecision: "CHANGES_REQUESTED",
@@ -1059,15 +1040,15 @@ test("the refresh tick runs the default rules: a requested review moves the card
     ],
   });
   await refresh();
-  await expect(inColumn("working")).toHaveCount(1);
+  await expect(inColumn("in-progress")).toHaveCount(1);
 
   writePr(44, { state: "MERGED", mergeCommit: { oid: "fedcba9876543" } });
   await refresh();
-  await expect(inColumn("awaiting")).toHaveCount(1);
+  await expect(inColumn("waiting")).toHaveCount(1);
   await expect(
     window
-      .getByTestId("column-awaiting-cards")
+      .getByTestId("column-waiting-cards")
       .getByTestId("group-primary-label")
-      .filter({ hasText: "Production deploy" }),
+      .filter({ hasText: "Deploying" }),
   ).toBeVisible();
 });

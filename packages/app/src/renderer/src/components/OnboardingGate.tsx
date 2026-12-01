@@ -4,7 +4,7 @@
 // restores or spawns behind it); Settings → "Run setup again" shows it
 // over the running app instead, so open panes stay alive. "Start" enters
 // the app with the New task composer open on the picked repository; "Write
-// your first rule with your agent" opens it prefilled for the rules folder.
+// your first automation with your agent" opens it prefilled for the automations folder.
 
 import type { JSX } from "react";
 import { useEffect, useState } from "react";

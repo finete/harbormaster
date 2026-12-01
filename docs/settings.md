@@ -29,7 +29,7 @@ inherited or locked.
 | S10 | **GitHub & sources:** a hand-designed GitHub panel (account status + reconnect, friendly toggles "Create a task when someone requests my review" / "…mentions me", check interval in **minutes**); every other source (add-ons) gets an on/off switch and a form drawn automatically from its `settingsSchema`. Source schemas may carry a friendly `title` per option, used by the automatic forms. Version-endpoint stays per-repository (file). |
 | S11 | **New settings:** **notifications** (on/off, replacing the hidden `harbormaster.notifications` localStorage escape hatch; `HARBORMASTER_NOTIFICATIONS=off` stays as the process-level kill switch) and **terminal font size** (General, default 13, applied live to open panes with a refit). Later: default "Open in" app, automatic worktree cleanup, light theme. |
 | S12 | **"Changed" markers now, search later.** A dot next to every setting that differs from its default, paired with reset. No search box in v1 (≈20 settings in 6 named sections). |
-| S13 | **Automation switch stays on the Rules page** (already exists, `setRulesEnabled`). Settings → General shows its state with a link ("Automation is on · Manage rules →"). The board shows an "Automation paused" banner while it is off. |
+| S13 | **Automations switch stays on the Automations page** (`setAutomationsEnabled`; was the Rules page). Settings → General shows its state with a link ("Automations are on · Manage automations →"). The board shows an "Automations paused" banner while it is off. |
 | S14 | **Delivery in three steps**, each green on `main` before the next: (1) foundation, (2) Settings page + General / Agents / Code review + wizard reuse + menu, (3) GitHub & sources, Inbox & messaging, notifications, automation link + banner. **Delivered** (all three steps; see the implementation notes below). |
 
 ## Settings in v1
@@ -40,8 +40,9 @@ inherited or locked.
 | General | Branch prefix | `branchPrefix` | e.g. `alice/`, may be empty |
 | General | Terminal font size | new (e.g. `terminal.fontSize`) | default 13, live |
 | General | Screen-reader support for terminals | `terminal.screenReader` | default **off**, live (2026-11-19): xterm's screen-reader mirror froze busy panes for 26 s, and Electron's accessibility signal also fires for non-screen-reader apps, so it no longer turns itself on |
-| General | Automation | `automation` | read-only state + link to Rules (S13) |
+| General | Automations | `automation` | read-only state + link to the Automations page (S13) |
 | Agents | Default agent | `launch.defaultHarness` | built-ins + custom agents; "overridden in N repos" |
+| Agents | Default task type | `launch.defaultType` | what "+ New task" opens on; default `development` (docs/automations.md) |
 | Agents | Default model | `launch.defaultModel` | applies to the default agent only |
 | Agents | Skip permission prompts for launched tasks | `launch.bypassPermissions` | "overridden in N repos" |
 | Agents | Max tasks running at once | `launch.maxConcurrent` | default 6 |

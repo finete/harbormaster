@@ -1,5 +1,5 @@
 // Integration tests: pi-home's new-task timing (park in Backlog vs start
-// now), `startTask` provisioning + rollback, the toDone protected-cwd
+// now), Start (`moveTask` out of the backlog) provisioning + rollback, the toDone protected-cwd
 // refusal, and exactly-once initial-prompt delivery — wired to real git
 // repository/worktree access against real temp git repos (same fixture
 // pattern as tests/task-workspace-manager.test.ts). GitHub/HTTP access is
@@ -172,7 +172,7 @@ describe.skipIf(!gitAvailable)("new-task timing: park vs start now", () => {
       repositoryId: f.repositoryId,
     });
 
-    expect(task.state).toBe("backlog");
+    expect(task.phase).toBe("backlog");
     expect(task.startedAt).toBeUndefined();
     expect(task.repositoryId).toBe(f.repositoryId);
     expect(task.initialPrompt).toBe("think about it");
@@ -209,7 +209,7 @@ describe.skipIf(!gitAvailable)("new-task timing: park vs start now", () => {
       start: true,
     });
 
-    expect(task.state).toBe("working");
+    expect(task.phase).toBe("in-progress");
     expect(task.startedAt).toBe(task.createdAt);
     expect(task.branch).toMatch(/^ship-it-[a-z0-9]{6}$/);
     const binding = await commands.getTaskWorkspace(task.id);
@@ -227,7 +227,7 @@ describe.skipIf(!gitAvailable)("new-task timing: park vs start now", () => {
       initialPrompt: "",
       start: true,
     });
-    expect(task.state).toBe("working");
+    expect(task.phase).toBe("in-progress");
     expect(task.kind).toBe("temp_task");
     const binding = await commands.getTaskWorkspace(task.id);
     expect(binding?.scratch).toBe(true);
@@ -236,8 +236,8 @@ describe.skipIf(!gitAvailable)("new-task timing: park vs start now", () => {
   });
 });
 
-describe.skipIf(!gitAvailable)("startTask", () => {
-  it("creates the branch + worktree + binding for a parked task and moves it to working", async () => {
+describe.skipIf(!gitAvailable)("Start (moveTask out of the backlog)", () => {
+  it("creates the branch + worktree + binding for a parked task and moves it to In progress", async () => {
     const f = await fixture();
     const commands = core(f.stateDir);
     const parked = await commands.createTask({
@@ -246,12 +246,12 @@ describe.skipIf(!gitAvailable)("startTask", () => {
       repositoryId: f.repositoryId,
     });
 
-    const started = await commands.startTask(parked.id);
+    const started = await commands.moveTask(parked.id, "in-progress");
 
-    expect(started.state).toBe("working");
+    expect(started.phase).toBe("in-progress");
     expect(started.branch).toMatch(/^later-work-[a-z0-9]{6}$/);
     expect(started.targetBranch).toBe("main");
-    expect((await commands.getTask(parked.id))?.state).toBe("working");
+    expect((await commands.getTask(parked.id))?.phase).toBe("in-progress");
     expect((await commands.getTask(parked.id))?.startedAt).toBe(
       "2026-01-01T00:00:00.000Z",
     );
@@ -272,14 +272,14 @@ describe.skipIf(!gitAvailable)("startTask", () => {
     });
     expect(parked.kind).toBe("temp_task");
     expect(await commands.getTaskWorkspace(parked.id)).toBeUndefined();
-    const started = await commands.startTask(parked.id);
-    expect(started.state).toBe("working");
+    const started = await commands.moveTask(parked.id, "in-progress");
+    expect(started.phase).toBe("in-progress");
     const binding = await commands.getTaskWorkspace(parked.id);
     expect(binding?.scratch).toBe(true);
     expect(binding?.worktreePath).toBe(join(f.stateDir, "scratch", parked.id));
   });
 
-  it("rejects a task that is not in backlog", async () => {
+  it("never re-provisions a task that already started: moving it to its own stage keeps worktree and branch", async () => {
     const f = await fixture();
     const commands = core(f.stateDir);
     const task = await commands.createTask({
@@ -288,7 +288,11 @@ describe.skipIf(!gitAvailable)("startTask", () => {
       repositoryId: f.repositoryId,
       start: true,
     });
-    await expect(commands.startTask(task.id)).rejects.toThrow(/backlog/);
+    const before = await commands.getTaskWorkspace(task.id);
+    const moved = await commands.moveTask(task.id, "in-progress");
+    expect(moved.branch).toBe(task.branch);
+    expect(await commands.getTaskWorkspace(task.id)).toEqual(before);
+    expect(await worktreeCount(f.checkout)).toBe(2);
   });
 
   it("rolls back on a branch collision: task stays in backlog, no binding, no orphan worktree", async () => {
@@ -309,10 +313,10 @@ describe.skipIf(!gitAvailable)("startTask", () => {
     });
     expect(await worktreeCount(f.checkout)).toBe(2);
 
-    await expect(commands.startTask(parked.id)).rejects.toThrow();
+    await expect(commands.moveTask(parked.id, "in-progress")).rejects.toThrow();
 
     const reloaded = await commands.getTask(parked.id);
-    expect(reloaded?.state).toBe("backlog");
+    expect(reloaded?.phase).toBe("backlog");
     expect(await commands.getTaskWorkspace(parked.id)).toBeUndefined();
     expect(await worktreeCount(f.checkout)).toBe(2);
   });
@@ -358,20 +362,20 @@ describe.skipIf(!gitAvailable)("startTask", () => {
     });
     failAttach = true;
 
-    await expect(manager.startTask(parked.id)).rejects.toThrow(
+    await expect(manager.moveTask(parked.id, "in-progress")).rejects.toThrow(
       "binding store unavailable",
     );
 
     const reloaded = await manager.getTask(parked.id);
-    expect(reloaded?.state).toBe("backlog");
+    expect(reloaded?.phase).toBe("backlog");
     expect(reloaded?.branch).toBeUndefined();
     expect(await worktreeCount(f.checkout)).toBe(1);
     // The fresh branch is rolled back too, so a retry can't collide with it.
     expect(await localBranches(f.checkout)).toEqual(["main"]);
 
     failAttach = false;
-    const retried = await manager.startTask(parked.id);
-    expect(retried.state).toBe("working");
+    const retried = await manager.moveTask(parked.id, "in-progress");
+    expect(retried.phase).toBe("in-progress");
   });
 });
 
@@ -402,7 +406,7 @@ describe.skipIf(!gitAvailable)("toDone protectedPaths", () => {
       force: { confirmed: true },
     });
     if (isToDoneConfirmation(result)) throw new Error("unexpected question");
-    expect(result.task.state).toBe("done");
+    expect(result.task.phase).toBe("done");
     expect(result.warning).toBeUndefined();
     expect(result.task.cleanup).toMatchObject({ mode: "forced", attempts: 0 });
     expect(await exists(worktreePath)).toBe(true);

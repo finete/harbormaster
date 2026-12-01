@@ -1,16 +1,16 @@
 // Shared task-action rules + mutations: the pure "is this action allowed"
-// checks and the IPC-calling mutations behind the three workflow verbs
-// (Start/todev, Await…/toawait, Done/todone) plus Reopen and Archive (see
+// checks and the IPC-calling mutations behind the task verbs (Start,
+// Move to…, Done, Drop, Change type…) plus Reopen and Archive (see
 // TaskActions.tsx), extracted so Board.tsx's single-key shortcuts (s/r/x)
 // and drag gestures drive the exact same path the buttons do — no second
-// implementation to drift out of sync. Awaiting *kinds* (review, Slack,
-// deployment) are data passed to the one await verb, never verbs here.
+// implementation to drift out of sync. Stages (In review, Waiting on reply,
+// Deploying, …) are data passed to the one `moveTask` verb, never verbs here.
 import type {
-  AwaitingKindId,
-  MoveTaskOptions,
+  ChangeTaskTypeRefusal,
+  StageMoveOptions,
   Task,
-  TaskState,
-  ToAwaitOptions,
+  TaskOutcome,
+  TaskTypeDefinition,
   ToDoneForce,
 } from "../../../preload/api";
 import {
@@ -25,22 +25,31 @@ import {
   reviewUrlFor,
   unsentReviewComments,
 } from "./review-close";
+import { stageIdForPhase, taskPhase } from "./task-stage";
 
-export function canStart(task: Pick<Task, "state">): boolean {
-  return task.state === "backlog";
+type PhaseLike = Pick<Task, "phase" | "state">;
+
+export function canStart(task: PhaseLike): boolean {
+  return taskPhase(task) === "backlog";
 }
 
-/** Whether the Await… picker applies (which kinds fit is core's call, per kind). */
-export function canAwait(task: Pick<Task, "state">): boolean {
-  return task.state === "working" || task.state === "awaiting";
+/** Whether the Move to… picker applies (which stages fit is core's call, per stage). */
+export function canMoveTo(task: PhaseLike): boolean {
+  const phase = taskPhase(task);
+  return phase === "in-progress" || phase === "waiting";
 }
 
-export function canDone(task: Pick<Task, "state">): boolean {
-  return task.state !== "done";
+export function canDone(task: PhaseLike): boolean {
+  return taskPhase(task) !== "done";
 }
 
-export function canReopen(task: Pick<Task, "state">): boolean {
-  return task.state === "done";
+/** Drop finishes a task like Done does, so it applies to the same tasks. */
+export function canDrop(task: PhaseLike): boolean {
+  return canDone(task);
+}
+
+export function canReopen(task: PhaseLike): boolean {
+  return taskPhase(task) === "done";
 }
 
 /** Any task still on the board can be archived (one not yet Done completes on the way). */
@@ -48,36 +57,113 @@ export function canArchive(task: Pick<Task, "archivedAt">): boolean {
   return !task.archivedAt;
 }
 
-/** A plain column move (drag-and-drop); a rejected move surfaces as an error toast. */
+/** Whether Change type… applies: a task already Done or archived keeps its type. */
+export function canChangeType(
+  task: PhaseLike & Pick<Task, "archivedAt">,
+): boolean {
+  return canDone(task) && !task.archivedAt;
+}
+
+/** A plain stage move (drag-and-drop, Move to…); a rejected move surfaces as an error toast. */
 export async function moveTaskMutation(
   taskId: string,
-  state: TaskState,
-  options?: MoveTaskOptions,
+  stageId: string,
+  options?: StageMoveOptions,
 ): Promise<void> {
   try {
-    await window.harbormaster.core.moveTask(taskId, state, options);
+    await window.harbormaster.core.moveTask(taskId, stageId, options);
   } catch (error) {
     pushToast(describeThrown(error), "error");
   }
 }
 
-/** Start: create the branch + worktree and move a backlog task to Working. */
-export async function startTaskMutation(taskId: string): Promise<void> {
+/**
+ * Start: move a backlog task to its type's first In progress stage; core's
+ * Start path creates the branch + worktree (repository-backed tasks) on the
+ * way. The stage id comes from the loaded types (`types`), else from a fresh
+ * `listTaskTypes`, else the phase id (core resolves a phase id the same way).
+ */
+export async function startTaskMutation(
+  task: Pick<Task, "id" | "type">,
+  types?: readonly TaskTypeDefinition[],
+): Promise<void> {
   try {
-    await window.harbormaster.core.startTask(taskId);
+    const known =
+      types && types.length > 0
+        ? types
+        : await window.harbormaster.core.listTaskTypes().catch(() => []);
+    const stageId = stageIdForPhase(known, task.type, "in-progress");
+    await window.harbormaster.core.moveTask(task.id, stageId);
   } catch (error) {
     pushToast(describeThrown(error), "error");
   }
 }
 
-/** Await: move a task to Awaiting with the picked kind, running that kind's onEnter action in core. */
-export async function toAwaitMutation(
-  taskId: string,
-  kindId: AwaitingKindId,
-  options?: ToAwaitOptions,
+type OpenTaskRequestListener = (taskId: string) => void;
+const openTaskRequestListeners = new Set<OpenTaskRequestListener>();
+
+/**
+ * Ask the app shell (App.tsx) to open a task's workspace and focus it, from
+ * a place that has no handle on the shell (a header button that just
+ * created a task). Returns the unsubscribe for the shell's listener.
+ */
+export function subscribeOpenTaskRequests(
+  listener: OpenTaskRequestListener,
+): () => void {
+  openTaskRequestListeners.add(listener);
+  return () => {
+    openTaskRequestListeners.delete(listener);
+  };
+}
+
+function requestOpenTask(taskId: string): void {
+  for (const listener of openTaskRequestListeners) listener(taskId);
+}
+
+/** Whether a `changeTaskType` result is a refusal (the type's needs are not met). */
+export function isTypeChangeRefusal(
+  result: Task | ChangeTaskTypeRefusal,
+): result is ChangeTaskTypeRefusal {
+  return "refused" in result && result.refused === true;
+}
+
+/**
+ * Change type… (docs/language.md C8, docs/automations.md A15): core changes
+ * the task's type when it already has what the new type needs (or has not
+ * started). When it refuses, the reason is the question and **Continue as
+ * <type>** is the answer: a new task of that type with the conversation
+ * forked in, started and opened; the source task is left as it is.
+ */
+export async function changeTaskTypeMutation(
+  task: Pick<Task, "id">,
+  type: Pick<TaskTypeDefinition, "id" | "label">,
+  types?: readonly TaskTypeDefinition[],
 ): Promise<void> {
   try {
-    await window.harbormaster.core.toAwait(taskId, kindId, options);
+    const result = await window.harbormaster.core.changeTaskType(
+      task.id,
+      type.id,
+    );
+    if (!isTypeChangeRefusal(result)) return;
+    if (!result.canContinueAs) {
+      pushToast(result.reason, "error");
+      return;
+    }
+    const confirmed = await requestConfirm({
+      title: `Can't change to ${type.label}`,
+      message: result.reason,
+      lines: [
+        `Continue as ${type.label} starts a new task with this conversation forked in. This task stays as it is.`,
+      ],
+      confirmLabel: `Continue as ${type.label}`,
+    });
+    if (!confirmed) return;
+    const created = await window.harbormaster.core.continueAsType(
+      task.id,
+      type.id,
+    );
+    await startTaskMutation(created, types);
+    requestOpenTask(created.id);
   } catch (error) {
     pushToast(describeThrown(error), "error");
   }
@@ -145,6 +231,12 @@ export const DONE_QUESTION = {
   confirmLabel: "Mark done",
 } as const;
 
+/** Drop asks the same question (same lines, same cleanup), worded as a drop. */
+export const DROP_QUESTION = {
+  title: "Drop task?",
+  confirmLabel: "Drop",
+} as const;
+
 /**
  * Archiving always asks: the Done question (its lines, if the task is not
  * Done yet), worded as an archive, led by what archiving itself does.
@@ -170,6 +262,15 @@ export function toDoneMutation(taskId: string): Promise<void> {
 }
 
 /**
+ * Drop a task: finish it as dropped (docs/language.md C7, N10). The same
+ * question, lines and cleanup as Done; the ending is `outcome: "dropped"`
+ * (the Done column then shows a "Dropped" chip on its card).
+ */
+export function dropTaskMutation(taskId: string): Promise<void> {
+  return completeTaskMutation(taskId, "toDone", "dropped");
+}
+
+/**
  * Archive a task (header button, a card's ×, `e` on the board, the
  * rail's menu): off the board, kept in the sidebar's Archived section and
  * behind Done's "show archived"; its workspace closes (App.tsx).
@@ -184,8 +285,16 @@ export function archiveTaskMutation(taskId: string): Promise<void> {
 async function completeTaskMutation(
   taskId: string,
   verb: "toDone" | "archiveTask",
+  outcome?: TaskOutcome,
 ): Promise<void> {
-  const question = verb === "toDone" ? DONE_QUESTION : ARCHIVE_QUESTION;
+  const question =
+    verb === "archiveTask"
+      ? ARCHIVE_QUESTION
+      : outcome === "dropped"
+        ? DROP_QUESTION
+        : DONE_QUESTION;
+  // Only a drop names its ending; core's default is `completed`.
+  const ending = verb === "toDone" && outcome ? { outcome } : {};
   try {
     const force: ToDoneForce = {};
     // A live review in the task's workspace closes with it; its unsent
@@ -193,7 +302,10 @@ async function completeTaskMutation(
     const reviewUrl = reviewUrlFor(taskId);
     const unsent = await unsentReviewComments(reviewUrl);
     for (;;) {
-      const result = await window.harbormaster.core[verb](taskId, { force });
+      const result = await window.harbormaster.core[verb](taskId, {
+        force,
+        ...ending,
+      });
       // Landed. Cleanup outcomes live on `task.cleanup` (inbox item after
       // repeated failures), never in a toast.
       if (!("requiresConfirmation" in result)) {

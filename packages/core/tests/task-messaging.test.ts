@@ -8,6 +8,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { JsonTaskStateAccess } from "../src/access/json-task-state-access.js";
 import type {
   PullRequestAccess,
   VersionAccess,
@@ -123,10 +124,15 @@ const c = () => core.commands;
 async function mk(title: string): Promise<string> {
   return (await c().createTask({ title, initialPrompt: "", start: true })).id;
 }
-/** A Working task with no workspace binding at all (moved, never started). */
+/** An In progress task with no workspace binding at all (moved, never started). */
 async function unbound(title: string): Promise<string> {
   const id = await backlog(title);
-  await c().moveTask(id, "working");
+  // Straight into In progress through the store: `moveTask` out of the
+  // backlog is Start and would give it a workspace.
+  await new JsonTaskStateAccess(join(stateDir, "tasks.json")).patchTask(
+    id,
+    (task) => ({ ...task, phase: "in-progress", stage: "in-progress" }),
+  );
   return id;
 }
 async function backlog(title: string): Promise<string> {
@@ -192,7 +198,7 @@ describe("send-time rules", () => {
     const a = await mk("A");
     await expect(send(a, "nope")).rejects.toThrow("Task not found: nope");
     const done = await mk("Finished");
-    await c().moveTask(done, "done");
+    await c().toDone(done, { force: { confirmed: true, leaveChildren: true } });
     await expect(send(a, done)).rejects.toThrow(
       `Task ${done} is Done; messages can't be delivered.`,
     );
@@ -322,7 +328,7 @@ describe("send-time rules", () => {
   it("child → Done parent is rejected as Done", async () => {
     const p = await mk("Parent");
     const k = await child(p, "Kid");
-    await c().moveTask(p, "done");
+    await c().toDone(p, { force: { confirmed: true, leaveChildren: true } });
     harness.setLive(p);
     await expect(send(k, p)).rejects.toThrow(/is Done/);
   });
@@ -645,7 +651,7 @@ describe("direct messages between tasks", () => {
       const a = await mk("Alpha");
       const b = await mk("Beta");
       const sent = await send(a, b);
-      await c().moveTask(b, "done");
+      await c().toDone(b, { force: { confirmed: true, leaveChildren: true } });
       const result = await c().approveMessage(sent.message.id, {
         allowBothWays: true,
       });
@@ -752,7 +758,7 @@ describe("direct messages between tasks", () => {
 
     it("ends when either task is Done, and does not come back on reopen", async () => {
       const { a, b } = await granted();
-      await c().moveTask(b, "done");
+      await c().toDone(b, { force: { confirmed: true, leaveChildren: true } });
       expect(await c().listPairGrants()).toEqual([]);
       await c().reopenTask(b);
       harness.setLive(b);
@@ -902,7 +908,7 @@ describe("approval", () => {
     });
     await c().approveMessage(viaSession.message.id);
     const doneSender = await send(a, b);
-    await c().moveTask(a, "done");
+    await c().toDone(a, { force: { confirmed: true, leaveChildren: true } });
     await c().approveMessage(doneSender.message.id);
     expect(
       (await c().listMessages()).filter((m) => m.route === "receipt"),
@@ -921,7 +927,7 @@ describe("approval", () => {
     const a = await mk("A");
     const b = await mk("B");
     const sent = await send(a, b);
-    await c().moveTask(b, "done");
+    await c().toDone(b, { force: { confirmed: true, leaveChildren: true } });
     const result = await c().approveMessage(sent.message.id);
     expect(result.status).toBe("failed");
     expect(result.failureReason).toBe(
@@ -1021,7 +1027,7 @@ describe("claiming", () => {
     const p = await mk("Parent");
     const k = await child(p, "Kid");
     const sent = await send(p, k);
-    await c().moveTask(k, "done");
+    await c().toDone(k, { force: { confirmed: true, leaveChildren: true } });
     expect(await c().claimInboxMessages(k, { idle: true })).toEqual([]);
     const [stored] = await c().listMessages({ taskId: k });
     expect(stored).toMatchObject({ id: sent.message.id, status: "failed" });
@@ -1036,7 +1042,7 @@ describe("claiming", () => {
     await send(p, k1);
     await send(p, k2);
     await send(p, k3);
-    await c().moveTask(k2, "done");
+    await c().toDone(k2, { force: { confirmed: true, leaveChildren: true } });
     await c().deleteTask(k3);
     expect(await c().listTasksWithPendingMessages()).toEqual([k1]);
     const statuses = Object.fromEntries(
@@ -1098,7 +1104,9 @@ describe("derived messaging states", () => {
     expect(await stateOf(second.k)).toBeUndefined();
     harness.setLive(second.p);
     expect((await stateOf(second.k))?.waitingOnParent).toBeDefined();
-    await c().moveTask(second.p, "done");
+    await c().toDone(second.p, {
+      force: { confirmed: true, leaveChildren: true },
+    });
     expect(await stateOf(second.k)).toBeUndefined();
   });
 
@@ -1162,7 +1170,7 @@ describe("findTasks", () => {
       repository: { none: true },
     });
     const done = await mk("Login archived");
-    await c().moveTask(done, "done");
+    await c().toDone(done, { force: { confirmed: true, leaveChildren: true } });
     harness.setLive(p, true);
     harness.setLive(k, false);
 
@@ -1172,7 +1180,8 @@ describe("findTasks", () => {
     expect(byId[p]).toMatchObject({
       run: "running",
       relation: "parent",
-      state: "working",
+      phase: "in-progress",
+      stage: "in-progress",
       title: "Ship the login fix",
     });
     expect(byId[k]).toMatchObject({ run: "your-move", relation: "self" });
@@ -1210,8 +1219,8 @@ describe("attachment pruning", () => {
     const path = sent.message.attachments[0]?.path as string;
 
     expect(await c().pruneMessageAttachments()).toBe(0);
-    await c().moveTask(a, "done");
-    await c().moveTask(b, "done");
+    await c().toDone(a, { force: { confirmed: true, leaveChildren: true } });
+    await c().toDone(b, { force: { confirmed: true, leaveChildren: true } });
     clock.jumpMinutes(29 * 24 * 60);
     expect(await c().pruneMessageAttachments()).toBe(0);
     clock.jumpMinutes(2 * 24 * 60);

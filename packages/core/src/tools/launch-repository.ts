@@ -6,6 +6,7 @@
 // fake `RepositoryInfo[]` arrays.
 
 import type { KnownLocation, LaunchTaskInput } from "../contracts/commands.js";
+import type { TaskTypeDefinition } from "../contracts/stages.js";
 import type { RepositoryInfo } from "../contracts/workspace.js";
 import { parsePullRequestUrl } from "../engines/pull-request-url.js";
 
@@ -128,11 +129,79 @@ export function buildLaunchResultText(input: LaunchResultInput): string {
   );
 }
 
-/** The `launch_task` tool's `mode`: the composer's Task / Review / Chat switch. */
-export type LaunchMode = "task" | "review" | "chat";
+/** The three built-in type ids `launch_task`'s `type` always accepts (docs/language.md "Built-in types"). */
+export const BUILTIN_LAUNCH_TYPES = ["development", "review", "chat"] as const;
+export type LaunchKind = (typeof BUILTIN_LAUNCH_TYPES)[number];
 
-export interface LaunchModeArgs {
-  mode?: LaunchMode | undefined;
+/** True for `development` / `review` / `chat`: resolvable without loading the type files. */
+export function isBuiltinLaunchType(typeId: string): typeId is LaunchKind {
+  return (BUILTIN_LAUNCH_TYPES as readonly string[]).includes(typeId);
+}
+
+/** The deprecated `mode` values (the composer's old Task / Review / Chat switch), accepted for one release. */
+const LEGACY_LAUNCH_MODES: Readonly<Record<string, LaunchKind>> = {
+  task: "development",
+  review: "review",
+  chat: "chat",
+};
+
+/**
+ * The type a launch asks for. `type` wins; the deprecated `mode` alias is read
+ * only when `type` is absent (`task` → `development`, docs/automations.md
+ * A16); neither → `development`.
+ */
+export function resolveLaunchTypeId(args: {
+  type?: string | undefined;
+  mode?: string | undefined;
+}): string {
+  const type = args.type?.trim();
+  if (type) return type;
+  const mode = args.mode?.trim();
+  if (!mode) return "development";
+  const mapped = Object.hasOwn(LEGACY_LAUNCH_MODES, mode)
+    ? LEGACY_LAUNCH_MODES[mode]
+    : undefined;
+  if (!mapped) {
+    throw new Error(
+      `mode must be one of: ${Object.keys(LEGACY_LAUNCH_MODES).join(", ")} (deprecated: pass type instead)`,
+    );
+  }
+  return mapped;
+}
+
+/**
+ * How a type launches, as one of the three built-in shapes: a built-in id is
+ * itself; a user type follows its `folder` setup (`worktree` → like
+ * Development, `pr-checkout` → like Review, `in-place` → like Chat). An id
+ * that is neither throws, listing what exists.
+ */
+export function launchKindOfType(
+  typeId: string,
+  types: ReadonlyArray<Pick<TaskTypeDefinition, "id" | "folder">> = [],
+): LaunchKind {
+  if (isBuiltinLaunchType(typeId)) return typeId;
+  const definition = types.find((candidate) => candidate.id === typeId);
+  if (!definition) {
+    const known = [
+      ...BUILTIN_LAUNCH_TYPES,
+      ...types.map((candidate) => candidate.id),
+    ];
+    throw new Error(
+      `Unknown type "${typeId}". Available: ${[...new Set(known)].join(", ")}.`,
+    );
+  }
+  return definition.folder === "pr-checkout"
+    ? "review"
+    : definition.folder === "in-place"
+      ? "chat"
+      : "development";
+}
+
+export interface LaunchTypeArgs {
+  /** The type's launch shape (`launchKindOfType`). */
+  kind: LaunchKind;
+  /** The type id as asked, for error messages. */
+  type?: string | undefined;
   /** The tool's `repository` string, if given. */
   repository?: string | undefined;
   /** A PR URL, or a PR number (then `repository` names its repository). */
@@ -140,7 +209,7 @@ export interface LaunchModeArgs {
   role?: "author" | "reviewer" | undefined;
 }
 
-export interface ResolvedLaunchMode {
+export interface ResolvedLaunchType {
   /** The `repository` string to resolve (a PR URL supplies it when omitted). */
   repository: string;
   inPlace?: true;
@@ -149,14 +218,15 @@ export interface ResolvedLaunchMode {
 }
 
 /**
- * Map the tool's `mode` / `pullRequest` / `role` onto `LaunchTaskInput`,
- * the way the composer does (see /docs/new-task-composer.md "Task / Review
- * / Chat"): `chat` runs in place and takes no PR; `review` needs a PR and
- * leaves the role to GitHub (`viewerIsAuthor`) unless `role` says;
- * `task` with a PR continues it as its `author`.
+ * Map the tool's `type` / `pullRequest` / `role` onto `LaunchTaskInput`, the
+ * way the composer does (see /docs/new-task-composer.md): a Chat-shaped type
+ * runs in place and takes no PR; a Review-shaped one needs a PR and leaves
+ * the role to GitHub (`viewerIsAuthor`) unless `role` says; a
+ * Development-shaped one with a PR continues it as its `author`.
  */
-export function resolveLaunchMode(args: LaunchModeArgs): ResolvedLaunchMode {
-  const mode = args.mode ?? "task";
+export function resolveLaunchType(args: LaunchTypeArgs): ResolvedLaunchType {
+  const kind = args.kind;
+  const label = args.type ?? kind;
   const repositoryArg = args.repository?.trim() || undefined;
   // "none": the caller confirmed a task that only mentions a PR (see
   // `pullRequestMention`) is not about working on it.
@@ -165,19 +235,19 @@ export function resolveLaunchMode(args: LaunchModeArgs): ResolvedLaunchMode {
   if (args.role && !prArg) {
     throw new Error("role only applies together with pullRequest");
   }
-  if (mode === "chat") {
+  if (kind === "chat") {
     if (prArg) {
       throw new Error(
-        'mode "chat" takes no pullRequest; use mode "review" to work on a pull request',
+        `type "${label}" takes no pullRequest; use type "review" to work on a pull request`,
       );
     }
     if (!repositoryArg) throw new Error("repository is required");
     return { repository: repositoryArg, inPlace: true };
   }
   if (!prArg) {
-    if (mode === "review") {
+    if (kind === "review") {
       throw new Error(
-        'mode "review" needs pullRequest (a PR URL, or a PR number together with repository)',
+        `type "${label}" needs pullRequest (a PR URL, or a PR number together with repository)`,
       );
     }
     if (!repositoryArg) throw new Error("repository is required");
@@ -202,7 +272,7 @@ export function resolveLaunchMode(args: LaunchModeArgs): ResolvedLaunchMode {
       `pullRequest must be a PR URL (…/org/repo/pull/12) or number: ${prArg}`,
     );
   }
-  const role = args.role ?? (mode === "task" ? "author" : undefined);
+  const role = args.role ?? (kind === "development" ? "author" : undefined);
   return {
     repository,
     pullRequest: number,

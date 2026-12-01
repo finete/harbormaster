@@ -1,7 +1,7 @@
 // Settings → General (docs/settings.md "Settings in v1"): code folder (with
 // the same folder picker the wizard's code step uses), branch prefix,
 // terminal font size, desktop notifications (S11), and the automation state read-only with a link to
-// the Rules page, where its switch lives (S13).
+// the Automations page, where its switch lives (S13).
 
 import { FolderOpen } from "lucide-react";
 import type { JSX } from "react";
@@ -15,11 +15,11 @@ import { DescribedSetting, SettingRow, SettingsCard } from "./SettingRow";
 export function GeneralSection({
   model,
   snapshot,
-  onOpenRules,
+  onOpenAutomations,
 }: {
   model: Pick<SettingsModel, "update">;
   snapshot: SettingsSnapshot;
-  onOpenRules(): void;
+  onOpenAutomations(): void;
 }): JSX.Element {
   const automation = findSetting(snapshot, "automation");
   return (
@@ -80,8 +80,8 @@ export function GeneralSection({
       </SettingRow>
       <SettingRow
         testId="setting-row-automation"
-        title={automation?.title ?? "Automation"}
-        help="Whether board rules run. The switch is on the Rules page."
+        title={automation?.title ?? "Automations"}
+        help="Whether automations run. The switch is on the Automations page."
       >
         <span
           data-testid="settings-automation-state"
@@ -92,10 +92,10 @@ export function GeneralSection({
         <Button
           variant="ghost"
           size="sm"
-          data-testid="settings-manage-rules"
-          onClick={onOpenRules}
+          data-testid="settings-manage-automations"
+          onClick={onOpenAutomations}
         >
-          Manage rules →
+          Manage automations →
         </Button>
       </SettingRow>
     </SettingsCard>

@@ -551,7 +551,7 @@ describe.skipIf(!gitAvailable)("reopenTask", () => {
       objective: "  Now add tests  ",
     });
     expect(result.warning).toBeUndefined();
-    expect(result.task.state).toBe("working");
+    expect(result.task.phase).toBe("in-progress");
     expect(result.task.completedAt).toBeUndefined();
     expect(result.task.branch).not.toBe(done.branch);
     expect(result.task.initialPrompt).toBe("Now add tests");
@@ -627,7 +627,7 @@ describe.skipIf(!gitAvailable)("reopenTask", () => {
     const { done, file } = await doneTaskWithSession(f);
     await rm(file);
     const result = await f.manager.reopenTask(done.id);
-    expect(result.task.state).toBe("working");
+    expect(result.task.phase).toBe("in-progress");
     expect(result.warning).toMatch(/previous conversation not found/);
     // A fresh session under the new cycle's pre-assigned id.
     const launch = await f.manager.claimSessionLaunch(done.id);
@@ -652,7 +652,7 @@ describe.skipIf(!gitAvailable)("reopenTask", () => {
     expect(done).not.toHaveProperty("warning");
 
     const result = await f.manager.reopenTask(task.id);
-    expect(result.task.state).toBe("working");
+    expect(result.task.phase).toBe("in-progress");
     expect(result.task.branch).toBe(task.branch);
     const after = await f.manager.getTaskWorkspace(task.id);
     expect(after?.worktreePath).toBe(before.worktreePath);
@@ -673,7 +673,7 @@ describe.skipIf(!gitAvailable)("reopenTask", () => {
       "replaceTask unavailable",
     );
 
-    expect((await f.manager.getTask(done.id))?.state).toBe("done");
+    expect((await f.manager.getTask(done.id))?.phase).toBe("done");
     expect(await f.manager.getTaskWorkspace(done.id)).toEqual(bindingBefore);
     expect(await branches(f.checkout)).toEqual(branchesBefore);
     expect(
@@ -683,7 +683,9 @@ describe.skipIf(!gitAvailable)("reopenTask", () => {
     ).toHaveLength(1);
 
     // A failed reopen leaves nothing in flight: the next one runs.
-    expect((await f.manager.reopenTask(done.id)).task.state).toBe("working");
+    expect((await f.manager.reopenTask(done.id)).task.phase).toBe(
+      "in-progress",
+    );
   });
 
   it("rolls back the new worktree + branch when the binding write fails", async () => {
@@ -695,7 +697,7 @@ describe.skipIf(!gitAvailable)("reopenTask", () => {
     await expect(f.manager.reopenTask(done.id)).rejects.toThrow(
       "replaceBinding unavailable",
     );
-    expect((await f.manager.getTask(done.id))?.state).toBe("done");
+    expect((await f.manager.getTask(done.id))?.phase).toBe("done");
     expect(await branches(f.checkout)).toEqual(branchesBefore);
   });
 
@@ -724,7 +726,7 @@ describe.skipIf(!gitAvailable)("reopenTask", () => {
     const result = await f.manager.reopenTask(scratch.id, {
       objective: "Again",
     });
-    expect(result.task.state).toBe("working");
+    expect(result.task.phase).toBe("in-progress");
     expect(result.task.initialPrompt).toBe("Again");
     expect(await f.manager.getTaskWorkspace(scratch.id)).toMatchObject({
       worktreePath: before?.worktreePath,
@@ -750,7 +752,7 @@ describe.skipIf(!gitAvailable)("reopenTask", () => {
     await expect(f.manager.reopenTask(scratch.id)).rejects.toThrow(
       "replaceTask unavailable",
     );
-    expect((await f.manager.getTask(scratch.id))?.state).toBe("done");
+    expect((await f.manager.getTask(scratch.id))?.phase).toBe("done");
     expect(await f.manager.getTaskWorkspace(scratch.id)).toEqual(parked);
   });
 

@@ -1,7 +1,7 @@
 // "Export diagnostics" (release plan R17: no telemetry, a user-initiated zip
 // instead). Collects recent tails of `<userData>/logs` (see
 // diagnostics-limits.ts), a redacted copy of the state dir's config.json,
-// the app / Electron / Node versions, (best effort) the `harbormaster rules
+// the app / Electron / Node versions, (best effort) the `harbormaster automations
 // list` output and a `state/` snapshot built through core commands into one
 // size-capped archive the user can attach to a bug report, with a
 // `manifest.json` (random per-bundle id, file sizes, limits applied).
@@ -127,8 +127,8 @@ export interface DiagnosticsInput {
   configFile: string;
   /** Free-form environment facts (app / electron / node versions, ...). */
   versions: Record<string, string | boolean | undefined>;
-  /** `harbormaster rules list` output, or why it is missing. */
-  rulesList?: string;
+  /** `harbormaster automations list` output, or why it is missing. */
+  automationsList?: string;
   /** `tasks-summary.json`'s content (see `buildTasksSummary`), already built through the core command API — this module never reads state files directly. */
   tasksSummary?: TaskSummaryEntry[];
   /** `environment.json`'s content (see `buildEnvironmentInfo`). */
@@ -164,7 +164,7 @@ export interface DiagnosticsInput {
 /** Per-file caps for the non-log files (logs get the budget that is left). */
 const FILE_CAPS = {
   config: 256 * 1024,
-  rulesList: 256 * 1024,
+  automationsList: 256 * 1024,
   tasksSummary: 512 * 1024,
   environment: 64 * 1024,
   doctor: 512 * 1024,
@@ -256,10 +256,10 @@ export function buildDiagnosticsZip(input: DiagnosticsInput): Buffer {
     "config.redacted.json",
     capText(redactedConfigText(input.configFile), FILE_CAPS.config),
   );
-  if (input.rulesList !== undefined) {
+  if (input.automationsList !== undefined) {
     add(
-      "rules-list.txt",
-      capText(redactString(input.rulesList), FILE_CAPS.rulesList),
+      "automations-list.txt",
+      capText(redactString(input.automationsList), FILE_CAPS.automationsList),
     );
   }
   if (input.tasksSummary !== undefined) {
@@ -502,7 +502,12 @@ export function diagnosticsTask(task: Task): Record<string, unknown> {
   return compact({
     id: task.id,
     kind: task.kind,
-    state: task.state,
+    type: task.type,
+    stage: task.stage,
+    phase: task.phase,
+    stageInputs: task.stageInputs ? Object.keys(task.stageInputs) : undefined,
+    environment: task.environment,
+    outcome: task.outcome,
     title: task.title,
     hasInitialPrompt: Boolean(task.initialPrompt),
     initialPromptDeliveredAt: task.initialPromptDeliveredAt,
@@ -517,7 +522,6 @@ export function diagnosticsTask(task: Task): Record<string, unknown> {
     targetBranch: task.targetBranch,
     pr: task.pr,
     issueRef: task.issueRef,
-    awaiting: task.awaiting,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     stateChangedAt: task.stateChangedAt,
@@ -690,7 +694,10 @@ export interface TaskSummaryBinding {
 export interface TaskSummaryEntry {
   id: string;
   kind: string;
-  state: string;
+  /** The task's type, stage and phase (docs/language.md). */
+  type: string;
+  stage: string;
+  phase: string;
   /** Titles are fine in a diagnostics bundle — only prompts/message bodies are excluded. */
   title: string;
   harness?: string;
@@ -725,7 +732,9 @@ export async function buildTasksSummary(
       const entry: TaskSummaryEntry = {
         id: task.id,
         kind: task.kind,
-        state: task.state,
+        type: task.type,
+        stage: task.stage,
+        phase: task.phase,
         title: task.title,
         hasPr: Boolean(task.pr),
         ...(task.harness ? { harness: task.harness } : {}),

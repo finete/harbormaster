@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   BOARD_COLLAPSED_COLUMNS_KEY,
   BOARD_COLLAPSED_GROUPS_KEY,
+  BOARD_VIEW_KEY,
+  migrateBoardColumnId,
+  migrateBoardGroupKey,
   readBoardCollapsedColumns,
   readBoardCollapsedGroups,
+  readBoardView,
   readCollapsedGroups,
   readCollapsedLineageParents,
   readDetachedChildIds,
@@ -17,6 +21,7 @@ import {
   type StorageLike,
   storeBoardCollapsedColumns,
   storeBoardCollapsedGroups,
+  storeBoardView,
   storeCollapsedGroups,
   storeCollapsedLineageParents,
   storeDetachedChildIds,
@@ -95,10 +100,10 @@ describe("board collapsed groups persistence", () => {
     storeCollapsedGroups(storage, new Set(["rail-group"]));
     storeBoardCollapsedGroups(
       storage,
-      new Set(["backlog:scratch", "awaiting:Review::scratch"]),
+      new Set(["backlog:scratch", "waiting:in-review::scratch"]),
     );
     expect(readBoardCollapsedGroups(storage)).toEqual(
-      new Set(["backlog:scratch", "awaiting:Review::scratch"]),
+      new Set(["backlog:scratch", "waiting:in-review::scratch"]),
     );
     expect(readCollapsedGroups(storage)).toEqual(new Set(["rail-group"]));
     expect(BOARD_COLLAPSED_GROUPS_KEY).not.toBe(SIDEBAR_COLLAPSED_GROUPS_KEY);
@@ -175,5 +180,87 @@ describe("sidebar order persistence", () => {
     expect(readDetachedChildIds(storage)).toEqual(new Set(["x", "y"]));
     storage.setItem(SIDEBAR_GROUP_ORDER_KEY, "not json");
     expect(readGroupOrder(storage)).toEqual([]);
+  });
+});
+
+describe("board localStorage migrations (docs/language.md)", () => {
+  it("maps the old column ids on read: working → in-progress, awaiting → waiting", () => {
+    const storage = fakeStorage();
+    storage.setItem(
+      BOARD_COLLAPSED_COLUMNS_KEY,
+      JSON.stringify(["backlog", "working", "awaiting", "done", "approved"]),
+    );
+    expect(readBoardCollapsedColumns(storage)).toEqual(
+      new Set(["backlog", "in-progress", "waiting", "done", "approved"]),
+    );
+  });
+
+  it("keeps already-migrated column ids and collapses duplicates", () => {
+    const storage = fakeStorage();
+    storage.setItem(
+      BOARD_COLLAPSED_COLUMNS_KEY,
+      JSON.stringify(["working", "in-progress"]),
+    );
+    expect(readBoardCollapsedColumns(storage)).toEqual(
+      new Set(["in-progress"]),
+    );
+  });
+
+  it("is idempotent: writing the migrated set back reads the same", () => {
+    const storage = fakeStorage();
+    storage.setItem(
+      BOARD_COLLAPSED_COLUMNS_KEY,
+      JSON.stringify(["working", "awaiting"]),
+    );
+    storeBoardCollapsedColumns(storage, readBoardCollapsedColumns(storage));
+    expect(readBoardCollapsedColumns(storage)).toEqual(
+      new Set(["in-progress", "waiting"]),
+    );
+    expect(storage.getItem(BOARD_COLLAPSED_COLUMNS_KEY)).toBe(
+      JSON.stringify(["in-progress", "waiting"]),
+    );
+  });
+
+  it("remaps group keys' column part and drops the old awaiting kind groups", () => {
+    expect(migrateBoardColumnId("working")).toBe("in-progress");
+    expect(migrateBoardGroupKey("working:github.com/o/r")).toBe(
+      "in-progress:github.com/o/r",
+    );
+    expect(migrateBoardGroupKey("backlog:scratch")).toBe("backlog:scratch");
+    expect(migrateBoardGroupKey("awaiting:Review::scratch")).toBeUndefined();
+    const storage = fakeStorage();
+    storage.setItem(
+      BOARD_COLLAPSED_GROUPS_KEY,
+      JSON.stringify([
+        "working:scratch",
+        "awaiting:Review::scratch",
+        "done:scratch",
+      ]),
+    );
+    expect(readBoardCollapsedGroups(storage)).toEqual(
+      new Set(["in-progress:scratch", "done:scratch"]),
+    );
+  });
+});
+
+describe("board view persistence", () => {
+  it("defaults to All tasks when never written, malformed, or naming no type", () => {
+    const storage = fakeStorage();
+    expect(readBoardView(storage)).toEqual({ kind: "all" });
+    storage.setItem(BOARD_VIEW_KEY, "{nope");
+    expect(readBoardView(storage)).toEqual({ kind: "all" });
+    storage.setItem(BOARD_VIEW_KEY, JSON.stringify({ kind: "type" }));
+    expect(readBoardView(storage)).toEqual({ kind: "all" });
+    storage.setItem(BOARD_VIEW_KEY, JSON.stringify({ kind: "other" }));
+    expect(readBoardView(storage)).toEqual({ kind: "all" });
+  });
+
+  it("round-trips a type's view under harbormaster.board.view", () => {
+    const storage = fakeStorage();
+    storeBoardView(storage, { kind: "type", typeId: "review" });
+    expect(BOARD_VIEW_KEY).toBe("harbormaster.board.view");
+    expect(readBoardView(storage)).toEqual({ kind: "type", typeId: "review" });
+    storeBoardView(storage, { kind: "all" });
+    expect(readBoardView(storage)).toEqual({ kind: "all" });
   });
 });

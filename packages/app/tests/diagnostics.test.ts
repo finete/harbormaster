@@ -163,7 +163,7 @@ describe("zip writer", () => {
 });
 
 describe("buildDiagnosticsZip", () => {
-  it("bundles logs, the redacted config, versions and the rules list", () => {
+  it("bundles logs, the redacted config, versions and the automations list", () => {
     const dir = tempDir();
     const logsDir = path.join(dir, "logs");
     mkdirSync(path.join(logsDir, "old"), { recursive: true });
@@ -181,7 +181,7 @@ describe("buildDiagnosticsZip", () => {
         logsDir,
         configFile,
         versions: { app: "1.2.3", electron: "33.3.1", node: "20.18.1" },
-        rulesList: "review-changes-requested\n",
+        automationsList: "review-changes-requested\n",
         now: new Date(0),
       }),
     );
@@ -190,11 +190,11 @@ describe("buildDiagnosticsZip", () => {
       "harbormaster-diagnostics-1970-01-01-00-00-00.zip",
     );
     expect(unzipList(zipPath).sort()).toEqual([
+      "automations-list.txt",
       "config.redacted.json",
       "logs/README.txt",
       "logs/wake.log",
       "manifest.json",
-      "rules-list.txt",
       "versions.json",
     ]);
     expect(JSON.parse(unzipRead(zipPath, "config.redacted.json"))).toEqual({
@@ -248,7 +248,9 @@ describe("buildDiagnosticsZip", () => {
           {
             id: "t1",
             kind: "standalone",
-            state: "working",
+            type: "development",
+            stage: "in-progress",
+            phase: "in-progress",
             title: "Fix it",
             hasPr: false,
           },
@@ -275,7 +277,9 @@ describe("buildDiagnosticsZip", () => {
       {
         id: "t1",
         kind: "standalone",
-        state: "working",
+        type: "development",
+        stage: "in-progress",
+        phase: "in-progress",
         title: "Fix it",
         hasPr: false,
       },
@@ -289,8 +293,9 @@ describe("buildDiagnosticsZip", () => {
 function fakeTask(overrides: Record<string, unknown> = {}): BoardColumn[] {
   return [
     {
-      state: "working",
-      title: "Working",
+      id: "in-progress",
+      phase: "in-progress",
+      title: "In progress",
       groups: [
         {
           id: "g1",
@@ -298,7 +303,9 @@ function fakeTask(overrides: Record<string, unknown> = {}): BoardColumn[] {
             {
               id: "t1",
               kind: "standalone",
-              state: "working",
+              type: "development",
+              stage: "in-progress",
+              phase: "in-progress",
               title: "Fix the bug",
               initialPrompt: "do not leak this prompt text",
               createdAt: "2024-01-01T00:00:00.000Z",
@@ -344,7 +351,9 @@ describe("buildTasksSummary", () => {
       {
         id: "t1",
         kind: "standalone",
-        state: "working",
+        type: "development",
+        stage: "in-progress",
+        phase: "in-progress",
         title: "Fix the bug",
         hasPr: true,
         harness: "pi",
@@ -645,12 +654,14 @@ describe("buildDiagnosticsZip manifest, limits and home replacement", () => {
   const fullInput = () => ({
     ...fixture(),
     versions: { app: "9.9.9", cwd: `${home}/Code` },
-    rulesList: `rules in ${home}/.harbormaster/rules\n`,
+    automationsList: `automations in ${home}/.harbormaster/automations\n`,
     tasksSummary: [
       {
         id: "t1",
         kind: "standalone",
-        state: "working",
+        type: "development",
+        stage: "in-progress",
+        phase: "in-progress",
         title: "x",
         hasPr: false,
         binding: { worktreePath: `${home}/w/t1`, hasSessionPath: true },
@@ -965,7 +976,9 @@ describe("buildDiagnosticsState", () => {
     const [entry] = state.tasks ?? [];
     expect(entry?.task).toMatchObject({
       id: "t1",
-      state: "working",
+      type: "development",
+      stage: "in-progress",
+      phase: "in-progress",
       hasInitialPrompt: true,
       createdAt: "2024-01-01T00:00:00.000Z",
       launch: { status: "started" },

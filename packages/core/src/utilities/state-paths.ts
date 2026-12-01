@@ -34,7 +34,9 @@ export interface StatePaths {
   readonly attachmentsDir: string;
   /** The app's local tool socket (see `resolveSocketPath`). */
   readonly socketFile: string;
-  /** `<stateDir>/rules/`: `rules.yaml`, `repos/<repository id>.yaml`, JS escape-hatch modules. */
+  /** `<stateDir>/automations/`: `general.yaml`, `types/<id>.yaml`, `legacy-repos/`, JS escape-hatch modules. */
+  readonly automationsDir: string;
+  /** `<stateDir>/rules/`: the pre-rename folder, read once by the folder migration and then kept as a backup source. */
   readonly rulesDir: string;
   /** `<stateDir>/sources/`: last snapshot + cursor per event source, the pending-move queue. */
   readonly sourcesDir: string;
@@ -94,6 +96,7 @@ export function resolveStatePaths(
     doorbellDir: join(stateDir, "messages", "doorbell"),
     attachmentsDir: join(stateDir, "messages", "attachments"),
     socketFile: resolveSocketPath(stateDir),
+    automationsDir: join(stateDir, "automations"),
     rulesDir: join(stateDir, "rules"),
     sourcesDir: join(stateDir, "sources"),
     eventsDir: join(stateDir, "events"),

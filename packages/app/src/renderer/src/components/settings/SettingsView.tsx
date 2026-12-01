@@ -1,4 +1,4 @@
-// The Settings page (docs/settings.md): a page like Inbox / Rules / Costs
+// The Settings page (docs/settings.md): a page like Inbox / Automations / Costs
 // (S2: Cmd/Ctrl+, or the app menu's "Settings…"; Esc goes back), sections
 // on the left and the selected one on the right (S7), each section its own
 // component. Changes apply immediately (S5); the page follows config.json
@@ -66,7 +66,7 @@ export function SettingsView({
   onSectionChange,
   active,
   onBack,
-  onOpenRules,
+  onOpenAutomations,
   onRunSetup,
 }: {
   section: SettingSectionId;
@@ -75,8 +75,8 @@ export function SettingsView({
   active: boolean;
   /** Esc: back to the previous view. */
   onBack(): void;
-  /** General → "Manage rules →" (the automation switch lives there, S13). */
-  onOpenRules(): void;
+  /** General → "Manage automations →" (the automation switch lives there, S13). */
+  onOpenAutomations(): void;
   /** Footer → "Run setup again". */
   onRunSetup(): void;
 }): JSX.Element {
@@ -216,7 +216,7 @@ export function SettingsView({
               <GeneralSection
                 model={model}
                 snapshot={snapshot}
-                onOpenRules={onOpenRules}
+                onOpenAutomations={onOpenAutomations}
               />
             ) : section === "agents" ? (
               <AgentsSection

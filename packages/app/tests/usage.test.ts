@@ -45,7 +45,7 @@ function task(id: string, usage?: TaskUsage, extra: Partial<Task> = {}): Task {
   return {
     id,
     title: id,
-    state: "working",
+    phase: "in-progress",
     ...(usage ? { usage } : {}),
     ...extra,
   } as Task;
@@ -106,7 +106,7 @@ function row(extra: Partial<TaskUsageRow> & { taskId: string }): TaskUsageRow {
     title: extra.taskId,
     repository: "github.com/acme/widgets",
     harness: "pi",
-    state: "done",
+    phase: "done",
     usage: ready(100),
     ...extra,
   };
@@ -164,7 +164,7 @@ describe("usageRowsToCsv", () => {
         taskId: "t2",
         harness: "my-cli",
         repository: "",
-        state: "working",
+        phase: "in-progress",
         usage: {
           status: "unavailable",
           reason: "unsupported",
@@ -182,9 +182,9 @@ describe("usageRowsToCsv", () => {
       }),
     ]);
     expect(csv.split("\r\n")).toEqual([
-      "taskId,title,repository,harness,state,completedAt,models,input,output,cacheRead,cacheWrite,totalTokens,turns,cost,costSource,subtaskCount,subtaskTokens",
+      "taskId,title,repository,harness,phase,completedAt,models,input,output,cacheRead,cacheWrite,totalTokens,turns,cost,costSource,subtaskCount,subtaskTokens",
       't1,"Fix ""quotes"", commas\nand lines",github.com/acme/widgets,pi,done,2026-11-16T10:00:00.000Z,claude-opus;gpt-5,1200,34,5000000,7,5001241,3,1.5,pi,2,100',
-      "t2,t2,,my-cli,working,,,,,,,,,,,,",
+      "t2,t2,,my-cli,in-progress,,,,,,,,,,,,",
       "",
     ]);
   });

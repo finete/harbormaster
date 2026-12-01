@@ -44,13 +44,13 @@ describe("createCore", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("starts with an empty board across all four columns", async () => {
+  it("starts with an empty board across the four phase columns", async () => {
     const columns = await core.commands.listBoard();
-    expect(columns.map((c) => c.state)).toEqual([
-      "backlog",
-      "working",
-      "awaiting",
-      "done",
+    expect(columns.map((c) => [c.id, c.title])).toEqual([
+      ["backlog", "Backlog"],
+      ["in-progress", "In progress"],
+      ["waiting", "Waiting"],
+      ["done", "Done"],
     ]);
     expect(columns.every((c) => columnTasks(c).length === 0)).toBe(true);
   });
@@ -61,94 +61,94 @@ describe("createCore", () => {
       initialPrompt: "Port pi-home core",
     });
 
-    expect(task.state).toBe("backlog");
-    // No repository: scratch ("chat") work.
-    expect(task.kind).toBe("temp_task");
+    expect(task).toMatchObject({
+      phase: "backlog",
+      stage: "backlog",
+      // No repository: scratch work, a Chat.
+      type: "chat",
+      kind: "temp_task",
+    });
+    expect(task).not.toHaveProperty("state");
 
     const columns = await core.commands.listBoard();
-    const backlog = columns.find((c) => c.state === "backlog") as BoardColumn;
+    const backlog = columns.find((c) => c.id === "backlog") as BoardColumn;
     expect(columnTasks(backlog)).toEqual([task]);
 
     expect(await core.commands.getTask(task.id)).toEqual(task);
   });
 
-  it("moveTask transitions a task between columns and updates stateChangedAt", async () => {
+  it("moveTask transitions a task between stages and updates stateChangedAt", async () => {
     const task = await core.commands.createTask({
       title: "Ship phase 1",
       initialPrompt: "Port pi-home core",
     });
     clock.advance(1000);
 
-    const moved = await core.commands.moveTask(task.id, "working");
-    expect(moved.state).toBe("working");
+    const moved = await core.commands.moveTask(task.id, "in-progress");
+    expect(moved).toMatchObject({ phase: "in-progress", stage: "in-progress" });
     expect(moved.stateChangedAt).not.toBe(task.stateChangedAt);
 
     const columns = await core.commands.listBoard();
-    expect(columnTasks(columns.find((c) => c.state === "backlog")!)).toEqual(
-      [],
-    );
-    expect(columnTasks(columns.find((c) => c.state === "working")!)).toEqual([
+    expect(columnTasks(columns.find((c) => c.id === "backlog")!)).toEqual([]);
+    expect(columnTasks(columns.find((c) => c.id === "in-progress")!)).toEqual([
       moved,
     ]);
   });
 
-  it("moveTask rejects an illegal transition", async () => {
+  it("moveTask rejects an illegal transition, an unknown stage and a done stage", async () => {
     const task = await core.commands.createTask({
       title: "Ship phase 1",
       initialPrompt: "Port pi-home core",
     });
-    // backlog -> awaiting is the illegal edge (backlog may go to working or done).
+    // backlog -> waiting is the illegal edge (backlog may go to in progress or done).
     await expect(
-      core.commands.moveTask(task.id, "awaiting", {
-        awaiting: { kind: "review" },
-      }),
+      core.commands.moveTask(task.id, "waiting-on-reply"),
     ).rejects.toThrow(/Cannot move/);
-  });
-
-  it("moveTask to awaiting requires an awaiting reason", async () => {
-    const task = await core.commands.createTask({
-      title: "Ship phase 1",
-      initialPrompt: "Port pi-home core",
-    });
-    await core.commands.moveTask(task.id, "working");
-
-    await expect(core.commands.moveTask(task.id, "awaiting")).rejects.toThrow(
-      /awaiting reason/,
+    await expect(core.commands.moveTask(task.id, "nope")).rejects.toThrow(
+      /No stage "nope" in type "chat"/,
     );
+    await expect(core.commands.moveTask(task.id, "done")).rejects.toThrow(
+      /toDone/,
+    );
+    expect((await core.commands.getTask(task.id))?.phase).toBe("backlog");
   });
 
-  it("moveTask to awaiting stores the awaiting reason and clears it on exit", async () => {
+  it("moveTask to a waiting stage records its inputs and clears them on exit", async () => {
     const task = await core.commands.createTask({
       title: "Ship phase 1",
       initialPrompt: "Port pi-home core",
     });
-    await core.commands.moveTask(task.id, "working");
+    await core.commands.moveTask(task.id, "in-progress");
 
-    const awaiting = await core.commands.moveTask(task.id, "awaiting", {
-      awaiting: { kind: "review" },
+    const waiting = await core.commands.moveTask(task.id, "waiting-on-reply", {
+      inputs: { permalink: "https://acme.slack.com/p1" },
     });
-    expect(awaiting.awaiting).toEqual({ kind: "review" });
+    expect(waiting).toMatchObject({
+      phase: "waiting",
+      stage: "waiting-on-reply",
+      stageInputs: { permalink: "https://acme.slack.com/p1" },
+    });
 
-    const backToDev = await core.commands.moveTask(task.id, "working");
-    expect(backToDev.awaiting).toBeUndefined();
+    const back = await core.commands.moveTask(task.id, "in-progress");
+    expect(back.stageInputs).toBeUndefined();
+    expect(back.phase).toBe("in-progress");
   });
 
-  it("moveTask within awaiting updates the stored reason", async () => {
+  it("moveTask within the waiting phase replaces the stage's inputs", async () => {
     const task = await core.commands.createTask({
       title: "Ship phase 1",
       initialPrompt: "Port pi-home core",
     });
-    await core.commands.moveTask(task.id, "working");
-    await core.commands.moveTask(task.id, "awaiting", {
-      awaiting: { kind: "review" },
+    await core.commands.moveTask(task.id, "in-progress");
+    await core.commands.moveTask(task.id, "waiting-on-reply", {
+      inputs: { permalink: "https://acme.slack.com/p1" },
     });
 
-    const updated = await core.commands.moveTask(task.id, "awaiting", {
-      awaiting: { kind: "slack", permalink: "https://acme.slack.com/p1" },
+    const updated = await core.commands.moveTask(task.id, "waiting-on-reply", {
+      inputs: { permalink: "https://acme.slack.com/p2" },
     });
-    expect(updated.awaiting).toEqual({
-      kind: "slack",
-      permalink: "https://acme.slack.com/p1",
+    expect(updated.stageInputs).toEqual({
+      permalink: "https://acme.slack.com/p2",
     });
   });
 
@@ -186,7 +186,7 @@ describe("createCore", () => {
     });
 
     expect(updated.title).toBe("Ship phase 1 (renamed)");
-    expect(updated.state).toBe("backlog");
+    expect(updated.phase).toBe("backlog");
   });
 
   it("setTaskParent nests an existing task, un-nests it, and refuses cycles and too-deep trees", async () => {
@@ -258,15 +258,15 @@ describe("createCore", () => {
       title: "Ship phase 1",
       initialPrompt: "Port pi-home core",
     });
-    await core.commands.moveTask(task.id, "working");
+    await core.commands.moveTask(task.id, "in-progress");
     await core.commands.deleteTask(task.id);
 
     expect(events).toHaveLength(3);
     expect(
-      columnTasks(events[0]!.find((c) => c.state === "backlog")!),
+      columnTasks(events[0]!.find((c) => c.id === "backlog")!),
     ).toHaveLength(1);
     expect(
-      columnTasks(events[1]!.find((c) => c.state === "working")!),
+      columnTasks(events[1]!.find((c) => c.id === "in-progress")!),
     ).toHaveLength(1);
     expect(events[2]!.every((c) => columnTasks(c).length === 0)).toBe(true);
 
@@ -276,16 +276,16 @@ describe("createCore", () => {
   it("emits task-changed with the updated task on create and move", async () => {
     const changes: string[] = [];
     core.events.on("task-changed", (payload) => {
-      changes.push(`${payload.task.id}:${payload.task.state}`);
+      changes.push(`${payload.task.id}:${payload.task.phase}`);
     });
 
     const task = await core.commands.createTask({
       title: "Ship phase 1",
       initialPrompt: "Port pi-home core",
     });
-    await core.commands.moveTask(task.id, "working");
+    await core.commands.moveTask(task.id, "in-progress");
 
-    expect(changes).toEqual([`${task.id}:backlog`, `${task.id}:working`]);
+    expect(changes).toEqual([`${task.id}:backlog`, `${task.id}:in-progress`]);
   });
 
   it("persists tasks to the injected state directory across core instances", async () => {

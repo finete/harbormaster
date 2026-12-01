@@ -152,9 +152,9 @@ test("Import… lists, imports, shows on the board, and Undo import removes the 
   await window.getByTestId("import-submit").click();
   await expect(window.getByTestId("import-dialog")).toHaveCount(0);
 
-  // Both are Working cards, highlighted on the board; no toast, the inbox
+  // Both are In progress cards, highlighted on the board; no toast, the inbox
   // item is the summary. The rail lists them too, not started (no agent ran).
-  const working = window.getByTestId("column-working-cards");
+  const working = window.getByTestId("column-in-progress-cards");
   await expect(working).toContainText("Alpha work");
   await expect(working).toContainText("Import fixture thread");
   await expect(window.locator('[data-highlighted="true"]')).toHaveCount(2);
@@ -176,7 +176,9 @@ test("Import… lists, imports, shows on the board, and Undo import removes the 
     .getByRole("button", { name: "Undo import" })
     .click();
   await window.getByTestId("board-button").click();
-  await expect(window.locator("[data-selected]")).toHaveCount(0);
+  await expect(
+    window.locator('[data-testid^="card-"][data-selected]'),
+  ).toHaveCount(0);
   await expect(notStarted).toHaveCount(0);
   expect(existsSync(path.join(alpha, "wt"))).toBe(true);
   expect(existsSync(path.join(beta, "wt"))).toBe(true);

@@ -393,7 +393,7 @@ test("Export CSV saves the table's rows through main", async () => {
   await expect.poll(() => existsSync(savePath)).toBe(true);
   const lines = readFileSync(savePath, "utf8").split("\r\n");
   expect(lines[0]).toBe(
-    "taskId,title,repository,harness,state,completedAt,models,input,output,cacheRead,cacheWrite,totalTokens,turns,cost,costSource,subtaskCount,subtaskTokens",
+    "taskId,title,repository,harness,phase,completedAt,models,input,output,cacheRead,cacheWrite,totalTokens,turns,cost,costSource,subtaskCount,subtaskTokens",
   );
   // Same rows, same order as the table; raw numbers, RFC 4180 quoting.
   expect(lines.slice(1, -1).map((line) => line.split(",")[0])).toEqual([

@@ -8,7 +8,8 @@ import { expect, type Page } from "@playwright/test";
 /**
  * Pick where the draft runs: a repository id, the nth discovered repository
  * (`{ index: 1 }` = the first, matching the old `<select>`'s placeholder
- * offset), or "none" (no folder, the old Chat mode).
+ * offset), or "none" (no folder, the old Chat mode: a Development task needs
+ * a git branch, so picking no folder also picks the Chat type).
  */
 export async function chooseWhere(
   page: Page,
@@ -47,6 +48,7 @@ export async function chooseWhere(
       .click();
   }
   await expect(menu).toHaveCount(0);
+  if (target === "none") await page.getByTestId("new-task-type-chat").click();
 }
 
 /** Alias kept for readability at call sites that pick a repository. */

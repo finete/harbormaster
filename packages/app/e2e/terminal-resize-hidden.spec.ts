@@ -124,7 +124,7 @@ test("hiding a workspace produces zero SIGWINCH events; a pane mounted hidden ne
       "card-",
       "",
     );
-    await dragTo(window, card, window.getByTestId("column-working"));
+    await dragTo(window, card, window.getByTestId("column-in-progress"));
 
     // Wait for worktree to be created.
     await expect
@@ -212,7 +212,7 @@ test("hiding a workspace produces zero SIGWINCH events; a pane mounted hidden ne
       window
         .locator('[data-testid^="card-"]')
         .filter({ hasText: "Other Task" }),
-      window.getByTestId("column-working"),
+      window.getByTestId("column-in-progress"),
     );
     await window
       .locator('[data-testid^="card-"]')

@@ -1,18 +1,22 @@
 // The user-facing operations catalog (docs/release-plan.md "Inbox", "Audit
-// log"): the inbox, the rules audit log, `rules check`, and the rule/addon
-// listings, defined ONCE next to the agent tool catalog and dispatched over
-// the same local socket (`method: "op"`). The `harbormaster` CLI is a thin
-// client (`harbormaster inbox list`, `events`, `rules check`, ...); unlike
+// log"): the inbox, the automations audit log, `automations check`, and the
+// automation/addon listings, defined ONCE next to the agent tool catalog and
+// dispatched over the same local socket (`method: "op"`). The `harbormaster`
+// CLI is a thin client (`harbormaster inbox list`, `events`,
+// `automations check`, ...); the old `rules_*` op names stay accepted as
+// aliases for one release (docs/automations.md A16). Unlike
 // the agent catalog these are never exposed as MCP tools: they act for the
 // human (resolving inbox items, approving messages), not for an agent.
 // Every op maps 1:1 onto core commands; nothing here owns logic beyond
 // shaping arguments and formatting text.
 
+import type { AutomationsListing } from "../contracts/automations.js";
 import type { CoreCommands } from "../contracts/commands.js";
 import type { InboxItem, InboxPriorityInput } from "../contracts/inbox.js";
 import type { TaskMessage } from "../contracts/messaging.js";
 import type { Task } from "../contracts/model.js";
-import type { AuditEntry, RulesListing } from "../contracts/rules.js";
+import type { AuditEntry } from "../contracts/rules.js";
+import { TASK_PHASE_TITLES } from "../contracts/stages.js";
 import type { TaskUsageQuery, TaskUsageRow } from "../contracts/usage.js";
 import { formatDoctorReport } from "../engines/doctor.js";
 import { totalTokens } from "../engines/usage.js";
@@ -38,7 +42,7 @@ export const APPROVAL_ITEM_PREFIX = "approval:";
 /** The approval button that also lets the sender and target task message each other directly. */
 export const APPROVE_BOTH_WAYS_BUTTON = "approve-both-ways";
 
-/** One inbox entry as `inbox_list` returns it (persisted rule items + approvals). */
+/** One inbox entry as `inbox_list` returns it (persisted automation items + approvals). */
 export interface OpsInboxEntry {
   id: string;
   kind: string;
@@ -123,7 +127,7 @@ export async function listOpsInbox(
         priority: true,
         buttons: [
           { id: "approve", label: "Approve" },
-          // Only a task → task approval can grant the pair (never a plain session or a rule).
+          // Only a task → task approval can grant the pair (never a plain session or an automation).
           ...(message.sender.kind === "task"
             ? [
                 {
@@ -173,6 +177,46 @@ function formatInboxText(entries: readonly OpsInboxEntry[]): string {
     .join("\n");
 }
 
+/** Old audit entries name the column (and awaiting kind) a move started from; they are never rewritten, so readers label the old words. */
+const LEGACY_FROM_LABELS: Readonly<Record<string, string>> = {
+  dev: "Dev",
+  working: "Working",
+  awaiting: "Awaiting",
+  await: "Await",
+  backlog: "Backlog",
+  done: "Done",
+};
+
+/** `" from <where>"` for an action's `from`: a stage (and phase) when the entry has them, else the old column words, else "". */
+function formatAuditFrom(from: unknown): string {
+  if (!from || typeof from !== "object") return "";
+  const record = from as Record<string, unknown>;
+  const text = (key: string): string | undefined =>
+    typeof record[key] === "string" ? (record[key] as string) : undefined;
+  // New entries store the stage id ("in-review"); read it as its label.
+  const stageId = text("stage");
+  const stage = stageId
+    ? stageId.charAt(0).toUpperCase() + stageId.slice(1).replace(/-/g, " ")
+    : undefined;
+  if (stage) {
+    const phase = text("phase");
+    const phaseTitle =
+      phase && Object.hasOwn(TASK_PHASE_TITLES, phase)
+        ? TASK_PHASE_TITLES[phase as keyof typeof TASK_PHASE_TITLES]
+        : undefined;
+    return phaseTitle && phaseTitle !== stage
+      ? ` from ${stage} (${phaseTitle})`
+      : ` from ${stage}`;
+  }
+  const state = text("state") ?? text("phase");
+  if (!state) return "";
+  const label = Object.hasOwn(LEGACY_FROM_LABELS, state)
+    ? LEGACY_FROM_LABELS[state]
+    : state;
+  const kind = text("awaitingKind");
+  return kind ? ` from ${label} (${kind})` : ` from ${label}`;
+}
+
 /** One audit entry as a single line (`harbormaster events`). */
 export function formatAuditLine(entry: AuditEntry): string {
   const task = entry.taskId ? ` task/${entry.taskId}` : "";
@@ -182,15 +226,13 @@ export function formatAuditLine(entry: AuditEntry): string {
     case "action": {
       const input = entry.with ? ` ${JSON.stringify(entry.with)}` : "";
       const detail = entry.detail ? ` (${entry.detail})` : "";
-      const from = entry.from
-        ? ` from ${entry.from.state}${entry.from.awaitingKind ? `:${entry.from.awaitingKind}` : ""}`
-        : "";
+      const from = formatAuditFrom(entry.from);
       const label = entry.ruleLabel ? ` [${entry.ruleLabel}]` : "";
-      return `${entry.at} ${entry.outcome} ${entry.action}${input}${from}${task} because ${entry.eventType} matched rule ${entry.ruleId}${label} (${entry.file}:${entry.line})${detail}`;
+      return `${entry.at} ${entry.outcome} ${entry.action}${input}${from}${task} because ${entry.eventType} matched automation ${entry.ruleId}${label} (${entry.file}:${entry.line})${detail}`;
     }
     case "warning": {
       const where = entry.ruleId
-        ? ` [rule ${entry.ruleId}${entry.file ? ` ${entry.file}:${entry.line ?? "?"}` : ""}]`
+        ? ` [automation ${entry.ruleId}${entry.file ? ` ${entry.file}:${entry.line ?? "?"}` : ""}]`
         : "";
       return `${entry.at} warning${task}${where}: ${entry.message}`;
     }
@@ -199,7 +241,7 @@ export function formatAuditLine(entry: AuditEntry): string {
 
 const inboxList: OpDefinition = {
   name: "inbox_list",
-  title: "List inbox items (rule items + message approvals)",
+  title: "List inbox items (automation items + message approvals)",
   inputSchema: {
     type: "object",
     properties: {
@@ -306,12 +348,16 @@ const inboxResolve: OpDefinition = {
 
 const events: OpDefinition = {
   name: "events",
-  title: "The rules audit log (events and rule actions)",
+  title: "The automations audit log (events and automation actions)",
   inputSchema: {
     type: "object",
     properties: {
       task: { type: "string" },
-      rule: { type: "string" },
+      automation: { type: "string" },
+      rule: {
+        type: "string",
+        description: "Deprecated alias of automation.",
+      },
       file: { type: "string" },
       since: { type: "string" },
       limit: { type: "string" },
@@ -320,13 +366,14 @@ const events: OpDefinition = {
   },
   async handler(args, commands) {
     const taskId = str(args, "task");
-    const ruleId = str(args, "rule");
+    // `rule` is the deprecated alias of `automation` (one release, A16).
+    const automationId = str(args, "automation") ?? str(args, "rule");
     const file = str(args, "file");
     const since = str(args, "since");
     const limit = int(args, "limit");
     const entries = await commands.listEvents({
       ...(taskId ? { taskId } : {}),
-      ...(ruleId ? { ruleId } : {}),
+      ...(automationId ? { automationId } : {}),
       ...(file ? { file } : {}),
       ...(since ? { since } : {}),
       ...(limit ? { limit } : {}),
@@ -340,39 +387,75 @@ const events: OpDefinition = {
   },
 };
 
-/** `rules list` text: on/off, then per file each rule's label, filter and last activity. */
-export function formatRulesListing(listing: RulesListing): string {
-  const head = `Rules are ${listing.enabled ? "on" : "off"}${listing.enabled ? "" : " (loaded but never run)"}; activity over the last ${listing.activityWindowDays} days.`;
-  const files = listing.files.map((file) => {
-    const scope = file.repositoryId ? ` (${file.repositoryId})` : "";
-    const rules = file.rules.map((rule) => {
-      const last = rule.activity
-        ? `last ${rule.activity.lastOutcome} ${rule.activity.lastAt}${rule.activity.lastTaskId ? ` task/${rule.activity.lastTaskId}` : ""}${rule.activity.lastDetail ? ` (${rule.activity.lastDetail})` : ""}; ${rule.activity.count} action${rule.activity.count === 1 ? "" : "s"}`
+const FOLDER_LABELS = {
+  worktree: "own worktree",
+  "pr-checkout": "PR checkout",
+  "in-place": "in place",
+} as const;
+
+/**
+ * `automations list` text: on/off, then each type (its folder, stages and
+ * automations), General, and any moved-aside legacy per-repository files that
+ * are not loaded.
+ */
+export function formatAutomationsListing(listing: AutomationsListing): string {
+  const head = `Automations are ${listing.enabled ? "on" : "off"}${listing.enabled ? "" : " (loaded but never run)"}; activity over the last ${listing.activityWindowDays} days.`;
+  const automationLines = (file: AutomationsListing["general"]): string[] =>
+    file.automations.flatMap((automation) => {
+      const last = automation.activity
+        ? `last ${automation.activity.lastOutcome} ${automation.activity.lastAt}${automation.activity.lastTaskId ? ` task/${automation.activity.lastTaskId}` : ""}${automation.activity.lastDetail ? ` (${automation.activity.lastDetail})` : ""}; ${automation.activity.count} action${automation.activity.count === 1 ? "" : "s"}`
         : "never fired";
-      return `  ${rule.label}  [${rule.id}, line ${rule.line}]  on ${rule.on.join(", ")}\n    ${last}`;
+      return [
+        `  ${automation.label}  [${automation.id}, line ${automation.line}]  on ${automation.on.join(", ")}`,
+        `    ${last}`,
+      ];
     });
-    const problems = file.problems.map((problem) => `  ! ${problem}`);
-    return [`${file.file}${scope}  ${file.path}`, ...rules, ...problems].join(
-      "\n",
-    );
+  const problemLines = (file: AutomationsListing["general"]): string[] =>
+    file.problems.map((problem) => `  ! ${problem}`);
+  const types = listing.types.map(({ type, file, taskCount }) => {
+    const stages = type.stages
+      .map((stage) => {
+        const phase = TASK_PHASE_TITLES[stage.phase];
+        return stage.label === phase
+          ? stage.label
+          : `${stage.label} (${phase})`;
+      })
+      .join(" → ");
+    return [
+      `${type.label} [${type.id}]  ${file.file}  ${file.path}  (${FOLDER_LABELS[type.folder]}; ${taskCount} task${taskCount === 1 ? "" : "s"})`,
+      `  Stages: ${stages}`,
+      ...automationLines(file),
+      ...problemLines(file),
+    ].join("\n");
   });
-  return [head, ...(files.length ? files : ["No rules files."])].join("\n");
+  const general = [
+    `General  ${listing.general.file}  ${listing.general.path}`,
+    ...automationLines(listing.general),
+    ...problemLines(listing.general),
+  ].join("\n");
+  const legacy = listing.legacy.length
+    ? [
+        "Not loaded (per-repository files moved aside by the migration):",
+        ...listing.legacy.map((file) => `  ${file.file}  ${file.path}`),
+      ].join("\n")
+    : undefined;
+  return [head, ...types, general, ...(legacy ? [legacy] : [])].join("\n");
 }
 
-const rulesList: OpDefinition = {
-  name: "rules_list",
+const automationsList: OpDefinition = {
+  name: "automations_list",
   title:
-    "Every rules file as loaded, with its problems and each rule's last activity",
+    "Every type's and General's automations as loaded, with their problems and each automation's last activity",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   async handler(_args, commands) {
-    const listing = await commands.listRules();
-    return { text: formatRulesListing(listing), details: listing };
+    const listing = await commands.listAutomations();
+    return { text: formatAutomationsListing(listing), details: listing };
   },
 };
 
-const rulesEnable: OpDefinition = {
-  name: "rules_enable",
-  title: "Turn the rules on or off (config.automation)",
+const automationsEnable: OpDefinition = {
+  name: "automations_enable",
+  title: "Turn the automations on or off (config.automation)",
   inputSchema: {
     type: "object",
     properties: { enabled: { type: "boolean" } },
@@ -388,17 +471,17 @@ const rulesEnable: OpDefinition = {
           ? false
           : undefined;
     if (enabled === undefined) throw new Error("enabled must be true or false");
-    await commands.setRulesEnabled(enabled);
+    await commands.setAutomationsEnabled(enabled);
     return {
-      text: enabled ? "Rules are on." : "Rules are off.",
+      text: enabled ? "Automations are on." : "Automations are off.",
       details: { enabled },
     };
   },
 };
 
-const rulesCheck: OpDefinition = {
-  name: "rules_check",
-  title: "Dry run: what the current rules would do over recorded events",
+const automationsCheck: OpDefinition = {
+  name: "automations_check",
+  title: "Dry run: what the current automations would do over recorded events",
   inputSchema: {
     type: "object",
     properties: {
@@ -410,13 +493,13 @@ const rulesCheck: OpDefinition = {
   async handler(args, commands) {
     const taskId = str(args, "task");
     const replayFrom = str(args, "replay");
-    const result = await commands.rulesCheck({
+    const result = await commands.automationsCheck({
       ...(taskId ? { taskId } : {}),
       ...(replayFrom ? { replayFrom } : {}),
     });
     const lines = result.plans.map(
       (plan) =>
-        `${plan.eventTime} ${plan.outcome} ${plan.action}${plan.with ? ` ${JSON.stringify(plan.with)}` : ""}${plan.taskId ? ` task/${plan.taskId}` : ""} because ${plan.eventType} matched rule ${plan.ruleId} (${plan.file}:${plan.line})${plan.detail ? ` (${plan.detail})` : ""}`,
+        `${plan.eventTime} ${plan.outcome} ${plan.action}${plan.with ? ` ${JSON.stringify(plan.with)}` : ""}${plan.taskId ? ` task/${plan.taskId}` : ""} because ${plan.eventType} matched automation ${plan.ruleId} (${plan.file}:${plan.line})${plan.detail ? ` (${plan.detail})` : ""}`,
     );
     const warnings = result.warnings.map((warning) => `! ${warning}`);
     return {
@@ -798,9 +881,9 @@ export const OPS_CATALOG: readonly OpDefinition[] = [
   inboxList,
   inboxResolve,
   events,
-  rulesList,
-  rulesEnable,
-  rulesCheck,
+  automationsList,
+  automationsEnable,
+  automationsCheck,
   addonsList,
   doctor,
   openUrl,
@@ -813,6 +896,16 @@ export const OPS_CATALOG: readonly OpDefinition[] = [
   usageRefresh,
 ];
 
+/**
+ * The pre-rename op names, accepted for one release (docs/automations.md
+ * A16): skills, scripts and older `harbormaster` binaries may still send them.
+ */
+export const OP_ALIASES: Readonly<Record<string, string>> = {
+  rules_list: "automations_list",
+  rules_enable: "automations_enable",
+  rules_check: "automations_check",
+};
+
 /** Runs one operation against the command API. */
 export async function dispatchOpCall(
   commands: CoreCommands,
@@ -820,7 +913,10 @@ export async function dispatchOpCall(
   args: unknown,
   caller: ToolCaller = {},
 ): Promise<ToolResult> {
-  const op = OPS_CATALOG.find((candidate) => candidate.name === name);
+  const resolved = Object.hasOwn(OP_ALIASES, name)
+    ? (OP_ALIASES[name] ?? name)
+    : name;
+  const op = OPS_CATALOG.find((candidate) => candidate.name === resolved);
   if (!op) {
     throw new Error(
       `Unknown operation "${name}". Available: ${OPS_CATALOG.map((o) => o.name).join(", ")}`,

@@ -2,6 +2,15 @@
 // events out". Kept separate from model.ts because these are call-shape
 // contracts, not persisted domain data.
 
+import type {
+  AddonInfo,
+  AuditEntry,
+  AutomationsCheckInput,
+  AutomationsCheckResult,
+  AutomationsListing,
+  CreateTaskActionInput,
+  ListEventsFilter,
+} from "./automations.js";
 import type { DoctorInput, DoctorReport } from "./doctor.js";
 import type { PullRequestPreview } from "./github.js";
 import type {
@@ -40,15 +49,12 @@ import type {
   TaskSearchResult,
 } from "./messaging.js";
 import type {
-  AwaitingKind,
-  AwaitingKindId,
   BoardColumn,
   CustomAgentConfig,
   PullRequestRole,
   ReviewSupport,
   Task,
   TaskKind,
-  TaskState,
   TaskWorkspace,
   ThinkingLevel,
   WorktreeStatus,
@@ -60,16 +66,8 @@ import type {
   OnboardingState,
   SetDefaultAgentInput,
 } from "./onboarding.js";
-import type {
-  AddonInfo,
-  AuditEntry,
-  CreateTaskActionInput,
-  ListEventsFilter,
-  RulesCheckInput,
-  RulesCheckResult,
-  RulesListing,
-} from "./rules.js";
 import type { SettingsPatch, SettingsSnapshot } from "./settings.js";
+import type { BoardView, StageCommandsContract } from "./stages.js";
 import type { TaskUsage, TaskUsageQuery, TaskUsageRow } from "./usage.js";
 import type { RepositoryInfo } from "./workspace.js";
 
@@ -193,6 +191,8 @@ export interface KnownLocation {
 }
 
 export interface CreateTaskInput extends TaskAgentInput {
+  /** The task's type (docs/language.md C2); default derived from the input (reviewer PR → review, in place → chat, else development). */
+  type?: import("./stages.js").TaskTypeId;
   title: string;
   initialPrompt: string;
   kind?: TaskKind;
@@ -234,7 +234,7 @@ export interface CreateTaskInput extends TaskAgentInput {
    * the task right away: it lands in `working` and, when `repositoryId` is set,
    * its branch + worktree + binding are created now. Absent/`false` parks it
    * in `backlog` with title/prompt/repository stored but no branch or
-   * worktree created yet (see `CoreCommands.startTask`).
+   * worktree created yet (Start = `moveTask` out of the backlog).
    */
   start?: boolean;
 }
@@ -246,6 +246,8 @@ export interface UpdateTaskInput {
 }
 
 export interface ToDoneOptions {
+  /** How the task ends (docs/language.md C7): Done = `completed` (default), Drop = `dropped`. */
+  outcome?: import("./stages.js").TaskOutcome;
   /**
    * Absolute paths a frontend still has live processes in (e.g. the cwds of
    * its open pty panes). On the question call they decide the "Its terminal
@@ -311,45 +313,6 @@ export interface RefreshOptions {
   protectedPaths?: string[];
 }
 
-export interface MoveTaskOptions {
-  /** Required when moving to "awaiting"; the reason the task is blocked. */
-  awaiting?: AwaitingKind;
-}
-
-/** One free-text input an awaiting kind accepts (e.g. Slack's permalink). */
-export interface AwaitingKindField {
-  /** Key of this field's value in `ToAwaitOptions.inputs`. */
-  id: string;
-  label: string;
-  placeholder?: string;
-  optional: boolean;
-}
-
-/**
- * One registered awaiting kind as a picker shows it, resolved for a
- * specific task (see `CoreCommands.listAwaitingKinds`): what it is, which
- * inputs it takes, whether it applies to that task, and what entering it
- * will do. Plain data so any frontend can render the same picker.
- */
-export interface AwaitingKindOption {
-  id: AwaitingKindId;
-  label: string;
-  /** One-line explanation of the wait. */
-  description: string;
-  fields: AwaitingKindField[];
-  /** Whether `toAwait(taskId, id)` can currently succeed for the task. */
-  available: boolean;
-  /** Why it is unavailable, when `available` is false. */
-  unavailableReason?: string;
-  /** The side effect entering it will have for this task (e.g. "Squash-merges PR #12 …"), if any. */
-  notice?: string;
-}
-
-export interface ToAwaitOptions {
-  /** Values for the kind's `AwaitingKindField`s, keyed by field id; blank values are ignored. */
-  inputs?: Record<string, string>;
-}
-
 export interface DeleteTaskOptions {
   /**
    * Leave the task's worktree (and branch) on disk. By default delete also
@@ -406,6 +369,12 @@ export interface LaunchTaskInput {
    * (`launchedFromTaskId`) when `fromTaskId` is given.
    */
   relation: "child" | "standalone";
+  /**
+   * The task's type (docs/language.md N12): replaces the tool's `mode`
+   * (`task` → `development`; `mode` stays an alias for one release).
+   * `review` needs `pullRequest`; `chat` implies `inPlace`.
+   */
+  type?: import("./stages.js").TaskTypeId;
   /** Required for `relation: "child"`; optional provenance for `standalone` (a non-task Pi session has none). */
   fromTaskId?: string;
   title: string;
@@ -482,8 +451,15 @@ export interface LaunchSettings {
 }
 
 /** The typed command surface frontends call. No frontend touches state files. */
-export interface CoreCommands {
-  listBoard(): Promise<BoardColumn[]>;
+export interface CoreCommands extends StageCommandsContract {
+  /**
+   * The board for a view (docs/language.md C4, C5; docs/automations.md A14):
+   * `{ kind: "all" }` (default) = the four phase columns with stage groups
+   * (type tag + stage label) then repository; `{ kind: "type", typeId }` =
+   * one column per stage of that type, groups by repository (a deploy stage:
+   * by environment, then repository).
+   */
+  listBoard(view?: BoardView): Promise<BoardColumn[]>;
   getTask(id: string): Promise<Task | undefined>;
   /**
    * Repositories discoverable under the configured `codeRoot` (see
@@ -529,7 +505,7 @@ export interface CoreCommands {
    */
   getTaskWorkspace(taskId: string): Promise<TaskWorkspace | undefined>;
   /**
-   * Every Working task's worktree dirtiness from the last `refresh()` pass,
+   * Every In progress task's worktree dirtiness from the last `refresh()` pass,
    * by task id (tasks without a git worktree are absent). Cheap: no git
    * runs here; the refresh tick computes it once for every reader (the
    * rules' `worktree.dirty` fact, the "Ready to review" hint). Empty until
@@ -563,7 +539,7 @@ export interface CoreCommands {
    * `codeRoot` or a registered folder), else is cloned under
    * `GlobalConfig.codeRoot`; `{ none: true }` creates a
    * `temp_task` with a scratch-directory binding instead of a git worktree.
-   * Same rollback guarantees as `createTask`/`startTask` for the
+   * Same rollback guarantees as `createTask`/Start for the
    * repository-backed path.
    */
   launchTask(input: LaunchTaskInput): Promise<Task>;
@@ -597,25 +573,6 @@ export interface CoreCommands {
   setTaskParent(taskId: string, parentTaskId: string | null): Promise<Task>;
   /** Current effective launch settings (`GlobalConfig.launch`, defaulted), for a frontend to show/enforce the concurrency cap without touching config files. */
   getLaunchSettings(repositoryId?: string): Promise<LaunchSettings>;
-  /**
-   * Start a parked backlog task: for a repository-backed task without a
-   * worktree binding, create its branch + worktree + binding now (same
-   * derivation and rollback guarantees as `createTask` starting now), then
-   * move it to `working`. Tasks without a repository (or already bound) simply
-   * move to `working`. Rejects for tasks not in `backlog`; on any failure the
-   * task stays in `backlog` with no orphan worktree.
-   */
-  startTask(taskId: string): Promise<Task>;
-  /**
-   * Move a task to a different board column, validated against allowed
-   * transitions. Moving to "awaiting" requires `options.awaiting`; moving out
-   * of "awaiting" clears the task's stored reason.
-   */
-  moveTask(
-    id: string,
-    state: TaskState,
-    options?: MoveTaskOptions,
-  ): Promise<Task>;
   /**
    * Hand out the task's `initialPrompt` exactly once, for the first harness
    * session a frontend launches for it: returns the prompt and stamps
@@ -681,7 +638,7 @@ export interface CoreCommands {
    * launch. If the old worktree is still on disk (cleanup was refused) it
    * is reused as-is with its session. A folder task resumes in its folder
    * and a scratch task in its scratch directory, each with its own session;
-   * one Done straight from Backlog gets the workspace `startTask` would
+   * one Done straight from Backlog gets the workspace Start would
    * have given it. Any failure rolls everything back (no branch, worktree,
    * binding, or state change survives). A missing previous conversation is
    * a `warning`, never a failure. A reopen of a task already being reopened
@@ -697,31 +654,9 @@ export interface CoreCommands {
   updateTaskState(id: string, patch: UpdateTaskInput): Promise<Task>;
   deleteTask(id: string, options?: DeleteTaskOptions): Promise<void>;
   /**
-   * The registered awaiting kinds in picker order (the default kind,
-   * `review`, first), each resolved against `taskId` when given:
-   * availability and the side-effect notice. Without a task every kind is
-   * reported available with no notice.
-   */
-  listAwaitingKinds(taskId?: string): Promise<AwaitingKindOption[]>;
-  /**
-   * The one "await" verb: move a task to `awaiting` with the given kind,
-   * running that kind's `onEnter` action first (see
-   * `engines/awaiting-kinds.ts`). Built-ins: `review` pushes the branch and
-   * creates or reuses its PR (draft→ready) for a repository-backed task (a
-   * repository-less task simply waits); `slack` stores the optional
-   * `permalink` input; `deploy` squash-merges a still-open PR and enters the
-   * repository's first deployment stage (or the stage-less production wait
-   * when it has no pipeline). A failing action leaves the task unmoved.
-   * Unknown kinds and illegal transitions reject.
-   */
-  toAwait(
-    taskId: string,
-    kindId: AwaitingKindId,
-    options?: ToAwaitOptions,
-  ): Promise<Task>;
-  /**
-   * Move a task to `done`; "Done" is final and the worktree housekeeping
-   * is the app's. A task with any non-done task anywhere below it
+   * Finish a task: move it to the type's done stage with `options.outcome`
+   * (`completed` = Done, `dropped` = Drop; default completed). "Done" is
+   * final and the worktree housekeeping is the app's. A task with any non-done task anywhere below it
    * (`listDescendants`) asks first (`requiresConfirmation:
    * "activeChildren"`, naming them all in `activeTasks`) unless
    * `options.force.leaveChildren` is set; core never touches those tasks
@@ -937,32 +872,38 @@ export interface CoreCommands {
    */
   scanOrphanWorktrees(): Promise<OrphanWorktreeReport>;
 
-  // --- Rules engine (see docs/release-plan.md "Rules engine") ------------
+  // --- Automations engine (docs/automations.md) ---------------------------
 
   /**
-   * The rules audit log (every event and every action outcome, with rule
-   * id, file and line), oldest first; `filter.taskId` keeps entries about
-   * one task, `filter.ruleId` (+ `filter.file`) one rule's actions and
-   * warnings, `filter.since` (ISO or `YYYY-MM-DD`) bounds it, `limit`
-   * (default 500) keeps the newest entries.
+   * The automations audit log (every event and every action outcome, with
+   * automation id, file and line), oldest first; `filter.taskId` keeps
+   * entries about one task, `filter.automationId` (+ `filter.file`) one
+   * automation's actions and warnings, `filter.since` (ISO or `YYYY-MM-DD`)
+   * bounds it, `limit` (default 500) keeps the newest entries. Entries keep
+   * their stored `ruleId` field (the log is never rewritten).
    */
   listEvents(filter?: ListEventsFilter): Promise<AuditEntry[]>;
   /**
-   * Dry run: the current rules over recorded events (`replayFrom`, ISO or
-   * `YYYY-MM-DD`; default everything retained), optionally one task's,
-   * evaluated against current task state and facts. Executes nothing.
+   * Dry run: the current automations over recorded events (`replayFrom`,
+   * ISO or `YYYY-MM-DD`; default everything retained), optionally one
+   * task's, evaluated against current task state and facts. Executes
+   * nothing.
    */
-  rulesCheck(input?: RulesCheckInput): Promise<RulesCheckResult>;
+  automationsCheck(
+    input?: AutomationsCheckInput,
+  ): Promise<AutomationsCheckResult>;
   /**
-   * Every rules file as currently loaded (absolute `path`, each rule's
-   * `condition` outline), with its problems (a file with problems
-   * contributes no rules); `enabled` is `config.automation`, and each rule
+   * Every automations file as currently loaded (absolute `path`, each
+   * automation's `condition` outline), grouped as the Automations page shows
+   * it: a tile per type (definition, file, task count), General, and the
+   * moved-aside legacy files; a file with problems contributes no
+   * automations. `enabled` is `config.automation`, and each automation
    * carries its `activity` over the last `activityWindowDays` of the audit
    * log.
    */
-  listRules(): Promise<RulesListing>;
+  listAutomations(): Promise<AutomationsListing>;
   /** Flip `config.automation`; the next refresh honours it. */
-  setRulesEnabled(enabled: boolean): Promise<void>;
+  setAutomationsEnabled(enabled: boolean): Promise<void>;
   /** The built-in sources (read-only) and every user addon, loaded or skipped with its problems. */
   listAddons(): Promise<AddonInfo[]>;
 
@@ -1036,8 +977,8 @@ export interface CoreCommands {
   githubAuthStatus(): Promise<GithubAuthStatus>;
   /** Turn an event source on or off (`sources.<id>.enabled`; e.g. `github`). */
   setSourceEnabled(sourceId: string, enabled: boolean): Promise<void>;
-  /** Write the default `rules.yaml` when missing (never overwrites). */
-  ensureDefaultRules(): Promise<{ created: boolean }>;
+  /** Write the shipped `general.yaml` and built-in type files that are missing (never overwrites); resolves the files created. */
+  ensureDefaultAutomations(): Promise<{ created: string[] }>;
   /** Stamp `onboardingCompletedAt`: the wizard does not show again. */
   completeOnboarding(): Promise<OnboardingState>;
 

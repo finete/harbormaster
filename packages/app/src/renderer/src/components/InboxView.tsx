@@ -27,9 +27,9 @@ import type {
   AuditEntry,
   Task,
   TaskMessage,
-  TaskState,
+  TaskPhase,
 } from "../../../preload/api";
-import { flattenBoard, useBoard } from "../core-client";
+import { flattenBoard, useBoard, useTaskTypes } from "../core-client";
 import {
   groupEntries,
   type InboxAction,
@@ -138,6 +138,7 @@ export function InboxView({
   active,
   onOpenTask,
   onShowBoard,
+  onOpenAutomations,
   onBack,
 }: {
   model: InboxModel;
@@ -145,6 +146,8 @@ export function InboxView({
   onOpenTask: (taskId: string) => void;
   /** A `showBoard` button (import summary): open the board and highlight these tasks. */
   onShowBoard?: (taskIds: string[]) => void;
+  /** An `openAutomations` button (the rules migration's item): open the Automations page. */
+  onOpenAutomations?: () => void;
   onBack: () => void;
 }): JSX.Element {
   const columns = useBoard();
@@ -281,6 +284,8 @@ export function InboxView({
             onOpenTask(result.taskId);
           } else if (button?.action === "showBoard") {
             onShowBoard?.(result.taskIds ?? []);
+          } else if (button?.action === "openAutomations") {
+            onOpenAutomations?.();
           } else if (button?.action === "createTask" && result.taskId) {
             const created = result.taskId;
             pushToast(`Created: ${button.label}`, "success", {
@@ -293,7 +298,7 @@ export function InboxView({
         }
       }
     },
-    [model, onOpenTask, onShowBoard, draftFor],
+    [model, onOpenTask, onShowBoard, onOpenAutomations, draftFor],
   );
 
   const actionByKey = useCallback(
@@ -544,7 +549,7 @@ function GroupBlock({
   onSnooze,
 }: {
   group: InboxGroup;
-  task: { task: Task; state: TaskState } | undefined;
+  task: { task: Task; phase: TaskPhase } | undefined;
   selectedId: string | null;
   now: number;
   snoozeFor: string | null;
@@ -1011,7 +1016,7 @@ function DetailPane({
   now,
 }: {
   entry: InboxEntry;
-  row: { task: Task; state: TaskState } | undefined;
+  row: { task: Task; phase: TaskPhase } | undefined;
   draft: ApprovalDraft | undefined;
   onDraftChange: (draft: ApprovalDraft) => void;
   editSignal: number;
@@ -1019,6 +1024,7 @@ function DetailPane({
   now: number;
 }): JSX.Element {
   const glyph = KIND_GLYPH[entry.kind];
+  const types = useTaskTypes();
   const prUrl = row ? pullRequestUrl(row.task) : undefined;
   return (
     <div
@@ -1033,7 +1039,7 @@ function DetailPane({
               {row.task.title}
             </span>
             <span className="shrink-0 rounded-full border border-border bg-muted px-2 text-[11px] text-muted-foreground">
-              {stateChipLabel(row.task, row.state)}
+              {stateChipLabel(row.task, row.phase, types)}
             </span>
           </div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">

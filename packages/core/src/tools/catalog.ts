@@ -28,14 +28,18 @@ import {
 } from "./inbox-format.js";
 import {
   buildLaunchResultText,
+  isBuiltinLaunchType,
+  launchKindOfType,
   launchRepositoryLabel,
   pullRequestMention,
-  resolveLaunchMode,
   resolveLaunchRepository,
+  resolveLaunchType,
+  resolveLaunchTypeId,
 } from "./launch-repository.js";
 import {
   deriveMessageSender,
   formatTaskSearchText,
+  placeSearchResults,
   resolveAttachmentPaths,
 } from "./task-search.js";
 
@@ -222,7 +226,7 @@ const launchTask: ToolDefinition = {
   name: "launch_task",
   title: "Harbormaster launch task",
   description:
-    'Launch a new Harbormaster task that starts running immediately in the background, in its own git worktree/branch and its own session, never in this one. `mode` mirrors the app\'s Task / Review / Chat switch: "review" works on an existing pull request, "chat" runs in place with no worktree. To review or continue an EXISTING pull request, ALWAYS pass pullRequest (with mode "review" to review it): without it the task gets a fresh branch off the default branch, never sees the PR\'s code, and is not linked to the PR on the board. `relation` is REQUIRED with no default; choose explicitly every time: "child" ONLY when the work is part of / depends on the current task (nested under it on the board; poll it with subtask_status; tasks can nest only up to the user\'s max nesting depth, and a launch from a task already at that depth is refused, so then do the work yourself or launch a standalone task); "standalone" for an independent fix, a different repository, or an unrelated follow-up that parts ways from this one. A "child" requires calling this from a Harbormaster task session. The launch is QUEUED: it starts in the background once the Harbormaster app picks it up, so never assume the work has begun. Call this tool once per task; call it again (with a fresh prompt) to launch several.',
+    'Launch a new Harbormaster task that starts running immediately in the background, in its own git worktree/branch and its own session, never in this one. `type` is the kind of work, the same choice as the app\'s "+ New task" menu: "development" (default) gets its own branch and worktree, "review" works on an existing pull request, "chat" runs in place with no worktree; a user-defined type id also works. To review or continue an EXISTING pull request, ALWAYS pass pullRequest (with type "review" to review it): without it the task gets a fresh branch off the default branch, never sees the PR\'s code, and is not linked to the PR on the board. `relation` is REQUIRED with no default; choose explicitly every time: "child" ONLY when the work is part of / depends on the current task (nested under it on the board; poll it with subtask_status; tasks can nest only up to the user\'s max nesting depth, and a launch from a task already at that depth is refused, so then do the work yourself or launch a standalone task); "standalone" for an independent fix, a different repository, or an unrelated follow-up that parts ways from this one. A "child" requires calling this from a Harbormaster task session. The launch is QUEUED: it starts in the background once the Harbormaster app picks it up, so never assume the work has begun. Call this tool once per task; call it again (with a fresh prompt) to launch several.',
   inputSchema: {
     type: "object",
     properties: {
@@ -232,22 +236,27 @@ const launchTask: ToolDefinition = {
         description:
           'No default: "child" only when the work is part of / depends on the current task; "standalone" for independent fixes, other repositories, or unrelated follow-ups.',
       },
+      type: {
+        type: "string",
+        description:
+          '"development" (default): its own branch + worktree, ending in a draft PR (or, with pullRequest, pushing to that existing PR as its author). "review": works on an existing pull request (pullRequest required), checked out in its own worktree; as reviewer it never commits, pushes or opens a PR. "chat": no worktree, runs in place in the repository\'s primary checkout or the folder (edits land there directly); no pullRequest. Any other value is the id of a user-defined type, which launches the way its folder setup says (its own worktree, a PR checkout, or in place).',
+      },
       mode: {
         type: "string",
         enum: ["task", "review", "chat"],
         description:
-          '"task" (default): its own branch + worktree, ending in a draft PR (or, with pullRequest, pushing to that existing PR as its author). "review": works on an existing pull request (pullRequest required), checked out in its own worktree; as reviewer it never commits, pushes or opens a PR. "chat": no worktree, runs in place in the repository\'s primary checkout or the folder (edits land there directly); no pullRequest.',
+          'Deprecated alias of type, read only when type is absent ("task" = "development"); it will be removed in a later release.',
       },
       pullRequest: {
         type: "string",
         description:
-          'For mode "review" (required) or "task" (continue that PR as its author): a PR URL (https://github.com/org/repo/pull/12; it also supplies repository when omitted) or a PR number together with repository. "none" = the prompt only mentions a PR and this is new work (a launch naming a PR without pullRequest is refused). To review a PR, prefer review_pull_request.',
+          'For type "review" (required) or "development" (continue that PR as its author): a PR URL (https://github.com/org/repo/pull/12; it also supplies repository when omitted) or a PR number together with repository. "none" = the prompt only mentions a PR and this is new work (a launch naming a PR without pullRequest is refused). To review a PR, prefer review_pull_request.',
       },
       role: {
         type: "string",
         enum: ["author", "reviewer"],
         description:
-          'With pullRequest: "reviewer" (review only: never commit, push or open a PR) or "author". Mode "review" defaults from GitHub (whether you authored the PR); mode "task" is always "author".',
+          'With pullRequest: "reviewer" (review only: never commit, push or open a PR) or "author". Type "review" defaults from GitHub (whether you authored the PR); type "development" is always "author".',
       },
       title: { type: "string", description: "Short task title for the board." },
       prompt: {
@@ -302,15 +311,26 @@ async function launchFromArgs(
   if (!relation) throw new Error("relation is required");
   const title = readString(args, "title", true);
   const prompt = readString(args, "prompt", true);
-  const mode = readEnum(
+  // `type` wins; the deprecated `mode` alias is read only when it is absent.
+  const typeArg = readString(args, "type");
+  const modeArg = readEnum(
     args,
     "mode",
     ["task", "review", "chat"] as const,
     false,
   );
+  const typeId = resolveLaunchTypeId({ type: typeArg, mode: modeArg });
+  // Neither given: core derives the type from what the launch binds (a
+  // repository-less scratch task is a Chat, docs/automations.md "Accepted
+  // implementation deviations"), so only an explicit choice is sent.
+  const explicitType = Boolean(typeArg?.trim() || modeArg);
+  const kind = launchKindOfType(
+    typeId,
+    isBuiltinLaunchType(typeId) ? [] : await commands.listTaskTypes(),
+  );
   const pullRequestArg = readString(args, "pullRequest");
   const mentioned =
-    tool === "launch_task" && !pullRequestArg && mode !== "chat"
+    tool === "launch_task" && !pullRequestArg && kind !== "chat"
       ? pullRequestMention(title, prompt)
       : undefined;
   if (mentioned) {
@@ -318,8 +338,14 @@ async function launchFromArgs(
       `This launch names pull request ${mentioned} but passes no pullRequest, so the task would get a fresh branch off the default branch, never see the PR's code, and show no PR link. To review it, call review_pull_request (pullRequest: "${mentioned}"). To continue it as its author, pass pullRequest. If the task only mentions the PR and is new work, pass pullRequest: "none".`,
     );
   }
-  const resolvedMode = resolveLaunchMode({
-    mode,
+  if (tool === "review_pull_request" && kind !== "review") {
+    throw new Error(
+      `review_pull_request launches a type that works on a pull request ("review" or a user type with a PR checkout); "${typeId}" does not. Use launch_task for it.`,
+    );
+  }
+  const resolvedType = resolveLaunchType({
+    kind,
+    type: typeId,
     repository: readString(args, "repository"),
     pullRequest: pullRequestArg,
     role: readEnum(args, "role", ["author", "reviewer"] as const, false),
@@ -344,7 +370,7 @@ async function launchFromArgs(
     commands.listLocations(),
   ]);
   const repository = resolveLaunchRepository(
-    resolvedMode.repository,
+    resolvedType.repository,
     repositories,
     locations,
   );
@@ -354,11 +380,12 @@ async function launchFromArgs(
     title,
     prompt,
     repository,
-    ...(resolvedMode.inPlace ? { inPlace: true } : {}),
-    ...(resolvedMode.pullRequest !== undefined
-      ? { pullRequest: resolvedMode.pullRequest }
+    ...(explicitType ? { type: typeId } : {}),
+    ...(resolvedType.inPlace ? { inPlace: true } : {}),
+    ...(resolvedType.pullRequest !== undefined
+      ? { pullRequest: resolvedType.pullRequest }
       : {}),
-    ...(resolvedMode.role ? { role: resolvedMode.role } : {}),
+    ...(resolvedType.role ? { role: resolvedType.role } : {}),
     ...(baseBranch ? { baseBranch } : {}),
     ...(model ? { model } : {}),
     ...(harness ? { harness } : {}),
@@ -397,6 +424,11 @@ const reviewPullRequest: ToolDefinition = {
       title: {
         type: "string",
         description: 'Short board title. Default: "Review PR #<number>".',
+      },
+      type: {
+        type: "string",
+        description:
+          'Default "review". Only a user-defined type that checks out a pull request is accepted instead; "development" and "chat" are refused (use launch_task).',
       },
       relation: {
         type: "string",
@@ -438,7 +470,7 @@ const reviewPullRequest: ToolDefinition = {
     return launchFromArgs(
       {
         ...input,
-        mode: "review",
+        type: readString(input, "type")?.trim() || "review",
         role: readString(input, "role") ?? "reviewer",
         relation:
           readString(input, "relation") ??
@@ -457,17 +489,21 @@ const subtaskStatus: ToolDefinition = {
   name: "subtask_status",
   title: "Harbormaster subtask status",
   description:
-    'List this task\'s DIRECT child tasks (launched with relation "child"; not grandchildren): title, id, board column (plus the awaiting reason), PR info when opened, run state (queued / interrupted / running / your move / not running), the reported outcome, how many tasks below that child (any depth) are not Done yet (e.g. "2 tasks below not done yet"), and the question a child is waiting on the user to answer ("waiting on the user"). A child with tasks of its own tracks those itself: call subtask_status from that child\'s session. Check it before report_status and name any such child in your summary. Only valid inside a Harbormaster task session.',
+    'List this task\'s DIRECT child tasks (launched with relation "child"; not grandchildren): title, id, type, stage (and its phase: Backlog / In progress / Waiting / Done, plus "dropped" when a Done task was dropped), PR info when opened, run state (queued / interrupted / running / your move / not running), the reported outcome, how many tasks below that child (any depth) are not Done yet (e.g. "2 tasks below not done yet"), and the question a child is waiting on the user to answer ("waiting on the user"). A child with tasks of its own tracks those itself: call subtask_status from that child\'s session. Check it before report_status and name any such child in your summary. Only valid inside a Harbormaster task session.',
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   async handler(_args, { commands, caller }) {
     const taskId = requireTaskCaller(caller, "subtask_status");
-    const children = await commands.listChildren(taskId);
+    const [children, types] = await Promise.all([
+      commands.listChildren(taskId),
+      commands.listTaskTypes(),
+    ]);
     const entries = await Promise.all(
       children.map(async (child) =>
         buildChildStatusEntry(
           child,
           await commands.getPresence(child.id),
           countActiveTasks(await commands.listDescendants(child.id)),
+          types,
         ),
       ),
     );
@@ -482,7 +518,7 @@ const findTasks: ToolDefinition = {
   name: "find_tasks",
   title: "Harbormaster find tasks",
   description:
-    'Find Harbormaster tasks by plain words (title, repository, branch, PR number like #412, or id prefix; every word must match). Use it to resolve a task the user names to its exact id before send_to_task. Each match shows id, title, board column, run state, relation to this task (self / parent / child / sibling / unrelated), whether a message from this task would be "direct" (delivered at once) or "needs approval" (waits for the user), and repository/branch/PR when present. Finished (Done) tasks are left out unless includeDone is true.',
+    'Find Harbormaster tasks by plain words (title, repository, branch, PR number like #412, or id prefix; every word must match). Use it to resolve a task the user names to its exact id before send_to_task. Each match shows id, title, type, stage (and its phase: Backlog / In progress / Waiting / Done, plus "dropped" when a Done task was dropped), run state, relation to this task (self / parent / child / sibling / unrelated), whether a message from this task would be "direct" (delivered at once) or "needs approval" (waits for the user), and repository/branch/PR when present. Finished (Done) tasks are left out unless includeDone is true.',
   inputSchema: {
     type: "object",
     properties: {
@@ -506,7 +542,11 @@ const findTasks: ToolDefinition = {
       ...(caller.taskId ? { fromTaskId: caller.taskId } : {}),
       ...(includeDone ? { includeDone: true } : {}),
     });
-    return { text: formatTaskSearchText(results, query), details: { results } };
+    const entries = placeSearchResults(results, await commands.listTaskTypes());
+    return {
+      text: formatTaskSearchText(entries, query),
+      details: { results: entries },
+    };
   },
 };
 

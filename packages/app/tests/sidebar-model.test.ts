@@ -20,6 +20,7 @@ import {
   visibleTaskOrder,
 } from "../src/renderer/src/components/sidebar-model";
 import { taskRepoLabel } from "../src/renderer/src/lib/repository-label";
+import { taskPhase } from "../src/renderer/src/lib/task-stage";
 
 const T0 = "2025-01-01T00:00:00.000Z";
 
@@ -39,9 +40,9 @@ function task(overrides: Partial<Task> & { id: string }): Task {
 function row(
   t: Task,
   presence?: SidebarRow["presence"],
-  state: SidebarRow["state"] = t.state,
+  phase: SidebarRow["phase"] = taskPhase(t),
 ): SidebarRow {
-  return { task: t, state, presence };
+  return { task: t, phase, presence };
 }
 
 describe("repoLabel", () => {
@@ -81,7 +82,7 @@ describe("sidebarRows", () => {
     );
     // "c" is archived but OPEN: an open workspace always gets a row,
     // otherwise it becomes an orphan pane with no rail affordance.
-    expect(rows.map((r) => [r.task.id, r.state])).toEqual([
+    expect(rows.map((r) => [r.task.id, r.phase])).toEqual([
       ["a", "backlog"],
       ["b", "done"],
       ["c", "done"],
@@ -264,31 +265,44 @@ describe("matchesQuery", () => {
 });
 
 describe("stateChipLabel", () => {
-  it("names the column, or the awaiting reason/stage", () => {
+  it("names the phase, or the task's stage once it has one", () => {
     const t = task({ id: "x" });
     expect(stateChipLabel(t, "backlog")).toBe("Backlog");
-    expect(stateChipLabel(t, "working")).toBe("Working");
+    expect(stateChipLabel(t, "in-progress")).toBe("In progress");
     expect(stateChipLabel(t, "done")).toBe("Done");
-    expect(stateChipLabel(t, "awaiting")).toBe("Awaiting");
+    expect(stateChipLabel(t, "waiting")).toBe("Waiting");
     expect(
-      stateChipLabel({ ...t, awaiting: { kind: "review" } }, "awaiting"),
-    ).toBe("Review");
-    expect(
-      stateChipLabel({ ...t, awaiting: { kind: "slack" } }, "awaiting"),
-    ).toBe("Slack");
+      stateChipLabel({ ...t, phase: "waiting", stage: "in-review" }, "waiting"),
+    ).toBe("In review");
     expect(
       stateChipLabel(
-        {
-          ...t,
-          awaiting: {
-            kind: "deploy",
-            stageId: "pp",
-            stageLabel: "Preprod deploy",
-          },
-        },
-        "awaiting",
+        { ...t, phase: "waiting", stage: "waiting-on-reply" },
+        "waiting",
       ),
-    ).toBe("Preprod deploy");
+    ).toBe("Waiting on reply");
+  });
+
+  it("adds the deploy environment and prefers a type's own stage label", () => {
+    const t = task({
+      id: "x",
+      phase: "waiting",
+      stage: "deploying",
+      environment: { id: "pp", label: "Preprod" },
+    });
+    expect(stateChipLabel(t, "waiting")).toBe("Deploying \u00b7 Preprod");
+    const custom = task({ id: "y", type: "qa", phase: "waiting", stage: "qa" });
+    expect(
+      stateChipLabel(custom, "waiting", [
+        {
+          id: "qa",
+          label: "QA",
+          folder: "worktree",
+          needs: "nothing",
+          builtIn: false,
+          stages: [{ id: "qa", label: "Quality check", phase: "waiting" }],
+        },
+      ]),
+    ).toBe("Quality check");
   });
 });
 

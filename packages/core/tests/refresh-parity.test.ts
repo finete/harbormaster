@@ -1,7 +1,7 @@
 // Behavioral-parity fixes for refresh()/movers/done cleanup (pi-home audit):
 // lost-update safety (patch-under-lock + single-flight), bounded
 // parallelism, auto-done stay-put, the stage-less Production deploy wait,
-// per-repo rules overrides and config warnings, the done-cleanup retry
+// automations config (no per-repo overrides) and config warnings, the done-cleanup retry
 // sweep, the awaiting(deploy)→working block, done→working bookkeeping, and the
 // no-remote silent skip. Real temp git repos (createCore's real git access)
 // with a fake, gate-able PullRequestAccess: never a real gh/network call.
@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
+import { JsonTaskStateAccess } from "../src/access/json-task-state-access.js";
 import type {
   CommitLogEntry,
   PullRequestAccess,
@@ -28,7 +29,6 @@ import type {
 } from "../src/contracts/github.js";
 import type { Clock, GlobalConfig, Task } from "../src/contracts/index.js";
 import { PRODUCTION_STAGE } from "../src/engines/deployment.js";
-import { repositoryRulesFile } from "../src/engines/rules/rule-files.js";
 import { type Core, createCore } from "../src/index.js";
 
 const execFileAsync = promisify(execFile);
@@ -248,17 +248,17 @@ describe("refresh lost-update safety (#8)", () => {
     const refreshing = f.core.commands.refresh();
     await f.pullRequests.waitForCalls(1);
     // The user parks the task on Slack while refresh waits on gh.
-    await f.core.commands.moveTask(task.id, "awaiting", {
-      awaiting: { kind: "slack", permalink: "https://slack.example/p1" },
+    await f.core.commands.moveTask(task.id, "waiting-on-reply", {
+      inputs: { permalink: "https://slack.example/p1" },
     });
     f.pullRequests.release();
     await refreshing;
 
     const reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("awaiting");
-    expect(reloaded?.awaiting).toEqual({
-      kind: "slack",
-      permalink: "https://slack.example/p1",
+    expect(reloaded).toMatchObject({
+      phase: "waiting",
+      stage: "waiting-on-reply",
+      stageInputs: { permalink: "https://slack.example/p1" },
     });
     // The PR snapshot itself still landed, patched onto the moved task.
     expect(reloaded?.pr).toMatchObject({ number: 7, state: "open" });
@@ -277,7 +277,7 @@ describe("refresh lost-update safety (#8)", () => {
     await refreshing;
 
     const reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("done");
+    expect(reloaded?.phase).toBe("done");
     expect(reloaded?.pr).toBeUndefined();
   });
 
@@ -334,28 +334,30 @@ describe("stage-less Production deploy wait (#3)", () => {
 
     await f.core.commands.refresh();
     let reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.awaiting).toEqual({
-      kind: "deploy",
-      stageId: PRODUCTION_STAGE.id,
-      stageLabel: "Production deploy",
+    expect(reloaded?.stage).toBe("deploying");
+    expect(reloaded?.environment).toEqual({
+      id: PRODUCTION_STAGE.id,
+      label: "Production deploy",
     });
     // #10: no base branch reported → the repository's default branch.
     expect(reloaded?.pr?.mergeCommit?.targetBranch).toBe("main");
-    const awaiting = (await f.core.commands.listBoard()).find(
-      (column) => column.state === "awaiting",
+    const waiting = (await f.core.commands.listBoard()).find(
+      (column) => column.id === "waiting",
     );
-    expect(awaiting?.groups.map((group) => group.primaryLabel)).toEqual([
-      "Production deploy",
+    expect(waiting?.groups.map((group) => group.primaryLabel)).toEqual([
+      "Deploying · Production deploy",
     ]);
 
     await f.core.commands.refresh();
     reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("awaiting");
+    expect(reloaded?.phase).toBe("waiting");
 
     const done = await f.core.commands.toDone(task.id, {
       force: { confirmed: true },
     });
-    expect(done).toMatchObject({ task: { state: "done" } });
+    expect(done).toMatchObject({
+      task: { phase: "done", outcome: "completed" },
+    });
   });
 });
 
@@ -414,7 +416,7 @@ describe("auto-done stays put when cleanup would be refused (#4, #5)", () => {
     const { warnings } = await f.core.commands.refresh();
 
     const reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("awaiting");
+    expect(reloaded?.phase).toBe("waiting");
     expect(warnings).toEqual([
       expect.stringContaining("deployed and ready to land — mark it Done"),
     ]);
@@ -436,7 +438,7 @@ describe("auto-done stays put when cleanup would be refused (#4, #5)", () => {
       protectedPaths: [worktree],
     });
 
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("awaiting");
+    expect((await f.core.commands.getTask(task.id))?.phase).toBe("waiting");
     expect(warnings).toEqual([
       expect.stringContaining("open in a live session"),
     ]);
@@ -453,7 +455,7 @@ describe("auto-done stays put when cleanup would be refused (#4, #5)", () => {
     const { warnings } = await f.core.commands.refresh();
 
     expect(warnings).toEqual([]);
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("done");
+    expect((await f.core.commands.getTask(task.id))?.phase).toBe("done");
     expect(await exists(worktree)).toBe(false);
     expect(await git(["branch", "--list", task.branch!], f.checkout)).toBe("");
   });
@@ -469,7 +471,16 @@ describe("done-cleanup retry sweep (#6)", () => {
     await writeFile(join(worktree, "scratch.txt"), "dirty\n");
     // A Done recorded before the app owned cleanup: in Done, worktree kept,
     // no `cleanup` record (so the old unforced sweep applies).
-    await f.core.commands.moveTask(task.id, "done");
+    await new JsonTaskStateAccess(join(f.stateDir, "tasks.json")).patchTask(
+      task.id,
+      (current) => ({
+        ...current,
+        phase: "done",
+        stage: "done",
+        outcome: "completed",
+        completedAt: current.updatedAt,
+      }),
+    );
     expect((await f.core.commands.getTask(task.id))?.cleanup).toBeUndefined();
 
     const r1 = await f.core.commands.refresh();
@@ -494,19 +505,17 @@ describe("done-cleanup retry sweep (#6)", () => {
 });
 
 describe("board-transition parity (#16, #17)", () => {
-  it("refuses to send a task awaiting deployment back to Working", async () => {
+  it("refuses to send a deploying task back to In progress", async () => {
     const f = await fixture();
     const task = await f.startedTask("Deploying");
-    await f.core.commands.moveTask(task.id, "awaiting", {
-      awaiting: { kind: "deploy", stageId: "prod", stageLabel: "Production" },
-    });
-    await expect(f.core.commands.moveTask(task.id, "working")).rejects.toThrow(
-      /cannot return to Working/,
-    );
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("awaiting");
+    await f.core.commands.moveTask(task.id, "deploying", { enter: false });
+    await expect(
+      f.core.commands.moveTask(task.id, "in-progress"),
+    ).rejects.toThrow(/cannot return to In progress/);
+    expect((await f.core.commands.getTask(task.id))?.phase).toBe("waiting");
   });
 
-  it("clears completedAt and archivedAt when a done task moves back to Working", async () => {
+  it("clears completedAt, archivedAt and the ending when a done task moves back to In progress", async () => {
     const f = await fixture();
     const task = await f.core.commands.createTask({
       title: "Scratch",
@@ -519,8 +528,9 @@ describe("board-transition parity (#16, #17)", () => {
     await f.core.commands.refresh();
     expect((await f.core.commands.getTask(task.id))?.archivedAt).toBeDefined();
 
-    const moved = await f.core.commands.moveTask(task.id, "working");
+    const moved = await f.core.commands.moveTask(task.id, "in-progress");
 
+    expect(moved.outcome).toBeUndefined();
     expect(moved.completedAt).toBeUndefined();
     expect(moved.archivedAt).toBeUndefined();
     // Leaving Done stops the app-owned cleanup too.
@@ -528,46 +538,51 @@ describe("board-transition parity (#16, #17)", () => {
   });
 });
 
-describe("rules config parity (#12, #13, #14)", () => {
-  async function writeRules(f: Fixture, file: string, yaml: string) {
-    const path = join(f.stateDir, "rules", file);
+describe("automations config parity (#12, #13, #14)", () => {
+  async function writeAutomations(f: Fixture, file: string, yaml: string) {
+    const path = join(f.stateDir, "automations", file);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, yaml);
   }
-  const REVIEW_RULE = `rules:
-  - id: review-requested-enter-review
-    label: review-requested-enter-review
-    on: [github.pr.*, harbormaster.task.*]
-    if: task.state == "working" && "reviewRequested" in facts.github && facts.github.reviewRequested == true
-    do: [{ action: move, with: { to: awaiting, kind: review } }]
-`;
+  const NONE = "automations: []\n";
 
-  it("a repository rules file replaces the global list ([] disables rules for that repo)", async () => {
+  it("an old per-repository rules file is moved aside (not loaded): the shipped automations still apply to that repository", async () => {
     const f = await fixture();
-    await writeRules(f, repositoryRulesFile(f.repositoryId), "rules: []\n");
+    await mkdir(join(f.stateDir, "rules", "repos", dirname(f.repositoryId)), {
+      recursive: true,
+    });
+    await writeFile(
+      join(f.stateDir, "rules", "repos", `${f.repositoryId}.yaml`),
+      "rules: []\n",
+    );
     const task = await f.startedTask("Overridden");
     f.pullRequests.statusByBranch.set(
       task.branch!,
       pr({ reviewRequested: true }),
     );
     await f.core.commands.refresh();
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("working");
-
-    await writeRules(f, "rules.yaml", "rules: []\n");
-    await writeRules(f, repositoryRulesFile(f.repositoryId), REVIEW_RULE);
-    // Rules react to events: the next PR change is evaluated against the
-    // repository's own list now.
-    f.pullRequests.statusByBranch.set(
-      task.branch!,
-      pr({ reviewRequested: true, reviewSubmitted: true }),
-    );
-    await f.core.commands.refresh();
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("awaiting");
+    // `rules: []` for this repository used to disable rules; it no longer does.
+    expect((await f.core.commands.getTask(task.id))?.stage).toBe("in-review");
+    const { legacy } = await f.core.commands.listAutomations();
+    expect(legacy.map((file) => file.file)).toEqual([
+      `legacy-repos/${f.repositoryId.replace(/^\/+/, "")}.yaml`,
+    ]);
   });
 
-  it("an empty global rules list disables all automatic moves", async () => {
+  it("empty automations in the type file and General disable all automatic moves", async () => {
     const f = await fixture();
-    await writeRules(f, "rules.yaml", "rules: []\n");
+    await f.core.commands.ensureDefaultAutomations();
+    for (const file of ["general.yaml", "types/development.yaml"]) {
+      await writeAutomations(
+        f,
+        file,
+        file.startsWith("types/")
+          ? (
+              await readFile(join(f.stateDir, "automations", file), "utf8")
+            ).replace(/automations:[\s\S]*$/, NONE)
+          : NONE,
+      );
+    }
     const task = await f.startedTask("Frozen");
     f.pullRequests.statusByBranch.set(
       task.branch!,
@@ -575,11 +590,11 @@ describe("rules config parity (#12, #13, #14)", () => {
     );
     await f.core.commands.refresh();
     const reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("working");
+    expect(reloaded?.phase).toBe("in-progress");
     expect(reloaded?.pr).toMatchObject({ reviewRequested: true });
   });
 
-  it("migrates a legacy `movers: []` config into an empty rules.yaml on first run", async () => {
+  it("a legacy `movers: []` config writes the shipped files without automations on first run", async () => {
     const f = await fixture();
     await f.writeConfig({ movers: [] } as Partial<GlobalConfig>);
     const task = await f.startedTask("Legacy frozen");
@@ -588,15 +603,20 @@ describe("rules config parity (#12, #13, #14)", () => {
       pr({ reviewRequested: true }),
     );
     await f.core.commands.refresh();
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("working");
-    const rules = await readFile(
-      join(f.stateDir, "rules", "rules.yaml"),
-      "utf8",
-    );
-    expect(rules).toContain("rules: []");
+    expect((await f.core.commands.getTask(task.id))?.phase).toBe("in-progress");
+    for (const file of [
+      "general.yaml",
+      "types/development.yaml",
+      "types/review.yaml",
+    ]) {
+      expect(
+        await readFile(join(f.stateDir, "automations", file), "utf8"),
+        file,
+      ).toContain("automations: []");
+    }
   });
 
-  it("reports unregistered hook names and invalid rule files once, not every tick", async () => {
+  it("reports unregistered hook names and invalid automations files once, not every tick", async () => {
     const f = await fixture();
     await f.writeConfig({
       repositories: {
@@ -607,22 +627,22 @@ describe("rules config parity (#12, #13, #14)", () => {
         },
       },
     });
-    await writeRules(
+    await writeAutomations(
       f,
-      "rules.yaml",
-      "rules:\n  - id: broken\n    label: broken\n    on: x\n",
+      "general.yaml",
+      "automations:\n  - id: broken\n    label: broken\n    on: x\n",
     );
     const first = await f.core.commands.refresh();
     expect(first.warnings).toEqual([
       expect.stringContaining(
-        "rules.yaml: /rules/0 must have required property 'do'",
+        "general.yaml: /automations/0 must have required property 'do'",
       ),
       expect.stringContaining('unregistered hook "nope-hook"'),
     ]);
     expect((await f.core.commands.refresh()).warnings).toEqual([]);
   });
 
-  it("an unregistered hook degrades its stage to a manual gate without per-tick warnings", async () => {
+  it("an unregistered hook degrades its environment to a manual gate without per-tick warnings", async () => {
     const f = await fixture();
     await f.writeConfig({
       repositories: {
@@ -634,21 +654,23 @@ describe("rules config parity (#12, #13, #14)", () => {
       },
     });
     const task = await f.startedTask("Gated");
-    await f.core.commands.moveTask(task.id, "awaiting", {
-      awaiting: { kind: "deploy", stageId: "pre", stageLabel: "Pre" },
+    // Placed straight into the environment (no merge on entry: no PR yet).
+    await f.core.commands.moveTask(task.id, "deploying", {
+      environmentId: "pre",
+      enter: false,
     });
     f.pullRequests.statusByBranch.set(task.branch!, pr({ state: "MERGED" }));
     await f.core.commands.refresh();
     const { warnings } = await f.core.commands.refresh();
     expect(warnings).toEqual([]);
-    expect((await f.core.commands.getTask(task.id))?.awaiting).toMatchObject({
-      stageId: "pre",
-    });
+    expect((await f.core.commands.getTask(task.id))?.environment).toMatchObject(
+      { id: "pre" },
+    );
   });
 });
 
 describe("no-remote repositories (#9)", () => {
-  it("are skipped silently by refresh and rejected by toAwait(review) with a clear error", async () => {
+  it("are skipped silently by refresh and rejected by moving to In review with a clear error", async () => {
     const f = await fixture();
     const local = join(f.codeRoot, "local-only");
     await git(["init", "-q", "-b", "main", local]);
@@ -668,8 +690,8 @@ describe("no-remote repositories (#9)", () => {
 
     expect(warnings).toEqual([]);
     expect(f.pullRequests.statusCalls).not.toContain(task.branch);
-    await expect(f.core.commands.toAwait(task.id, "review")).rejects.toThrow(
-      /no origin remote/,
-    );
+    await expect(
+      f.core.commands.moveTask(task.id, "in-review"),
+    ).rejects.toThrow(/no origin remote/);
   });
 });

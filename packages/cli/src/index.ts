@@ -14,8 +14,9 @@
 //   harbormaster import list|apply|undo ...   (onto the import_* catalog tools)
 //   harbormaster inbox list [--priority|--other] [--json]
 //   harbormaster inbox resolve <id> [<button>]
-//   harbormaster events [--task <id>] [--rule <id> [--file <f>]] [--since <time>] [--limit <n>] [--json]
-//   harbormaster rules list | rules on | rules off | rules check [--task <id>] [--replay <from>]
+//   harbormaster events [--task <id>] [--automation <id> [--file <f>]] [--since <time>] [--limit <n>] [--json]
+//   harbormaster automations list | automations on | automations off | automations check [--task <id>] [--replay <from>]
+//   (`rules ...` and `events --rule` still work for one release and say so on stderr)
 //   harbormaster addons list
 //   harbormaster usage [--from <date>] [--to <date>] [--repository <id>] [--harness <id>] [--model <id>] [--include-archived] [--json]
 //   harbormaster usage refresh <taskId> [--json]
@@ -23,7 +24,7 @@
 //   harbormaster open-url <url> [--source plannotator|browser]
 //   harbormaster review [--local|--pr] [--task <id>]
 //
-// The inbox / events / rules / addons / usage verbs are the core's user operations
+// The inbox / events / automations / addons / usage verbs are the core's user operations
 // (`OPS_CATALOG`, tools/ops.ts) over the same socket, never hand-rolled here.
 // `doctor` is the one verb that also works with the app down: it is most
 // useful exactly then, so when nothing answers on the socket it runs the
@@ -167,16 +168,16 @@ function usage(): string {
     "  hook codex --event <event>                Codex hook: session binding, turn boundaries, inbox (session-start|user-prompt-submit|post-tool-use|stop)",
     "  hook cursor --event <event>               Cursor hook: session binding, presence, usage, inbox (session-start|before-submit-prompt|post-tool-use|stop)",
     "  inbox claim --task <id> [--idle true|false]  Claim a task's inbox messages as JSON",
-    "  inbox list [--priority|--other] [--json]  Items that need you (rule items, approvals)",
+    "  inbox list [--priority|--other] [--json]  Items that need you (automation items, approvals)",
     "  inbox resolve <id> [<button>]             Press an item's button (default: dismiss)",
     "  import list [--older] [--hidden] [--json]  The user's existing agent work that could come onto the board (only when asked)",
     "  import apply <candidateId>... [--preselected] [--fork <id>]... [--older] [--json]",
     "                                            Import listed items as tasks (titles/sessions: import_apply --json)",
     "  import undo <batchId> [--json]            Undo an import batch (untouched tasks are removed, touched ones kept)",
-    "  events [--task <id>] [--rule <id> [--file <f>]] [--since <t>] [--limit <n>] [--json]  The rules audit log",
-    "  rules list [--json]                       Rules as loaded: label, last fired, problems",
-    "  rules on | rules off                      Turn the rules on or off",
-    "  rules check [--task <id>] [--replay <from>] [--json]  Dry run over recorded events",
+    "  events [--task <id>] [--automation <id> [--file <f>]] [--since <t>] [--limit <n>] [--json]  The automations audit log",
+    "  automations list [--json]                 Automations by type and General: label, last fired, problems",
+    "  automations on | automations off          Turn the automations on or off",
+    "  automations check [--task <id>] [--replay <from>] [--json]  Dry run over recorded events",
     "  addons list [--json]                      Built-in sources and installed addons",
     "  usage [--from <date>] [--to <date>] [--repository <id>] [--harness <id>] [--model <id>] [--include-archived] [--json]",
     "                                            Per-task token usage, most tokens first (default: all time); --json exports the rows",
@@ -1127,24 +1128,34 @@ export async function main(
     }
     if (command === "events") {
       const flags = parseFlags(rest);
-      return await runOp(
-        "events",
-        pick(flags, ["task", "rule", "file", "since", "limit"]),
-        flags,
-        socketPath,
-        io,
-      );
+      const args = pick(flags, [
+        "task",
+        "automation",
+        "rule",
+        "file",
+        "since",
+        "limit",
+      ]);
+      // `--rule` is the deprecated alias of `--automation` (one release).
+      if (args.rule !== undefined) {
+        io.stderr("events --rule is now events --automation\n");
+        args.automation ??= args.rule;
+        delete args.rule;
+      }
+      return await runOp("events", args, flags, socketPath, io);
     }
-    if (command === "rules") {
+    if (command === "automations" || command === "rules") {
+      // `rules` is the deprecated alias of `automations` (one release).
+      if (command === "rules") io.stderr("rules is now automations\n");
       const [verb, ...flagArgs] = rest;
       const flags = parseFlags(flagArgs);
       if (verb === "list") {
-        return await runOp("rules_list", {}, flags, socketPath, io);
+        return await runOp("automations_list", {}, flags, socketPath, io);
       }
       if (verb === "on" || verb === "off") {
         pick(flags, []);
         return await runOp(
-          "rules_enable",
+          "automations_enable",
           { enabled: verb === "on" },
           flags,
           socketPath,
@@ -1153,7 +1164,7 @@ export async function main(
       }
       if (verb === "check") {
         return await runOp(
-          "rules_check",
+          "automations_check",
           pick(flags, ["task", "replay"]),
           flags,
           socketPath,
@@ -1161,7 +1172,7 @@ export async function main(
         );
       }
       throw new UsageError(
-        "usage: rules list | rules on | rules off | rules check",
+        "usage: automations list | automations on | automations off | automations check",
       );
     }
     if (command === "doctor") {

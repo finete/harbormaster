@@ -89,13 +89,15 @@ async function createTaskWithRepo(window: Page, title: string): Promise<void> {
   await expect(window.getByTestId("new-task-composer")).toHaveCount(0);
   await window.getByTestId("board-button").click();
   // Parked in Backlog: Start creates the worktree the pi pane runs in.
-  // (a drop on Working — cards carry no buttons).
+  // (a drop on In progress — cards carry no buttons).
   await dragTo(
     window,
     cardLocator(window, title),
-    window.getByTestId("column-working"),
+    window.getByTestId("column-in-progress"),
   );
-  await expect(window.getByTestId("column-working-cards")).toContainText(title);
+  await expect(window.getByTestId("column-in-progress-cards")).toContainText(
+    title,
+  );
 }
 
 test.describe("a missing pi binary falls back to a plain shell with a dismissible warning", () => {

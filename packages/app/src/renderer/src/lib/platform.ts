@@ -25,8 +25,8 @@ export function sidebarShortcutLabel(
   return `${modKeyLabel(platform)}B`;
 }
 
-/** The Rules page shortcut: "⌘⇧R" on macOS, "Ctrl+Shift+R" elsewhere. */
-export function rulesShortcutLabel(
+/** The Automations page shortcut: "⌘⇧R" on macOS, "Ctrl+Shift+R" elsewhere. */
+export function automationsShortcutLabel(
   platform: string = navigator.platform,
 ): string {
   return isMacPlatform(platform) ? "⌘⇧R" : "Ctrl+Shift+R";

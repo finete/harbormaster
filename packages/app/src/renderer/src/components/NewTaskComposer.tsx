@@ -28,6 +28,8 @@ import {
   effectiveBaseRef,
   effectivePrRole,
   folderWhere,
+  isChatType,
+  isReviewType,
   type NewTaskDraft,
   parseWhere,
   planSubmit,
@@ -36,6 +38,7 @@ import {
   type SubmitAction,
   submitBlocker,
   submitTitle,
+  typeFolder,
   usesPullRequest,
   WHERE_CLONE,
   type WhereToken,
@@ -48,19 +51,20 @@ import {
   slashTrigger,
 } from "../lib/slash-commands";
 import { buildLineageIndex, taskDepth } from "../lib/task-lineage";
+import { useTaskTypes } from "../lib/task-types";
 import {
   ACTION_LABELS,
   AgentModelPicker,
   AgentPicker,
   actionHint,
   BranchPicker,
-  ModeSwitch,
   OptionsPicker,
   type OptionsView,
   SubmitSplitButton,
   shortName,
   supportsThinking,
   ThinkingPicker,
+  TypeSwitch,
   WherePicker,
   whereLabel,
   whereOptions,
@@ -90,10 +94,11 @@ type PickerId = "where" | "model" | "options" | "branch";
 
 /**
  * The new-task DRAFT page (see /docs/new-task-composer.md): a centered
- * column with the big `Untitled task` title, the PR block (Review mode, or
- * Task mode's "Attach a PR…"), then the prompt box (the shadcn Input Group
- * the AI Elements Prompt Input is built on) whose footer holds only the
- * Task / Review / Chat switch and the split submit button. Under the box,
+ * column with the big `Untitled task` title, the PR block (a Review-type
+ * draft, or a worktree type's "Attach a PR…"), then the prompt box (the
+ * shadcn Input Group the AI Elements Prompt Input is built on) whose footer
+ * holds only the type switch (segmented up to three types, a dropdown
+ * beyond) and the split submit button. Under the box,
  * the "Where / How" row of labelled chips (Repository · Base · Agent ·
  * Model · Thinking · Options), then the full branch line (`<branch> ←
  * <base>`) or what the Where implies.
@@ -129,6 +134,22 @@ export function NewTaskComposer({
   focusSignal: number;
   onSubmitted: (outcome: NewTaskOutcome) => void;
 }): JSX.Element {
+  const types = useTaskTypes();
+  // A draft whose type no longer loads still shows (and keeps) it in the switch.
+  const switchTypes = useMemo(
+    () =>
+      types.some((entry) => entry.id === draft.type)
+        ? types
+        : [
+            ...types,
+            {
+              id: draft.type,
+              label: draft.type,
+              folder: typeFolder(draft.type),
+            },
+          ],
+    [types, draft.type],
+  );
   const [repositories, setRepositories] = useState<RepositoryInfo[]>([]);
   const [locations, setLocations] = useState<KnownLocation[]>([]);
   const [catalogs, setCatalogs] = useState<HarnessModelCatalog[]>([]);
@@ -156,7 +177,7 @@ export function NewTaskComposer({
   const [error, setError] = useState<string | null>(null);
   const [openPicker, setOpenPicker] = useState<PickerId | null>(null);
   const [optionsView, setOptionsView] = useState<OptionsView>("main");
-  /** Task mode's "Attach a PR…" was used (the field shows even while empty). */
+  /** A worktree type's "Attach a PR…" was used (the field shows even while empty). */
   const [attachPr, setAttachPr] = useState(false);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   /**
@@ -184,8 +205,14 @@ export function NewTaskComposer({
     loadModels();
   }, [loadModels]);
 
+  // A Review-type draft with no PR yet starts at its PR field (as switching
+  // to Review does); anything else at the prompt.
   // biome-ignore lint/correctness/useExhaustiveDependencies: focusSignal is the trigger
   useEffect(() => {
+    if (isReviewType(draft.type, types) && !draft.prUrl.trim()) {
+      prRef.current?.focus();
+      return;
+    }
     promptRef.current?.focus();
   }, [focusSignal]);
 
@@ -233,7 +260,7 @@ export function NewTaskComposer({
   const lineageIndex = useMemo(() => buildLineageIndex(tasks), [tasks]);
   const mayHaveChild = useCallback(
     (task: Task): boolean =>
-      task.state !== "done" && taskDepth(task, lineageIndex) < maxNestingDepth,
+      task.phase !== "done" && taskDepth(task, lineageIndex) < maxNestingDepth,
     [lineageIndex, maxNestingDepth],
   );
   const parentCandidates = useMemo(
@@ -246,7 +273,7 @@ export function NewTaskComposer({
     where.kind === "repository"
       ? repositories.find((repo) => repo.id === where.repositoryId)
       : undefined;
-  const baseRef = effectiveBaseRef(draft, parent);
+  const baseRef = effectiveBaseRef(draft, parent, types);
   const base = baseRef ?? selectedRepo?.defaultBranch;
   const parentBranch =
     parent?.branch && parent.repositoryId === selectedRepo?.id
@@ -266,19 +293,20 @@ export function NewTaskComposer({
 
   const primary = defaultAction(draft);
   const alternate = alternateAction(draft);
-  const chat = draft.mode === "chat";
-  const review = draft.mode === "review";
-  // A PR (Review mode, or Task mode's "Attach a PR…"): core looks the URL
+  const chat = isChatType(draft.type, types);
+  const review = isReviewType(draft.type, types);
+  // A PR (a Review-type draft, or a worktree type's "Attach a PR…"): core looks the URL
   // up; the task binds to that PR in its repository, on its head branch.
-  const prBound = usesPullRequest(draft);
+  const prBound = usesPullRequest(draft, types);
   const showPrField =
-    review || (draft.mode === "task" && (attachPr || prBound));
+    review ||
+    (typeFolder(draft.type, types) === "worktree" && (attachPr || prBound));
   const prLookup = usePullRequestLookup(draft.prUrl, prBound);
   const pullRequest = prLookup?.status === "resolved" ? prLookup.pr : null;
-  const prRole = effectivePrRole(draft, pullRequest);
+  const prRole = effectivePrRole(draft, pullRequest, types);
   const blockerFor = useCallback(
-    (action: SubmitAction) => submitBlocker(draft, action, prLookup),
-    [draft, prLookup],
+    (action: SubmitAction) => submitBlocker(draft, action, prLookup, types),
+    [draft, prLookup, types],
   );
   // Only a task in a repository (or a clone, or on a PR) gets a branch + worktree.
   const hasWorktree =
@@ -287,11 +315,11 @@ export function NewTaskComposer({
   const hintFor = useCallback(
     (action: SubmitAction) =>
       actionHint(action, {
-        mode: draft.mode,
+        chat,
         hasParent: !!draft.parentTaskId,
         hasWorktree,
       }),
-    [draft.mode, draft.parentTaskId, hasWorktree],
+    [chat, draft.parentTaskId, hasWorktree],
   );
   const primaryBlocker = blockerFor(primary);
 
@@ -422,11 +450,11 @@ export function NewTaskComposer({
   }
 
   async function submit(action: SubmitAction): Promise<void> {
-    if (submitting || submitBlocker(draft, action, prLookup)) return;
+    if (submitting || submitBlocker(draft, action, prLookup, types)) return;
     setSubmitting(true);
     setError(null);
     try {
-      const plan = planSubmit(draft, action, parent, pullRequest);
+      const plan = planSubmit(draft, action, parent, pullRequest, types);
       const core = window.harbormaster.core;
       const task =
         plan.command === "launchTask"
@@ -461,10 +489,10 @@ export function NewTaskComposer({
     setOpenPicker("options");
   }
 
-  function changeMode(mode: NewTaskDraft["mode"]): void {
-    onChange({ mode });
-    // Review mode starts at its PR field (until a PR is resolved).
-    if (mode === "review" && !pullRequest) {
+  function changeType(type: NewTaskDraft["type"]): void {
+    onChange({ type });
+    // A Review-type draft starts at its PR field (until a PR is resolved).
+    if (isReviewType(type, types) && !pullRequest) {
       requestAnimationFrame(() => prRef.current?.focus());
     } else {
       promptRef.current?.focus();
@@ -589,9 +617,9 @@ export function NewTaskComposer({
     }
   }
 
-  const title = submitTitle(draft, pullRequest);
+  const title = submitTitle(draft, pullRequest, types);
   // The title input's placeholder: what an empty title falls back to.
-  const derived = submitTitle({ ...draft, title: "" }, pullRequest);
+  const derived = submitTitle({ ...draft, title: "" }, pullRequest, types);
   const catalog =
     catalogs.find((entry) => entry.harness === effectiveHarness) ?? catalogs[0];
   const defaultBypass = launchSettings?.bypassPermissions ?? true;
@@ -604,7 +632,7 @@ export function NewTaskComposer({
     // biome-ignore lint/a11y/noStaticElementInteractions: composer-wide shortcuts (see onKeyDown)
     <div
       data-testid="new-task-composer"
-      data-mode={draft.mode}
+      data-type={draft.type}
       className="h-full flex-1 overflow-y-auto bg-background"
       onKeyDown={onKeyDown}
     >
@@ -682,7 +710,11 @@ export function NewTaskComposer({
             data-testid="new-task-prompt-footer"
             className="gap-2"
           >
-            <ModeSwitch value={draft.mode} onChange={changeMode} />
+            <TypeSwitch
+              value={draft.type}
+              types={switchTypes}
+              onChange={changeType}
+            />
             <div
               data-testid="new-task-submit-group"
               className="ml-auto flex min-w-0 items-center gap-2.5"
@@ -848,7 +880,7 @@ export function NewTaskComposer({
               if (taskId) closePicker();
             }}
           />
-          {draft.mode === "task" && !showPrField && (
+          {typeFolder(draft.type, types) === "worktree" && !showPrField && (
             <Button
               variant="ghost"
               size="sm"
