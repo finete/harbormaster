@@ -37,6 +37,8 @@ prompt box and truncated their values (`a…`, `F`, `Pi · claud…`). Now:
 
 ## Task / Review / Chat
 
+> **Revised (2026-11-30):** the switch shows the task **types** (Development / Review / Chat and user types; a dropdown past three) and submit passes `type` (`docs/language.md` N9, `docs/automations.md` "UI"). Task mode is Development; a user type follows its `folder` setup. "+ New task ▾" opens the composer on `launch.defaultType` or the type picked in its menu.
+
 A three-option switch in the prompt box footer. A fresh draft always opens
 on Task (Review and Chat are per-draft choices, never sticky):
 

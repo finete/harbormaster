@@ -150,6 +150,14 @@ export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
     section: "agents",
   },
   {
+    key: "launch.defaultType",
+    type: "string",
+    default: "development",
+    title: "Default task type",
+    help: "The type \"+ New task\" opens on: development, review, chat, or one of your own type ids.",
+    section: "agents",
+  },
+  {
     key: "launch.defaultModel",
     type: "string",
     default: null,
