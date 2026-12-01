@@ -9,10 +9,11 @@
 import type {
   AddonInfo,
   AuditEntry,
-  AwaitingKindId,
-  AwaitingKindOption,
   BoardChangedPayload,
   BoardColumn,
+  BoardView,
+  ChangeTaskTypeOptions,
+  ChangeTaskTypeRefusal,
   CodeRootScan,
   ConfigChangedPayload,
   CreateTaskActionInput,
@@ -35,7 +36,6 @@ import type {
   ListInboxOptions,
   ListSlashCommandsInput,
   MessageMode,
-  MoveTaskOptions,
   OnboardingState,
   OrphanWorktreeReport,
   PresenceRecord,
@@ -54,16 +54,19 @@ import type {
   SettingsPatch,
   SettingsSnapshot,
   SlashCommandCatalog,
+  StageMoveOptions,
+  StageOption,
   Task,
   TaskMessage,
   TaskMessagingState,
-  TaskState,
+  TaskOutcome,
+  TaskTypeDefinition,
+  TaskTypeId,
   TaskUrlOpenedPayload,
   TaskUsage,
   TaskUsageQuery,
   TaskUsageRow,
   TaskWorkspace,
-  ToAwaitOptions,
   ToDoneResult,
   UndoImportResult,
   UpdateTaskInput,
@@ -83,14 +86,13 @@ export type {
   AuditEntry,
   AuditEventEntry,
   AuditWarningEntry,
-  AwaitingKind,
-  AwaitingKindField,
-  AwaitingKindId,
-  AwaitingKindOption,
   BoardChangedPayload,
   BoardColumn,
   BoardGroup,
+  BoardView,
   CelOutline,
+  ChangeTaskTypeOptions,
+  ChangeTaskTypeRefusal,
   CodeRootScan,
   ConfigChangedPayload,
   ConfigFileError,
@@ -126,7 +128,6 @@ export type {
   MessageRoute,
   MessageSender,
   MessageStatus,
-  MoveTaskOptions,
   OnboardingState,
   OrphanWorktreeReport,
   PresenceRecord,
@@ -160,17 +161,26 @@ export type {
   SettingValue,
   SlashCommand,
   SlashCommandCatalog,
+  StageBehaviorId,
+  StageDefinition,
+  StageInputField,
+  StageMoveOptions,
+  StageOption,
   Task,
+  TaskEnvironment,
   TaskMessage,
   TaskMessagingState,
+  TaskOutcome,
+  TaskPhase,
   TaskState,
+  TaskTypeDefinition,
+  TaskTypeId,
   TaskUrlOpenedPayload,
   TaskUsage,
   TaskUsageQuery,
   TaskUsageRow,
   TaskWorkspace,
   ThinkingLevel,
-  ToAwaitOptions,
   ToDoneConfirmation,
   ToDoneResult,
   TokenBuckets,
@@ -439,7 +449,11 @@ export interface HarbormasterApi {
     ): Promise<AttachPrimaryResult | undefined>;
   };
   core: {
-    listBoard(): Promise<BoardColumn[]>;
+    /**
+     * The board for a view (default: All tasks, columns = the four phases).
+     * See `CoreCommands.listBoard`.
+     */
+    listBoard(view?: BoardView): Promise<BoardColumn[]>;
     getTask(id: string): Promise<Task | undefined>;
     listRepositories(): Promise<RepositoryInfo[]>;
     /** See `CoreCommands.listLocations`. */
@@ -461,34 +475,34 @@ export interface HarbormasterApi {
     /** Working tasks' dirtiness from the last refresh pass (no git per call). See `CoreCommands.listWorktreeStatus`. */
     listWorktreeStatus(): Promise<Record<string, WorktreeStatus>>;
     createTask(input: CreateTaskInput): Promise<Task>;
+    /** Every loaded task type, built-in first. See `CoreCommands.listTaskTypes`. */
+    listTaskTypes(): Promise<TaskTypeDefinition[]>;
+    /**
+     * The one move verb: the task's type's stages as the "Move to…" picker
+     * shows them (inputs, availability, what entering each will do, the
+     * suggested next stage). See `CoreCommands.listStageOptions`.
+     */
+    listStageOptions(taskId: string): Promise<StageOption[]>;
+    /**
+     * Move a task to a stage of its own type (Start, back, forward; never
+     * into `done`: use `toDone`). Runs the stage behavior's on-entry action
+     * (review: push + open/reuse the PR; deploy: squash-merge + enter the
+     * pipeline). Rejects (task unmoved) when the action fails. See
+     * `CoreCommands.moveTask`.
+     */
     moveTask(
       id: string,
-      state: TaskState,
-      options?: MoveTaskOptions,
+      stageId: string,
+      options?: StageMoveOptions,
     ): Promise<Task>;
-    /**
-     * Start a parked backlog task: creates its branch + worktree + binding
-     * (repository-backed tasks without one) and moves it to `working`. See
-     * `CoreCommands.startTask`.
-     */
-    startTask(taskId: string): Promise<Task>;
-    /**
-     * The registered awaiting kinds (review first), resolved against the
-     * task: availability and what entering each will do. See
-     * `CoreCommands.listAwaitingKinds`.
-     */
-    listAwaitingKinds(taskId?: string): Promise<AwaitingKindOption[]>;
-    /**
-     * The one "await" verb: run the kind's onEnter action (review: push +
-     * open/reuse the PR; deploy: squash-merge + enter the pipeline) and move
-     * the task to `awaiting` with that kind. Rejects (task unmoved) when the
-     * action fails. See `CoreCommands.toAwait`.
-     */
-    toAwait(
+    /** Change the task's type, or a refusal (then "Continue as <type>"). See `CoreCommands.changeTaskType`. */
+    changeTaskType(
       taskId: string,
-      kindId: AwaitingKindId,
-      options?: ToAwaitOptions,
-    ): Promise<Task>;
+      typeId: TaskTypeId,
+      options?: ChangeTaskTypeOptions,
+    ): Promise<Task | ChangeTaskTypeRefusal>;
+    /** "Continue as <type>": a new task with the conversation forked in. See `CoreCommands.continueAsType`. */
+    continueAsType(taskId: string, typeId: TaskTypeId): Promise<Task>;
     /**
      * Move a task to `done`. The first call comes back as the single
      * "Mark done?" question (task NOT moved; its `lines` say what will
@@ -499,7 +513,7 @@ export interface HarbormasterApi {
      */
     toDone(
       taskId: string,
-      options?: { force?: ToDoneForce },
+      options?: { force?: ToDoneForce; outcome?: TaskOutcome },
     ): Promise<ToDoneResult>;
     /**
      * Take a task off the board. A Done task is archived at once; any other

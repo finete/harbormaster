@@ -4,7 +4,7 @@ import type {
   PresenceBadge,
   Task,
   TaskMessage,
-  TaskState,
+  TaskPhase,
 } from "../src/preload/api";
 import {
   assembleInbox,
@@ -22,6 +22,7 @@ import {
   UNBOUND_GROUP,
   visibleEntries,
 } from "../src/renderer/src/lib/inbox-items";
+import { taskPhase } from "../src/renderer/src/lib/task-stage";
 
 function task(id: string, patch: Partial<Task> = {}): Task {
   return {
@@ -55,8 +56,8 @@ function sources(patch: Partial<InboxSources> = {}): InboxSources {
   };
 }
 
-const rows = (...tasks: Task[]): Array<{ task: Task; state: TaskState }> =>
-  tasks.map((t) => ({ task: t, state: t.state }));
+const rows = (...tasks: Task[]): Array<{ task: Task; phase: TaskPhase }> =>
+  tasks.map((t) => ({ task: t, phase: taskPhase(t) }));
 
 const approval: TaskMessage = {
   id: "m1",

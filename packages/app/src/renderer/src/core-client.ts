@@ -14,6 +14,7 @@ import {
 } from "react";
 import type {
   BoardColumn,
+  BoardView,
   InboxItem,
   MessagingChangedPayload,
   PresenceChangedPayload,
@@ -21,7 +22,8 @@ import type {
   Task,
   TaskMessage,
   TaskMessagingState,
-  TaskState,
+  TaskPhase,
+  TaskTypeDefinition,
 } from "../../preload/api";
 import { configValuesStore } from "./lib/config-values";
 import {
@@ -32,6 +34,7 @@ import {
   notifyTransitionEvents,
 } from "./lib/notifications";
 import { createSharedStore } from "./lib/shared-store";
+import { taskPhase } from "./lib/task-stage";
 import { applyUnreadTransition, clearUnread } from "./lib/unread";
 
 export type {
@@ -39,20 +42,24 @@ export type {
   PresenceChangedPayload,
   PresenceSnapshot,
   Task,
-  TaskState,
+  TaskPhase,
 } from "../../preload/api";
 
-/** One flattened sidebar row: a task plus the column it currently sits in. */
+/** One flattened sidebar row: a task plus the phase it currently sits in. */
 export interface FlatTaskRow {
   task: Task;
-  state: TaskState;
+  phase: TaskPhase;
 }
 
-/** Column order is already backlog/dev/awaiting/done per the core's TASK_STATES. */
+/**
+ * Every task of a board listing, in column order. The phase comes from the
+ * task itself (`taskPhase`), not from the column: in a type's view the
+ * columns are stages, and the sidebar / inbox / task verbs want the phase.
+ */
 export function flattenBoard(columns: BoardColumn[]): FlatTaskRow[] {
   return columns.flatMap((column) =>
     column.groups.flatMap((group) =>
-      group.tasks.map((task) => ({ task, state: column.state })),
+      group.tasks.map((task) => ({ task, phase: taskPhase(task) })),
     ),
   );
 }
@@ -179,6 +186,73 @@ export function useReadyToLand(): readonly ReadyToLandEntry[] {
 /** Subscribes to the live board (shared across every caller). */
 export function useBoard(): BoardColumn[] {
   return useSyncExternalStore(boardStore.subscribe, boardStore.getSnapshot);
+}
+
+/**
+ * The board for one view. All tasks is the shared board store (every other
+ * surface reads it); a type's view is fetched with `listBoard(view)` and
+ * re-fetched whenever the shared board changes (a push means some task
+ * moved), keeping the last listing on screen while it reloads.
+ */
+export function useBoardView(view: BoardView): BoardColumn[] {
+  const all = useBoard();
+  const viewKey = view.kind === "all" ? "all" : `type:${view.typeId}`;
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    columns: BoardColumn[];
+  } | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `all` is the re-fetch trigger (a new snapshot = the board changed); `view` is captured by `viewKey`.
+  useEffect(() => {
+    if (view.kind === "all") return;
+    let cancelled = false;
+    void window.harbormaster.core
+      .listBoard(view)
+      .then((columns) => {
+        if (!cancelled) setLoaded({ key: viewKey, columns });
+      })
+      .catch((error: unknown) => {
+        console.error("board view fetch failed:", error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewKey, all]);
+  if (view.kind === "all") return all;
+  return loaded?.key === viewKey ? loaded.columns : EMPTY_COLUMNS;
+}
+
+const EMPTY_COLUMNS: BoardColumn[] = [];
+
+/**
+ * Every loaded task type (built-in first, then user types): fetched on first
+ * use and re-read on a board or config change (type files are automations
+ * files; core re-reads them on the same refresh).
+ */
+const taskTypesStore = createSharedStore<TaskTypeDefinition[]>([], (set) => {
+  const { core } = window.harbormaster;
+  const load = (): void => {
+    void core
+      .listTaskTypes()
+      .then(set)
+      .catch((error: unknown) => {
+        console.error("task types fetch failed:", error);
+      });
+  };
+  load();
+  const offBoard = core.onBoardChanged(load);
+  const offConfig = core.onConfigChanged(load);
+  return () => {
+    offBoard();
+    offConfig();
+  };
+});
+
+/** The loaded task types (shared across every caller); empty until the first fetch lands. */
+export function useTaskTypes(): readonly TaskTypeDefinition[] {
+  return useSyncExternalStore(
+    taskTypesStore.subscribe,
+    taskTypesStore.getSnapshot,
+  );
 }
 
 /** Subscribes to the live presence map (shared across every caller). */

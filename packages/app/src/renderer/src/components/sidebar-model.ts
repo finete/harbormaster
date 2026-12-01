@@ -13,11 +13,18 @@ import type {
   BoardColumn,
   PresenceBadge,
   Task,
-  TaskState,
+  TaskPhase,
+  TaskTypeDefinition,
 } from "../../../preload/api";
 import { SCRATCH_REPO_LABEL, taskRepoLabel } from "../lib/repository-label";
 import { sortByOrder } from "../lib/sidebar-order";
 import { hoistChildrenIntoParentGroups } from "../lib/task-lineage";
+import {
+  columnPhase,
+  stageLabel,
+  TASK_PHASE_TITLES,
+  taskPhase,
+} from "../lib/task-stage";
 import { lastInteractionTimestamp, relativeTime } from "../lib/time-format";
 
 export { relativeTime };
@@ -25,10 +32,10 @@ export { relativeTime };
 /** Group label for repository-less (scratch) tasks; always sorted last. */
 export const SCRATCH_GROUP = SCRATCH_REPO_LABEL;
 
-/** One sidebar row: a task, its board column, and its live presence (if any). */
+/** One sidebar row: a task, its phase, and its live presence (if any). */
 export interface SidebarRow {
   task: Task;
-  state: TaskState;
+  phase: TaskPhase;
   presence: PresenceBadge | undefined;
   /**
    * An imported task listed before it was ever opened (docs/import.md "UI"):
@@ -63,11 +70,11 @@ export function sidebarRows(
   /** Imported tasks listed without a workspace ({@link importedNotStartedIds}). */
   notStartedIds: ReadonlySet<string> = new Set(),
 ): SidebarRow[] {
-  const byId = new Map<string, { task: Task; state: TaskState }>();
+  const byId = new Map<string, { task: Task; phase: TaskPhase }>();
   for (const column of columns) {
     for (const group of column.groups) {
       for (const task of group.tasks) {
-        byId.set(task.id, { task, state: column.state });
+        byId.set(task.id, { task, phase: taskPhase(task) });
       }
     }
   }
@@ -119,7 +126,7 @@ export function importedNotStartedIds(
   const ids = new Set<string>();
   for (const column of columns) {
     // A Done task (a rule landed a merged PR) is not work waiting to start.
-    if (column.state === "done") continue;
+    if (columnPhase(column) === "done") continue;
     for (const group of column.groups) {
       for (const task of group.tasks) {
         if (
@@ -231,30 +238,22 @@ export function nestChildrenUnderParents(
   });
 }
 
-/** Visual tone of a state chip; mirrors the board's per-column colors. */
-export type StateTone = "backlog" | "working" | "awaiting" | "done";
+/** Visual tone of a stage chip; mirrors the board's per-phase colors. */
+export type StateTone = TaskPhase;
 
 /**
- * Board-position chip text: the column name, or for awaiting tasks the
- * specific reason ("Review", "Slack") / deploy stage label.
+ * Board-position chip text: the task's stage label ("In review", "Waiting on
+ * reply", "Deploying · staging"), or the phase title when it has no stage
+ * yet. `types` supplies a type's own stage labels; without it the stage id
+ * is humanized (which reads the same for the built-in stages).
  */
-export function stateChipLabel(task: Task, state: TaskState): string {
-  switch (state) {
-    case "backlog":
-      return "Backlog";
-    case "working":
-      return "Working";
-    case "done":
-      return "Done";
-    case "awaiting": {
-      const awaiting = task.awaiting;
-      if (!awaiting) return "Awaiting";
-      if (awaiting.kind === "review") return "Review";
-      if (awaiting.kind === "slack") return "Slack";
-      if (awaiting.kind === "author-response") return "Author";
-      return awaiting.stageLabel || "Deploy";
-    }
-  }
+export function stateChipLabel(
+  task: Task,
+  phase: TaskPhase,
+  types: readonly TaskTypeDefinition[] = [],
+): string {
+  if (task.stage === undefined) return TASK_PHASE_TITLES[phase];
+  return stageLabel(task, types);
 }
 
 /**

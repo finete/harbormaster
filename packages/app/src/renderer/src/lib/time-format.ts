@@ -19,6 +19,7 @@
 // added for this phase; see AGENTS.md's accessor rule and the worker's
 // final report for the tradeoff.
 import type { Task } from "../../../preload/api";
+import { taskPhase } from "./task-stage";
 
 /** Compact age: "now" (<1m), "3m", "2h", "5d", "4w", "7mo", "2y". */
 export function relativeTime(iso: string, now: number): string {
@@ -51,7 +52,7 @@ export function lastInteractionTimestamp(
 }
 
 /**
- * "waiting <duration>" sub-line fragment for an Awaiting card, ported from
+ * "waiting <duration>" sub-line fragment for an Waiting card, ported from
  * pi-home's `awaitingSourceText` (src/presentation/home-board.ts), which
  * renders `waiting ${relativeAge(task.awaiting.since)}`. Harbormaster's
  * pruned `AwaitingKind` carries no per-entry `since`; `sinceIso` is the
@@ -63,17 +64,18 @@ export function waitingDurationText(sinceIso: string, now: number): string {
 }
 
 /**
- * When a card says its task began: `startedAt` (first entered Working).
- * Without one, a task in Working or Awaiting predates that field and falls
+ * When a card says its task began: `startedAt` (first entered In progress).
+ * Without one, a task in In progress or Waiting predates that field and falls
  * back to `createdAt` (it was created started); any other task (parked, or
  * Done straight from the backlog) never started and shows when it was
  * created.
  */
 export function taskStartMoment(
-  task: Pick<Task, "state" | "createdAt" | "startedAt">,
+  task: Pick<Task, "phase" | "state" | "createdAt" | "startedAt">,
 ): { label: "started" | "created"; iso: string } {
   if (task.startedAt) return { label: "started", iso: task.startedAt };
-  if (task.state === "working" || task.state === "awaiting") {
+  const phase = taskPhase(task);
+  if (phase === "in-progress" || phase === "waiting") {
     return { label: "started", iso: task.createdAt };
   }
   return { label: "created", iso: task.createdAt };

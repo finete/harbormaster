@@ -17,13 +17,14 @@ import {
 import type { JSX, RefObject } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { TaskState } from "../../../preload/api";
 import { isConfirmOpen } from "../confirm";
 import {
   flattenBoard,
   useBoard,
+  useBoardView,
   useManualRefresh,
   usePresenceMap,
+  useTaskTypes,
   useUnreadTaskIds,
 } from "../core-client";
 import {
@@ -32,32 +33,45 @@ import {
   moveSelection,
   resolveSelection,
 } from "../lib/board-selection";
+import {
+  type BoardViewChoice,
+  boardViewChoices,
+  boardViewKey,
+  effectiveBoardView,
+  resolveDrop,
+} from "../lib/board-view";
 import { isOutsideKeyScope, isTypingTarget } from "../lib/keyboard-guard";
 import {
   readBoardCollapsedColumns,
   readBoardCollapsedGroups,
+  readBoardView,
   readCollapsedLineageParents,
   storeBoardCollapsedColumns,
   storeBoardCollapsedGroups,
+  storeBoardView,
   storeCollapsedLineageParents,
 } from "../lib/sidebar-persistence";
 import { buildLineageIndex } from "../lib/task-lineage";
 import {
   archiveTaskMutation,
   canArchive,
-  canAwait,
+  canDone,
+  canDrop,
+  canMoveTo,
   canStart,
+  dropTaskMutation,
   moveTaskMutation,
   reopenTaskMutation,
   startTaskMutation,
-  toAwaitMutation,
   toDoneMutation,
 } from "../lib/task-mutations";
+import { columnId } from "../lib/task-stage";
 import { topUsageTaskIds } from "../lib/usage";
 import { useDragGuards } from "../lib/use-drag-guards";
-import { type AwaitChoice, AwaitDialog } from "./AwaitDialog";
 import { BoardColumn } from "./BoardColumn";
 import { BoardKeyLegend } from "./BoardKeyLegend";
+import { BoardViewSwitch } from "./BoardViewSwitch";
+import { type MoveChoice, MoveToDialog } from "./MoveToDialog";
 import { TaskCard } from "./TaskCard";
 
 /**
@@ -113,16 +127,19 @@ const boardMeasuring: MeasuringConfiguration = {
  * as returned (columns -> groups -> tasks; see /packages/core/src/engines
  * /board-grouping.ts). The board never holds its own copy of task
  * placement: every drag routes through the same verb its key uses
- * (`startTask` for backlog -> working, the Await… picker + `toAwait` for
- * Awaiting, `toDone` for Done, `moveTask` otherwise) and waits for the
+ * (`moveTask` for a stage, the Move to… picker for a stage that acts on
+ * entry, `toDone` for Done, `reopenTask` for Done -> In progress; see
+ * lib/board-view.ts's `resolveDrop`) and waits for the
  * "board-changed" push to re-render, so there is nothing to roll back if a
  * move is rejected (e.g. an illegal transition): the UI simply doesn't
  * change and the error surfaces as a toast. Cards carry no buttons.
  *
  * Also owns the pi-home-style TUI keymap (see lib/board-selection.ts):
  * arrow keys move a keyboard-selected card, Enter opens it, s/r/x drive
- * the start/await/done verbs (r opens the Await… picker with review
- * preselected), n/g/a, Escape returns to the workspace view. Only
+ * the start/move/done/drop verbs (r opens the Move to… picker with the
+ * suggested next stage preselected), n/g/a, Escape returns to the workspace
+ * view. The header's view switch picks All tasks (columns = phases) or one
+ * type (columns = its stages); the choice persists. Only
  * live while `active` (the board is the visible view, per App.tsx) and
  * never while a dialog is open, focus is in a text field/the terminal
  * (lib/keyboard-guard.ts) or outside `keyScopeRef`, or something focused
@@ -148,12 +165,28 @@ export function Board({
   /** App's currently-focused task (see core-client.ts's useUnreadTaskIds); absent outside the workspace view's own tracking. */
   focusedTaskId?: string | null;
 }): JSX.Element {
-  const columns = useBoard();
+  // The pool of every task (All tasks): lookups, lineage and usage always
+  // read it, whatever view the columns show.
+  const pool = useBoard();
+  const types = useTaskTypes();
+  const [storedView, setStoredView] = useState(() =>
+    readBoardView(window.localStorage),
+  );
+  const view = useMemo(
+    () => effectiveBoardView(storedView, types),
+    [storedView, types],
+  );
+  const viewChoices = useMemo(() => boardViewChoices(types), [types]);
+  const columns = useBoardView(view);
   const presence = usePresenceMap();
   const manualRefresh = useManualRefresh();
   const unreadTaskIds = useUnreadTaskIds(focusedTaskId);
-  // The task the Await… picker is open for (a drop on Awaiting, or `r`).
-  const [awaitTaskId, setAwaitTaskId] = useState<string | null>(null);
+  // The task the Move to… picker is open for (`r`, or a drop on a stage that
+  // acts on entry) and the stage a drop preselects.
+  const [moveTo, setMoveTo] = useState<{
+    taskId: string;
+    preselect?: string;
+  } | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   // Done-column-only toggle (see BoardColumn.tsx); archived tasks are hidden
   // by default, sidebar excludes them always regardless of this.
@@ -166,14 +199,14 @@ export function Board({
   // Whole-column collapse (the slim rail), persisted the same way as group
   // collapse but under its own key (sidebar-persistence.ts) since it's an
   // independent axis: a column can be collapsed with its groups left alone.
-  const [collapsedColumns, setCollapsedColumns] = useState<Set<TaskState>>(
-    () => readBoardCollapsedColumns(window.localStorage) as Set<TaskState>,
+  const [collapsedColumns, setCollapsedColumns] = useState<Set<string>>(() =>
+    readBoardCollapsedColumns(window.localStorage),
   );
   // Columns the current drag has auto-expanded for a peek (Azure DevOps-
   // style hover-to-reveal, see BoardColumn.tsx's onAutoExpandPeek): an
   // override on top of `collapsedColumns`, cleared on drag end/cancel so
   // the column snaps back to collapsed without touching the saved state.
-  const [peekedColumns, setPeekedColumns] = useState<Set<TaskState>>(new Set());
+  const [peekedColumns, setPeekedColumns] = useState<Set<string>>(new Set());
   // The card being dragged, rendered as the portaled DragOverlay preview.
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   // Lineage "N children" chip collapse state (see lib/task-lineage.ts),
@@ -182,8 +215,8 @@ export function Board({
     Set<string>
   >(() => readCollapsedLineageParents(window.localStorage));
   const lineageIndex = useMemo(
-    () => buildLineageIndex(flattenBoard(columns).map((row) => row.task)),
-    [columns],
+    () => buildLineageIndex(flattenBoard(pool).map((row) => row.task)),
+    [pool],
   );
 
   function toggleLineageChildren(parentTaskId: string): void {
@@ -196,9 +229,14 @@ export function Board({
     });
   }
 
-  function toggleGroup(state: TaskState, groupId: string): void {
+  function selectView(choice: BoardViewChoice): void {
+    setStoredView(choice.view);
+    storeBoardView(window.localStorage, choice.view);
+  }
+
+  function toggleGroup(columnKey: string, groupId: string): void {
     setCollapsedGroups((current) => {
-      const key = boardGroupKey(state, groupId);
+      const key = boardGroupKey(columnKey, groupId);
       const next = new Set(current);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -207,21 +245,21 @@ export function Board({
     });
   }
 
-  function toggleColumn(state: TaskState): void {
+  function toggleColumn(columnKey: string): void {
     setCollapsedColumns((current) => {
       const next = new Set(current);
-      if (next.has(state)) next.delete(state);
-      else next.add(state);
+      if (next.has(columnKey)) next.delete(columnKey);
+      else next.add(columnKey);
       storeBoardCollapsedColumns(window.localStorage, next);
       return next;
     });
   }
 
-  function autoExpandPeek(state: TaskState): void {
+  function autoExpandPeek(columnKey: string): void {
     setPeekedColumns((current) => {
-      if (current.has(state)) return current;
+      if (current.has(columnKey)) return current;
       const next = new Set(current);
-      next.add(state);
+      next.add(columnKey);
       return next;
     });
   }
@@ -230,7 +268,7 @@ export function Board({
   // mid-drag peek override. Recomputed each render (cheap, small sets) so
   // every consumer (the grid, the column list) always agrees.
   const effectiveCollapsedColumns = new Set(
-    [...collapsedColumns].filter((state) => !peekedColumns.has(state)),
+    [...collapsedColumns].filter((id) => !peekedColumns.has(id)),
   );
 
   const sensors = useSensors(
@@ -266,52 +304,50 @@ export function Board({
     const { active, over } = event;
     if (!over) return;
 
-    const targetState = over.id as TaskState;
+    const column = columns.find((entry) => columnId(entry) === over.id);
     const taskId = active.id as string;
+    const task = flattenBoard(pool).find((row) => row.task.id === taskId)?.task;
+    if (!column || !task) return;
 
-    const row = flattenBoard(columns).find((r) => r.task.id === taskId);
-    if (!row || row.state === targetState) return;
-
-    if (targetState === "awaiting") {
-      setAwaitTaskId(taskId);
-      return;
+    const action = resolveDrop({ view, column, task, types });
+    switch (action.kind) {
+      case "none":
+        return;
+      // A drop on Done is the same gesture as the Done button / `x`: the
+      // safe cleanup path (worktree + merged branch) with its warning toast,
+      // never a bare column move that would leave the workspace behind.
+      case "done":
+        void toDoneMutation(taskId);
+        return;
+      // Done -> In progress is the Reopen verb (without its objective
+      // question): a Done task has no worktree (cleanup removed it, or it
+      // went Done straight from Backlog), so a bare move would leave an In
+      // progress task with nowhere to run and no conversation to resume.
+      // Core joins a reopen already in flight, so a repeated drop never
+      // starts a second cycle.
+      case "reopen":
+        void reopenTaskMutation(taskId, "");
+        return;
+      // A stage that acts on entry (push + PR, merge, a Slack link) asks
+      // first, with the dropped-on stage preselected.
+      case "moveTo":
+        setMoveTo({ taskId, preselect: action.stageId });
+        return;
+      // Backlog -> In progress is "start this task": core's Start path
+      // creates the parked task's branch + worktree + binding when it has a
+      // repository but no workspace yet, and degrades to a plain move
+      // otherwise.
+      case "move":
+        void moveTaskMutation(taskId, action.stageId);
+        return;
     }
-
-    // Backlog -> Working is "start this task" (pi-home's startBacklogIssue):
-    // startTask creates the parked task's branch + worktree + binding when
-    // it has a repository but no workspace yet, and degrades to a plain
-    // move otherwise — so every backlog->working drop routes through it.
-    if (row.state === "backlog" && targetState === "working") {
-      void startTaskMutation(taskId);
-      return;
-    }
-
-    // Done -> Working is the Reopen verb (without its objective question): a
-    // Done task has no worktree (cleanup removed it, or it went Done straight
-    // from Backlog), so a bare column move would leave a Working task with
-    // nowhere to run and no conversation to resume. Core joins a reopen
-    // already in flight, so a repeated drop never starts a second cycle.
-    if (row.state === "done" && targetState === "working") {
-      void reopenTaskMutation(taskId, "");
-      return;
-    }
-
-    // A drop on Done is the same gesture as the Done button / `x`: the safe
-    // cleanup path (worktree + merged branch) with its warning toast, never
-    // a bare column move that would leave the workspace behind.
-    if (targetState === "done") {
-      void toDoneMutation(taskId);
-      return;
-    }
-
-    void moveTaskMutation(taskId, targetState);
   }
 
-  function confirmAwait(choice: AwaitChoice): void {
-    const taskId = awaitTaskId;
-    setAwaitTaskId(null);
-    if (!taskId) return;
-    void toAwaitMutation(taskId, choice.kindId, choice.options);
+  function confirmMoveTo(choice: MoveChoice): void {
+    const target = moveTo;
+    setMoveTo(null);
+    if (!target) return;
+    void moveTaskMutation(target.taskId, choice.stageId, choice.options);
   }
 
   // Keyboard selection follows the live board: starts at the first card,
@@ -365,7 +401,7 @@ export function Board({
   const pinnedUsageTaskIds = useMemo(
     () =>
       topUsageTaskIds(
-        flattenBoard(columns).map((row) => row.task),
+        flattenBoard(pool).map((row) => row.task),
         buildSelectionGrid(
           columns,
           showArchived,
@@ -384,20 +420,20 @@ export function Board({
     ],
   );
 
-  const selectedTask = flattenBoard(columns).find(
+  const selectedTask = flattenBoard(pool).find(
     (row) => row.task.id === selectedTaskId,
   )?.task;
   const activeTask = activeTaskId
-    ? flattenBoard(columns).find((row) => row.task.id === activeTaskId)?.task
+    ? flattenBoard(pool).find((row) => row.task.id === activeTaskId)?.task
     : undefined;
 
   // Screen-reader announcements (item 15) in board terms — task titles and
   // column names instead of dnd-kit's default raw draggable/droppable ids.
   const taskTitle = (id: string | number): string =>
-    flattenBoard(columns).find((row) => row.task.id === String(id))?.task
-      .title ?? "task";
+    flattenBoard(pool).find((row) => row.task.id === String(id))?.task.title ??
+    "task";
   const columnTitle = (id: string | number | undefined): string =>
-    columns.find((column) => column.state === id)?.title ?? String(id);
+    columns.find((column) => columnId(column) === id)?.title ?? String(id);
   const announcements: Announcements = {
     onDragStart: ({ active }) => `Picked up ${taskTitle(active.id)}.`,
     onDragOver: ({ active, over }) =>
@@ -422,7 +458,7 @@ export function Board({
   useEffect(() => {
     if (!active) return;
     function onKeyDown(event: KeyboardEvent): void {
-      if (awaitTaskId || isConfirmOpen()) return;
+      if (moveTo || isConfirmOpen()) return;
       if (dragKeyGuardRef.current) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.defaultPrevented) return;
@@ -474,9 +510,15 @@ export function Board({
           setShowArchived((prev) => !prev);
           return;
         case "x":
-          if (selectedTask) {
+          if (selectedTask && canDone(selectedTask)) {
             event.preventDefault();
             void toDoneMutation(selectedTask.id);
+          }
+          return;
+        case "d":
+          if (selectedTask && canDrop(selectedTask)) {
+            event.preventDefault();
+            void dropTaskMutation(selectedTask.id);
           }
           return;
         case "e":
@@ -486,17 +528,17 @@ export function Board({
           }
           return;
         case "r":
-          // Muscle-memory fast path: opens the Await… picker with review
-          // preselected (r, Enter) — never a hardwired kind.
-          if (selectedTask && canAwait(selectedTask)) {
+          // Muscle-memory fast path: opens the Move to… picker with core's
+          // suggested stage preselected (r, Enter) — never a hardwired stage.
+          if (selectedTask && canMoveTo(selectedTask)) {
             event.preventDefault();
-            setAwaitTaskId(selectedTask.id);
+            setMoveTo({ taskId: selectedTask.id });
           }
           return;
         case "s":
           if (selectedTask && canStart(selectedTask)) {
             event.preventDefault();
-            void startTaskMutation(selectedTask.id);
+            void startTaskMutation(selectedTask, types);
           }
           return;
         case "Escape":
@@ -515,7 +557,9 @@ export function Board({
     active,
     keyScopeRef,
     onNewTask,
-    awaitTaskId,
+    moveTo,
+    types,
+    pool,
     columns,
     showArchived,
     collapsedGroups,
@@ -532,6 +576,16 @@ export function Board({
   return (
     <div className="relative flex h-full flex-col">
       <BoardKeyLegend />
+      <div
+        className="flex shrink-0 items-center gap-2 px-3 pt-3"
+        data-testid="board-header"
+      >
+        <BoardViewSwitch
+          choices={viewChoices}
+          selectedKey={boardViewKey(view)}
+          onSelect={selectView}
+        />
+      </div>
       <DndContext
         sensors={sensors}
         collisionDetection={columnCollisionDetection}
@@ -540,7 +594,7 @@ export function Board({
           announcements,
           screenReaderInstructions: {
             draggable:
-              "Drag with a pointer to move this task to another column; Escape cancels. From the keyboard, arrow keys select a card and s, r, x, e start, await, finish or archive it.",
+              "Drag with a pointer to move this task to another column; Escape cancels. From the keyboard, arrow keys select a card and s, r, x, d, e start, move, finish, drop or archive it.",
           },
         }}
         onDragStart={handleDragStart}
@@ -549,12 +603,12 @@ export function Board({
       >
         <div
           ref={columnsRowRef}
-          className="flex h-full gap-3 overflow-x-auto p-3 [justify-content:safe_center]"
+          className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-3 [justify-content:safe_center]"
           data-testid="board-columns"
         >
           {columns.map((column) => (
             <BoardColumn
-              key={column.state}
+              key={columnId(column)}
               column={column}
               presence={presence}
               onSelectTask={handleSelectTask}
@@ -563,11 +617,13 @@ export function Board({
               selectedTaskId={selectedTaskId}
               unreadTaskIds={unreadTaskIds}
               collapsedGroups={collapsedGroups}
-              onToggleGroup={(groupId) => toggleGroup(column.state, groupId)}
+              onToggleGroup={(groupId) =>
+                toggleGroup(columnId(column), groupId)
+              }
               dragTask={activeTask}
-              collapsed={effectiveCollapsedColumns.has(column.state)}
-              onToggleCollapse={() => toggleColumn(column.state)}
-              onAutoExpandPeek={() => autoExpandPeek(column.state)}
+              collapsed={effectiveCollapsedColumns.has(columnId(column))}
+              onToggleCollapse={() => toggleColumn(columnId(column))}
+              onAutoExpandPeek={() => autoExpandPeek(columnId(column))}
               lineageIndex={lineageIndex}
               collapsedLineageParents={collapsedLineageParents}
               onToggleLineageChildren={toggleLineageChildren}
@@ -592,15 +648,11 @@ export function Board({
           document.body,
         )}
       </DndContext>
-      <AwaitDialog
-        taskId={awaitTaskId}
-        reviewer={
-          awaitTaskId !== null &&
-          flattenBoard(columns).find((row) => row.task.id === awaitTaskId)?.task
-            .pr?.role === "reviewer"
-        }
-        onCancel={() => setAwaitTaskId(null)}
-        onConfirm={confirmAwait}
+      <MoveToDialog
+        taskId={moveTo?.taskId ?? null}
+        {...(moveTo?.preselect ? { preselect: moveTo.preselect } : {})}
+        onCancel={() => setMoveTo(null)}
+        onConfirm={confirmMoveTo}
       />
     </div>
   );

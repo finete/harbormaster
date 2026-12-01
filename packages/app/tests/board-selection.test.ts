@@ -36,6 +36,8 @@ function board(): BoardColumn[] {
   return [
     {
       state: "backlog",
+      id: "backlog",
+      phase: "backlog",
       title: "Backlog",
       groups: [
         {
@@ -47,10 +49,18 @@ function board(): BoardColumn[] {
         },
       ],
     },
-    { state: "working", title: "Working", groups: [] },
+    {
+      state: "working",
+      id: "in-progress",
+      phase: "in-progress",
+      title: "In progress",
+      groups: [],
+    },
     {
       state: "awaiting",
-      title: "Awaiting",
+      id: "waiting",
+      phase: "waiting",
+      title: "Waiting",
       groups: [
         {
           id: "review",
@@ -66,6 +76,8 @@ function board(): BoardColumn[] {
     },
     {
       state: "done",
+      id: "done",
+      phase: "done",
       title: "Done",
       groups: [
         {
@@ -109,10 +121,10 @@ describe("buildSelectionGrid", () => {
   it("flattens each column's visible groups into one ordered id list", () => {
     const grid = buildSelectionGrid(board(), false);
     expect(grid).toEqual([
-      { state: "backlog", taskIds: ["b1", "b2"] },
-      { state: "working", taskIds: [] },
-      { state: "awaiting", taskIds: ["a1", "a2"] },
-      { state: "done", taskIds: ["d2"] },
+      { id: "backlog", taskIds: ["b1", "b2"] },
+      { id: "in-progress", taskIds: [] },
+      { id: "waiting", taskIds: ["a1", "a2"] },
+      { id: "done", taskIds: ["d2"] },
     ]);
   });
 
@@ -139,7 +151,7 @@ describe("buildSelectionGrid", () => {
       undefined,
       new Set(["parent"]),
     );
-    expect(collapsed).toEqual([{ state: "backlog", taskIds: ["parent"] }]);
+    expect(collapsed).toEqual([{ id: "backlog", taskIds: ["parent"] }]);
 
     const expanded = buildSelectionGrid(
       columns,
@@ -148,9 +160,7 @@ describe("buildSelectionGrid", () => {
       undefined,
       new Set(),
     );
-    expect(expanded).toEqual([
-      { state: "backlog", taskIds: ["parent", "child"] },
-    ]);
+    expect(expanded).toEqual([{ id: "backlog", taskIds: ["parent", "child"] }]);
   });
 });
 
@@ -161,9 +171,7 @@ describe("firstSelectableTaskId / resolveSelection", () => {
   });
 
   it("returns null for a fully empty board", () => {
-    expect(firstSelectableTaskId([{ state: "backlog", taskIds: [] }])).toBe(
-      null,
-    );
+    expect(firstSelectableTaskId([{ id: "backlog", taskIds: [] }])).toBe(null);
   });
 
   it("keeps following a task that's still present", () => {
@@ -232,13 +240,13 @@ describe("collapsed board groups", () => {
     const grid = buildSelectionGrid(
       board(),
       false,
-      new Set([boardGroupKey("awaiting", "review")]),
+      new Set([boardGroupKey("waiting", "review")]),
     );
     expect(grid).toEqual([
-      { state: "backlog", taskIds: ["b1", "b2"] },
-      { state: "working", taskIds: [] },
-      { state: "awaiting", taskIds: ["a2"] },
-      { state: "done", taskIds: ["d2"] },
+      { id: "backlog", taskIds: ["b1", "b2"] },
+      { id: "in-progress", taskIds: [] },
+      { id: "waiting", taskIds: ["a2"] },
+      { id: "done", taskIds: ["d2"] },
     ]);
   });
 
@@ -249,18 +257,15 @@ describe("collapsed board groups", () => {
       false,
       new Set([boardGroupKey("done", "scratch")]),
     );
-    expect(grid.find((c) => c.state === "backlog")?.taskIds).toEqual([
-      "b1",
-      "b2",
-    ]);
-    expect(grid.find((c) => c.state === "done")?.taskIds).toEqual([]);
+    expect(grid.find((c) => c.id === "backlog")?.taskIds).toEqual(["b1", "b2"]);
+    expect(grid.find((c) => c.id === "done")?.taskIds).toEqual([]);
   });
 
   it("arrow navigation skips cards in collapsed groups", () => {
     const grid = buildSelectionGrid(
       board(),
       false,
-      new Set([boardGroupKey("awaiting", "review")]),
+      new Set([boardGroupKey("waiting", "review")]),
     );
     // a1 is hidden: down from nothing above, right from b1 lands on a2.
     expect(moveSelection(grid, "b1", "right")).toBe("a2");
@@ -270,8 +275,8 @@ describe("collapsed board groups", () => {
       board(),
       false,
       new Set([
-        boardGroupKey("awaiting", "review"),
-        boardGroupKey("awaiting", "slack"),
+        boardGroupKey("waiting", "review"),
+        boardGroupKey("waiting", "slack"),
       ]),
     );
     expect(moveSelection(allCollapsed, "b1", "right")).toBe("d2");
@@ -281,7 +286,7 @@ describe("collapsed board groups", () => {
     const grid = buildSelectionGrid(
       board(),
       false,
-      new Set([boardGroupKey("awaiting", "slack")]),
+      new Set([boardGroupKey("waiting", "slack")]),
     );
     expect(resolveSelection(grid, "a2")).toBe("b1");
   });
@@ -296,10 +301,10 @@ describe("collapsed columns (slim rail)", () => {
       new Set(["backlog"]),
     );
     expect(grid).toEqual([
-      { state: "backlog", taskIds: [] },
-      { state: "working", taskIds: [] },
-      { state: "awaiting", taskIds: ["a1", "a2"] },
-      { state: "done", taskIds: ["d2"] },
+      { id: "backlog", taskIds: [] },
+      { id: "in-progress", taskIds: [] },
+      { id: "waiting", taskIds: ["a1", "a2"] },
+      { id: "done", taskIds: ["d2"] },
     ]);
   });
 
@@ -320,14 +325,14 @@ describe("collapsed columns (slim rail)", () => {
     const grid = buildSelectionGrid(
       board(),
       false,
-      new Set([boardGroupKey("awaiting", "review")]),
+      new Set([boardGroupKey("waiting", "review")]),
       new Set(["backlog", "done"]),
     );
     expect(grid).toEqual([
-      { state: "backlog", taskIds: [] },
-      { state: "working", taskIds: [] },
-      { state: "awaiting", taskIds: ["a2"] },
-      { state: "done", taskIds: [] },
+      { id: "backlog", taskIds: [] },
+      { id: "in-progress", taskIds: [] },
+      { id: "waiting", taskIds: ["a2"] },
+      { id: "done", taskIds: [] },
     ]);
   });
 
@@ -352,5 +357,120 @@ describe("columnCountLabel", () => {
       text: "2/7",
       title: "2 shown · 5 archived hidden",
     });
+  });
+});
+
+describe("a type's view (columns = stages)", () => {
+  function typeBoard(): BoardColumn[] {
+    return [
+      {
+        state: "awaiting",
+        id: "in-review",
+        phase: "waiting",
+        stageId: "in-review",
+        title: "In review",
+        groups: [
+          {
+            id: "github.com/o/repo",
+            repoLabel: "repo",
+            tasks: [task({ id: "r1", state: "awaiting" })],
+          },
+        ],
+      },
+      {
+        state: "awaiting",
+        id: "approved",
+        phase: "waiting",
+        stageId: "approved",
+        title: "Approved",
+        groups: [
+          {
+            id: "github.com/o/repo",
+            repoLabel: "repo",
+            tasks: [task({ id: "p1", state: "awaiting" })],
+          },
+        ],
+      },
+      {
+        state: "done",
+        id: "done",
+        phase: "done",
+        stageId: "done",
+        title: "Done",
+        groups: [
+          {
+            id: "github.com/o/repo",
+            tasks: [task({ id: "d1", state: "done", archivedAt: T0 })],
+          },
+        ],
+      },
+    ];
+  }
+
+  it("keys columns by stage id, so two stages of one phase stay separate", () => {
+    const grid = buildSelectionGrid(typeBoard(), false);
+    expect(grid).toEqual([
+      { id: "in-review", taskIds: ["r1"] },
+      { id: "approved", taskIds: ["p1"] },
+      { id: "done", taskIds: [] },
+    ]);
+  });
+
+  it("collapses one stage column and one group of the same repository id independently", () => {
+    const grid = buildSelectionGrid(
+      typeBoard(),
+      false,
+      new Set([boardGroupKey("in-review", "github.com/o/repo")]),
+      new Set(["approved"]),
+    );
+    expect(grid).toEqual([
+      { id: "in-review", taskIds: [] },
+      { id: "approved", taskIds: [] },
+      { id: "done", taskIds: [] },
+    ]);
+  });
+
+  it("hides archived cards in a done stage column", () => {
+    const column = typeBoard()[2] as BoardColumn;
+    expect(visibleGroupsForColumn(column, false)).toEqual([]);
+    expect(visibleGroupsForColumn(column, true)).toHaveLength(1);
+  });
+});
+
+describe("stage groups in All tasks", () => {
+  it("nests a child under its parent only inside the same stage group", () => {
+    const column: BoardColumn = {
+      state: "awaiting",
+      id: "waiting",
+      phase: "waiting",
+      title: "Waiting",
+      groups: [
+        {
+          id: "in-review::scratch",
+          stageId: "in-review",
+          typeId: "development",
+          typeLabel: "Dev",
+          primaryLabel: "In review",
+          repoLabel: "scratch",
+          tasks: [task({ id: "parent", state: "awaiting" })],
+        },
+        {
+          id: "waiting-on-reply::scratch",
+          stageId: "waiting-on-reply",
+          typeId: "development",
+          typeLabel: "Dev",
+          primaryLabel: "Waiting on reply",
+          repoLabel: "scratch",
+          tasks: [
+            task({ id: "child", parentTaskId: "parent", state: "awaiting" }),
+          ],
+        },
+      ],
+    };
+    const groups = visibleGroupsForColumn(column, false);
+    expect(groups.map((g) => g.tasks.map((t) => t.id))).toEqual([
+      ["parent"],
+      ["child"],
+    ]);
   });
 });

@@ -27,9 +27,9 @@ import type {
   AuditEntry,
   Task,
   TaskMessage,
-  TaskState,
+  TaskPhase,
 } from "../../../preload/api";
-import { flattenBoard, useBoard } from "../core-client";
+import { flattenBoard, useBoard, useTaskTypes } from "../core-client";
 import {
   groupEntries,
   type InboxAction,
@@ -544,7 +544,7 @@ function GroupBlock({
   onSnooze,
 }: {
   group: InboxGroup;
-  task: { task: Task; state: TaskState } | undefined;
+  task: { task: Task; phase: TaskPhase } | undefined;
   selectedId: string | null;
   now: number;
   snoozeFor: string | null;
@@ -1011,7 +1011,7 @@ function DetailPane({
   now,
 }: {
   entry: InboxEntry;
-  row: { task: Task; state: TaskState } | undefined;
+  row: { task: Task; phase: TaskPhase } | undefined;
   draft: ApprovalDraft | undefined;
   onDraftChange: (draft: ApprovalDraft) => void;
   editSignal: number;
@@ -1019,6 +1019,7 @@ function DetailPane({
   now: number;
 }): JSX.Element {
   const glyph = KIND_GLYPH[entry.kind];
+  const types = useTaskTypes();
   const prUrl = row ? pullRequestUrl(row.task) : undefined;
   return (
     <div
@@ -1033,7 +1034,7 @@ function DetailPane({
               {row.task.title}
             </span>
             <span className="shrink-0 rounded-full border border-border bg-muted px-2 text-[11px] text-muted-foreground">
-              {stateChipLabel(row.task, row.state)}
+              {stateChipLabel(row.task, row.phase, types)}
             </span>
           </div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
