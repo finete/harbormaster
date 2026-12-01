@@ -803,7 +803,7 @@ describe("herdr marks (R2)", () => {
     ).toEqual({ a: null, b: null, c: null });
   });
 
-  it("a saved pane marks its session as saved only while the herdr server is stopped", () => {
+  it("a saved pane marks its session as saved whatever the server state (unknown, running or stopped)", () => {
     const saved = pane({
       live: false,
       agentStatus: undefined,
@@ -828,7 +828,17 @@ describe("herdr marks (R2)", () => {
           ],
         }),
       ),
-    ).toEqual({ a: null, b: null, c: null });
+    ).toEqual({ a: null, b: "saved", c: null });
+    expect(
+      marked(
+        run({
+          sessions: two,
+          orchestrations: [
+            record([saved], { serverRunning: undefined, running: false }),
+          ],
+        }),
+      ),
+    ).toEqual({ a: null, b: "saved", c: null });
     const row = only(
       run({
         sessions: two,
@@ -963,6 +973,12 @@ describe("Move here offer (R3)", () => {
         confirm:
           "This closes the pane w1:p2 (workspace “Billing rework”) in herdr.",
       });
+      expect(
+        offer([rec([live(status, { lastInWorkspace: true })])])?.moveHere
+          ?.confirm,
+      ).toBe(
+        "This closes the pane w1:p2 (workspace “Billing rework”) in herdr. Its workspace closes with it.",
+      );
       expect(row?.running?.message).toBe(
         `Open in herdr (${status}): Move here, or fork it.`,
       );
@@ -1003,6 +1019,10 @@ describe("Move here offer (R3)", () => {
           { serverRunning: false },
         ),
       ])?.moveHere,
+    ).toBeUndefined();
+    // a failed process scan suppresses every offer
+    expect(
+      offer([rec([live("idle")])], { runningUnknown: "ps failed" })?.moveHere,
     ).toBeUndefined();
     // the pane's own process does not prevent the offer
     expect(

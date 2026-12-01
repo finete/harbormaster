@@ -252,7 +252,7 @@ function markRunning(
                 precision: "session",
                 pane: { record, pane },
               });
-            } else if (record.serverRunning === false) {
+            } else {
               add(session, { where: "saved", precision: "session" });
             }
           } else if (
@@ -344,7 +344,7 @@ function moveOffer(list: readonly Mark[]): ImportMoveOffer | undefined {
     paneId: pane.paneId,
     ...(workspace ? { workspaceName: workspace } : {}),
     agentStatus: pane.agentStatus,
-    confirm: `This closes the pane ${pane.paneId}${workspace ? ` (workspace “${workspace}”)` : ""} in herdr.`,
+    confirm: `This closes the pane ${pane.paneId}${workspace ? ` (workspace “${workspace}”)` : ""} in herdr.${pane.lastInWorkspace ? " Its workspace closes with it." : ""}`,
   };
 }
 
@@ -437,7 +437,8 @@ export function buildImportCandidates(
       let moveHere: ImportMoveOffer | undefined;
       if (list && list.length > 0) {
         const mark = mergeMarks(list);
-        if (input.moveEnabled) moveHere = moveOffer(list);
+        if (input.moveEnabled && !input.runningUnknown)
+          moveHere = moveOffer(list);
         running = {
           where: mark.where,
           precision: mark.precision,

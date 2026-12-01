@@ -96,6 +96,8 @@ export interface ImportOrchestratorPane {
   live: boolean;
   /** Live agent state (`agent_status`); absent when not live. */
   agentStatus?: ImportPaneAgentStatus;
+  /** Live pane that is the last one of its workspace: closing it closes the workspace (F14). */
+  lastInWorkspace?: boolean;
 }
 
 /** What an orchestrator (herdr) knows about one folder (decision I2). */
