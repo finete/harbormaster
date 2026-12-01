@@ -134,7 +134,7 @@ test.describe("terminal wheel translation (P0-1)", () => {
         "card-",
         "",
       );
-      await dragTo(window, card, window.getByTestId("column-working"));
+      await dragTo(window, card, window.getByTestId("column-in-progress"));
 
       await expect
         .poll(

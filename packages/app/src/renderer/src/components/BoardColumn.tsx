@@ -17,7 +17,11 @@ import {
   isBoardGroupCollapsed,
   visibleGroupsForColumn,
 } from "../lib/board-selection";
-import { dropPreviewLabel, groupHeading } from "../lib/board-view";
+import {
+  dropPreviewLabel,
+  groupHeading,
+  landingGroupId,
+} from "../lib/board-view";
 import { repoColorClass } from "../lib/repo-color";
 import type { LineageIndex } from "../lib/task-lineage";
 import { layoutLineageRows, lineageIndentPx } from "../lib/task-lineage";
@@ -63,6 +67,7 @@ export function BoardColumn({
   collapsedLineageParents,
   onToggleLineageChildren,
   pinnedUsageTaskIds,
+  dropStageId,
 }: {
   column: BoardColumnData;
   presence: PresenceChangedPayload;
@@ -91,6 +96,8 @@ export function BoardColumn({
   onToggleLineageChildren: (parentTaskId: string) => void;
   /** The board's most expensive visible cards (Board.tsx): their usage line is always shown. */
   pinnedUsageTaskIds?: ReadonlySet<string>;
+  /** The stage a drop of `dragTask` on this column resolves to (Board.tsx), to place the preview in its stage group. */
+  dropStageId?: string | undefined;
 }): JSX.Element {
   // The droppable's *node* is the content wrapper inside the cards scroller
   // (so dnd-kit's auto-scroller, which walks the hovered droppable's
@@ -145,22 +152,14 @@ export function BoardColumn({
       ? dragTask.stage === column.stageId
       : taskPhase(dragTask) === columnPhase(column));
   const showDropPreview = isOver && !!dragTask && !sameColumn;
-  const parentGroupId = dragTask?.parentTaskId
-    ? visibleGroups.find((group) =>
-        group.tasks.some((task) => task.id === dragTask.parentTaskId),
-      )?.id
-    : undefined;
-  const landingGroupId = showDropPreview
-    ? (parentGroupId ?? dragTask?.repositoryId ?? "scratch")
-    : null;
+  const landingId =
+    showDropPreview && dragTask
+      ? landingGroupId(visibleGroups, dragTask, dropStageId)
+      : undefined;
   const previewLabel = dropPreviewLabel(column);
   const previewInGroup =
-    landingGroupId !== null &&
-    visibleGroups.some(
-      (group) =>
-        group.id === landingGroupId &&
-        !isBoardGroupCollapsed(collapsedGroups, id, group.id),
-    );
+    landingId !== undefined &&
+    !isBoardGroupCollapsed(collapsedGroups, id, landingId);
 
   // Collapsed form (the slim rail): same droppable id as the expanded
   // column (`useDroppable({ id })` above never changes), so
@@ -383,7 +382,7 @@ export function BoardColumn({
                         </Fragment>
                       );
                     })}
-                    {previewInGroup && group.id === landingGroupId && (
+                    {previewInGroup && group.id === landingId && (
                       <DropPreview id={id} label={previewLabel} />
                     )}
                   </div>

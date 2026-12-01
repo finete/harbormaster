@@ -17,6 +17,7 @@ import {
 import type { JSX, RefObject } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { BoardColumn as BoardColumnData } from "../../../preload/api";
 import { isConfirmOpen } from "../confirm";
 import {
   flattenBoard,
@@ -343,6 +344,15 @@ export function Board({
     }
   }
 
+  /** The stage a drop of the dragged card on `column` lands in (to place the preview in its stage group). */
+  function dropStageFor(column: BoardColumnData): string | undefined {
+    if (!activeTask) return undefined;
+    const action = resolveDrop({ view, column, task: activeTask, types });
+    return action.kind === "move" || action.kind === "moveTo"
+      ? action.stageId
+      : undefined;
+  }
+
   function confirmMoveTo(choice: MoveChoice): void {
     const target = moveTo;
     setMoveTo(null);
@@ -628,6 +638,7 @@ export function Board({
               collapsedLineageParents={collapsedLineageParents}
               onToggleLineageChildren={toggleLineageChildren}
               pinnedUsageTaskIds={pinnedUsageTaskIds}
+              dropStageId={dropStageFor(column)}
             />
           ))}
         </div>

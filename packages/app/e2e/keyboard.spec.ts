@@ -1,6 +1,6 @@
 // Keyboard-layer e2e lane: board navigation (arrow keys + Enter), the
-// TUI-style single-key shortcuts (n/x/r/s/g/a/Escape; r opens the Await
-// picker with review preselected), the pi-home-style key
+// TUI-style single-key shortcuts (n/x/d/r/s/g/a/Escape; r opens the Move to…
+// picker with the suggested next stage preselected), the pi-home-style key
 // legend, kbd hint chips on the Board/New task buttons, and the guard that
 // keeps every shortcut out of the way while a dialog is open, the
 // terminal is focused or focus sits in the sidebar beside the board (see
@@ -9,7 +9,7 @@
 // same no-fixture pattern as e2e/smoke.spec.ts — since every scenario here
 // only needs repository-less tasks (Start on a repo-less backlog task
 // degrades to a plain move, same as a drag; see core-manager.ts's
-// startTask).
+// the Start path).
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -112,8 +112,9 @@ test("the key legend renders as a floating card on the board view", async () => 
   await expect(legend).toContainText("Open");
   await expect(legend).toContainText("New");
   await expect(legend).toContainText("Done");
-  await expect(legend).toContainText("Await (review)");
-  // The workflow keys are verbs; no awaiting kind is a key of its own.
+  await expect(legend).toContainText("Move to…");
+  await expect(legend).toContainText("Drop");
+  // The workflow keys are verbs; no stage is a key of its own.
   await expect(legend).not.toContainText("Review");
   await expect(legend).toContainText("Start");
   await expect(legend).toContainText("Refresh");
@@ -257,7 +258,7 @@ test('"x" moves the selected card to Done', async () => {
   );
 });
 
-test('"r" opens the Await picker with review preselected; Enter (the fast path) moves the card to Awaiting / Review', async () => {
+test('"r" opens the Move to… picker with the next stage preselected; Enter (the fast path) moves the card to Waiting / In review', async () => {
   // Keyboard Alpha sits at the top of the backlog column: s starts it.
   for (let i = 0; i < 4; i++) await window.keyboard.press("ArrowLeft");
   for (let i = 0; i < 3; i++) await window.keyboard.press("ArrowUp");
@@ -265,18 +266,20 @@ test('"r" opens the Await picker with review preselected; Enter (the fast path) 
     "data-selected",
     "true",
   );
-  // A backlog card can't await yet: r is inert there.
+  // A backlog card can't move to a stage yet (Start first): r is inert there.
   await window.keyboard.press("r");
-  await expect(window.getByTestId("await-picker")).toHaveCount(0);
+  await expect(window.getByTestId("move-to-picker")).toHaveCount(0);
   await window.keyboard.press("s");
-  await expect(window.getByTestId("column-working-cards")).toContainText(
+  await expect(window.getByTestId("column-in-progress-cards")).toContainText(
     "Keyboard Alpha",
   );
 
   await window.keyboard.press("r");
-  const picker = window.getByTestId("await-picker");
+  const picker = window.getByTestId("move-to-picker");
   await expect(picker).toBeVisible();
-  await expect(window.getByTestId("await-picker-kind-review")).toBeChecked();
+  await expect(
+    window.getByTestId("move-to-picker-stage-in-review"),
+  ).toBeChecked();
   // Single keys are dead while the picker is open (no stray Done).
   await window.keyboard.press("x");
   await expect(window.getByTestId("column-done-cards")).not.toContainText(
@@ -284,51 +287,50 @@ test('"r" opens the Await picker with review preselected; Enter (the fast path) 
   );
   await window.keyboard.press("Enter");
   await expect(picker).toHaveCount(0);
-  await expect(window.getByTestId("column-awaiting-cards")).toContainText(
+  await expect(window.getByTestId("column-waiting-cards")).toContainText(
     "Keyboard Alpha",
   );
   await expect(
     window
-      .getByTestId("column-awaiting-cards")
+      .getByTestId("column-waiting-cards")
       .getByTestId("group-primary-label")
       .first(),
-  ).toHaveText("Review");
+  ).toHaveText("In review");
 });
 
-test("the Await picker's slack kind shows its permalink field and stores it", async () => {
-  // Keyboard Alpha is still selected (now in Awaiting / Review).
+test("the Move to… picker's Waiting on reply stage shows its permalink field and stores it", async () => {
+  // Keyboard Alpha is still selected (now in Waiting / In review).
   await expect(cardLocator("Keyboard Alpha")).toHaveAttribute(
     "data-selected",
     "true",
   );
   await window.keyboard.press("r");
-  await expect(window.getByTestId("await-picker")).toBeVisible();
-  await expect(window.getByTestId("await-picker-field-permalink")).toHaveCount(
-    0,
-  );
-  await window.getByTestId("await-picker-kind-slack").check();
-  const permalink = window.getByTestId("await-picker-field-permalink");
+  await expect(window.getByTestId("move-to-picker")).toBeVisible();
+  await expect(
+    window.getByTestId("move-to-picker-field-permalink"),
+  ).toHaveCount(0);
+  await window.getByTestId("move-to-picker-stage-waiting-on-reply").check();
+  const permalink = window.getByTestId("move-to-picker-field-permalink");
   await expect(permalink).toBeVisible();
   await permalink.fill("https://acme.slack.com/archives/C1/p2");
   await permalink.press("Enter");
-  await expect(window.getByTestId("await-picker")).toHaveCount(0);
+  await expect(window.getByTestId("move-to-picker")).toHaveCount(0);
   await expect(
     window
-      .getByTestId("column-awaiting-cards")
+      .getByTestId("column-waiting-cards")
       .getByTestId("group-primary-label")
       .first(),
-  ).toHaveText("Slack response");
+  ).toHaveText("Waiting on reply");
   const id = (
     await cardLocator("Keyboard Alpha").getAttribute("data-testid")
   )?.replace("card-", "");
-  const awaiting = await window.evaluate(
-    async (taskId) =>
-      (await window.harbormaster.core.getTask(taskId ?? ""))?.awaiting,
-    id,
-  );
-  expect(awaiting).toEqual({
-    kind: "slack",
-    permalink: "https://acme.slack.com/archives/C1/p2",
+  const placed = await window.evaluate(async (taskId) => {
+    const task = await window.harbormaster.core.getTask(taskId ?? "");
+    return { stage: task?.stage, inputs: task?.stageInputs };
+  }, id);
+  expect(placed).toEqual({
+    stage: "waiting-on-reply",
+    inputs: { permalink: "https://acme.slack.com/archives/C1/p2" },
   });
 });
 

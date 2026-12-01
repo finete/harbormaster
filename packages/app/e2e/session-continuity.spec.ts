@@ -6,7 +6,7 @@
 // reopening a Done task restores a workspace directory and forks the
 // previous conversation into the new cycle. A Done or archived task's
 // workspace runs nothing until resumed (its Resume empty state, Enter), and
-// a Done card dropped on Working reopens it the same way. Real git fixture
+// a Done card dropped on In progress reopens it the same way. Real git fixture
 // repo; the extension's `recordTaskSession` call is made from the test
 // process through core's command API (exactly the extension's write path).
 import { execFileSync } from "node:child_process";
@@ -317,7 +317,7 @@ test("reopening a Done task restores a workspace directory and forks the previou
   await window.getByTestId("board-button").click();
   await expect(
     window
-      .getByTestId("column-working-cards")
+      .getByTestId("column-in-progress-cards")
       .locator(`[data-testid="card-${taskId}"]`),
   ).toBeVisible();
   await expect(window.getByTestId("toast-error")).toHaveCount(0);
@@ -354,7 +354,7 @@ test("reopening a Done task restores a workspace directory and forks the previou
   expect(launches()[4]).toEqual(["--session-id", newSessionId]);
 });
 
-test("an archived task resumes from its workspace's Resume button; a Done card dropped on Working resumes too", async () => {
+test("an archived task resumes from its workspace's Resume button; a Done card dropped on In progress resumes too", async () => {
   // Cycle 2's conversation, recorded as the extension would.
   const cycleTwo = bindingFor(taskId);
   const cycleTwoFile = await recordSession(cycleTwo?.sessionId ?? "");
@@ -390,7 +390,7 @@ test("an archived task resumes from its workspace's Resume button; a Done card d
   await expect(resumeButton).toBeFocused();
   await window.keyboard.press("Enter");
 
-  // Back in Working in a fresh worktree; the first pane forks cycle 2's
+  // Back in In progress in a fresh worktree; the first pane forks cycle 2's
   // conversation (no new objective).
   await expect(resumeState).toHaveCount(0);
   await expect.poll(() => launches().length, { timeout: 20_000 }).toBe(6);
@@ -406,11 +406,11 @@ test("an archived task resumes from its workspace's Resume button; a Done card d
     (id) => window.harbormaster.core.getTask(id),
     taskId,
   );
-  expect(resumed?.state).toBe("working");
+  expect(resumed?.phase).toBe("in-progress");
   expect(resumed?.archivedAt).toBeUndefined();
 
-  // Done again, then its card dragged back to Working: the same reopen
-  // (a bare move would leave it in Working with no worktree).
+  // Done again, then its card dragged back to In progress: the same reopen
+  // (a bare move would leave it In progress with no worktree).
   const cycleThreeFile = await recordSession(cycleThree?.sessionId ?? "");
   await closeWorkspace();
   await window.getByTestId("board-button").click();
@@ -425,10 +425,10 @@ test("an archived task resumes from its workspace's Resume button; a Done card d
   await expect
     .poll(() => existsSync(cycleThree?.worktreePath ?? ""))
     .toBe(false);
-  await dragTo(window, card, window.getByTestId("column-working"));
+  await dragTo(window, card, window.getByTestId("column-in-progress"));
   await expect(
     window
-      .getByTestId("column-working-cards")
+      .getByTestId("column-in-progress-cards")
       .locator(`[data-testid="card-${taskId}"]`),
   ).toBeVisible();
   const cycleFour = bindingFor(taskId);

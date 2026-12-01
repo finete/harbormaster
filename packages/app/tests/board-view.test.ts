@@ -9,6 +9,7 @@ import {
   effectiveBoardView,
   groupHeading,
   groupScope,
+  landingGroupId,
   resolveDrop,
 } from "../src/renderer/src/lib/board-view";
 import { canMoveTo, canStart } from "../src/renderer/src/lib/task-mutations";
@@ -316,5 +317,61 @@ describe("verb availability", () => {
     expect(canMoveTo(task({ phase: "waiting" }))).toBe(true);
     expect(canMoveTo(task({ phase: "backlog" }))).toBe(false);
     expect(canMoveTo(task({ phase: "done" }))).toBe(false);
+  });
+});
+
+describe("landingGroupId", () => {
+  const repoTask = (id: string, repositoryId?: string): Task =>
+    task({ id, ...(repositoryId ? { repositoryId } : {}) });
+  const groups = [
+    {
+      id: "in-review::scratch",
+      stageId: "in-review",
+      tasks: [repoTask("a")],
+    },
+    {
+      id: "approved::scratch",
+      stageId: "approved",
+      tasks: [repoTask("b")],
+    },
+    {
+      id: "approved::repo",
+      stageId: "approved",
+      tasks: [repoTask("c", "github.com/o/repo")],
+    },
+  ];
+
+  it("picks the repository's group under the stage the drop resolves to", () => {
+    expect(landingGroupId(groups, repoTask("x"), "approved")).toBe(
+      "approved::scratch",
+    );
+    expect(
+      landingGroupId(groups, repoTask("x", "github.com/o/repo"), "approved"),
+    ).toBe("approved::repo");
+    expect(landingGroupId(groups, repoTask("x"), "in-review")).toBe(
+      "in-review::scratch",
+    );
+  });
+
+  it("is a type view's plain repository group when groups carry no stage", () => {
+    expect(
+      landingGroupId(
+        [{ id: "scratch", tasks: [repoTask("a")] }],
+        repoTask("x"),
+      ),
+    ).toBe("scratch");
+  });
+
+  it("prefers the parent's group (lineage hoisting), and is undefined without a group", () => {
+    expect(
+      landingGroupId(
+        groups,
+        { parentTaskId: "c", repositoryId: undefined },
+        "approved",
+      ),
+    ).toBe("approved::repo");
+    expect(
+      landingGroupId(groups, repoTask("x", "github.com/o/none"), "approved"),
+    ).toBeUndefined();
   });
 });

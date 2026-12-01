@@ -1,4 +1,4 @@
-// Wave 5b e2e lane: toAwait/toDone/refresh wired end-to-end through the
+// Wave 5b e2e lane: moveTask/toDone/refresh wired end-to-end through the
 // real @harbormaster/core command API. `HARBORMASTER_GH_COMMAND` (mirrors
 // `HARBORMASTER_PI_COMMAND`, see packages/core/src/access
 // /github-pr-access.ts) stands in a tiny fake `gh` CLI so these tests never
@@ -214,7 +214,7 @@ function writeFakeGhFailing(root: string): string {
   return ghPath;
 }
 
-test.describe("toAwait and toDone drive the board through the real core command API", () => {
+test.describe("moveTask and toDone drive the board through the real core command API", () => {
   let app: ElectronApplication;
   let window: Page;
   let root: string;
@@ -259,7 +259,7 @@ test.describe("toAwait and toDone drive the board through the real core command 
     rmSync(root, { recursive: true, force: true });
   });
 
-  test("creating a repo task, then r on the board + Enter (the Await picker's review fast path) pushes the branch, opens a PR, and moves the card into Awaiting / Review", async () => {
+  test("creating a repo task, then r on the board + Enter (the Move to… picker's suggested In review stage) pushes the branch, opens a PR, and moves the card into Waiting / In review", async () => {
     await window.getByTestId("sidebar-new-task-button").click();
     await expect(window.getByTestId("new-task-composer")).toBeVisible();
     await window.getByTestId("new-task-title-input").fill("Ship Feature");
@@ -280,32 +280,34 @@ test.describe("toAwait and toDone drive the board through the real core command 
     // pi-home's withLastInteraction; see TaskCard.tsx).
     await expect(card.getByTestId("card-time")).not.toBeEmpty();
 
-    // Await needs a "working" (or "awaiting") task with a worktree; the task
-    // was parked in Backlog above, so start it (creates the worktree and
-    // moves it to working), same as a user dragging the card over.
+    // Move to… needs an In progress (or Waiting) task with a worktree; the
+    // task was parked in Backlog above, so start it (creates the worktree
+    // and moves it to In progress), same as a user dragging the card over.
     await window.evaluate(
-      (id) => window.harbormaster.core.startTask(id),
+      (id) => window.harbormaster.core.moveTask(id, "in-progress"),
       taskId,
     );
     await expect(
       window
-        .getByTestId("column-working-cards")
+        .getByTestId("column-in-progress-cards")
         .locator(`[data-testid="card-${taskId}"]`),
     ).toBeVisible();
 
     await selectCard(window, taskId);
     await window.keyboard.press("r");
-    const picker = window.getByTestId("await-picker");
+    const picker = window.getByTestId("move-to-picker");
     await expect(picker).toBeVisible();
-    await expect(window.getByTestId("await-picker-kind-review")).toBeChecked();
-    await expect(window.getByTestId("await-picker-notice")).toContainText(
+    await expect(
+      window.getByTestId("move-to-picker-stage-in-review"),
+    ).toBeChecked();
+    await expect(window.getByTestId("move-to-picker-notice")).toContainText(
       "Pushes",
     );
     await window.keyboard.press("Enter");
     await expect(picker).toHaveCount(0);
 
     const awaitingCard = window
-      .getByTestId("column-awaiting-cards")
+      .getByTestId("column-waiting-cards")
       .locator(`[data-testid="card-${taskId}"]`);
     await expect(awaitingCard).toBeVisible({ timeout: 15_000 });
     await expect(awaitingCard.getByTestId("badge-pr")).toContainText("PR #42");
@@ -338,23 +340,23 @@ test.describe("toAwait and toDone drive the board through the real core command 
     expect(hostParents).toContain(mainPid);
     await expect(
       window
-        .getByTestId("column-awaiting-cards")
+        .getByTestId("column-waiting-cards")
         .getByTestId("group-primary-label")
         .first(),
-    ).toContainText("Review");
-    // Awaiting cards additionally show how long they've sat in the current
-    // awaiting kind (ported from pi-home's awaitingSourceText).
+    ).toContainText("In review");
+    // Waiting cards additionally show how long they've sat in the current
+    // stage (ported from pi-home's awaitingSourceText).
     await expect(
       awaitingCard.getByTestId("card-waiting-duration"),
     ).toContainText("waiting");
     await expect(window.getByTestId("toast-error")).toHaveCount(0);
   });
 
-  test("the reviewed task's sidebar row shows its repo group, a Review state chip, and a #42 PR chip that routes through the openExternal allowlist", async () => {
+  test("the reviewed task's sidebar row shows its repo group, an In review state chip, and a #42 PR chip that routes through the openExternal allowlist", async () => {
     // The rail lists open workspaces only and nothing auto-opens: open the
     // reviewed task from its card first.
     await window
-      .getByTestId("column-awaiting-cards")
+      .getByTestId("column-waiting-cards")
       .locator('[data-testid^="card-"]')
       .first()
       .click();
@@ -368,7 +370,7 @@ test.describe("toAwait and toDone drive the board through the real core command 
       .locator('[data-testid^="sidebar-task-row-"]')
       .filter({ hasText: "Ship Feature" });
     await expect(row).toBeVisible();
-    await expect(row.getByTestId("state-chip")).toHaveText("Review");
+    await expect(row.getByTestId("state-chip")).toHaveText("In review");
     await expect(row.getByTestId("sidebar-row-branch")).not.toBeEmpty();
 
     const chip = row.getByTestId("pr-chip");
@@ -415,12 +417,12 @@ test.describe("toAwait and toDone drive the board through the real core command 
     const taskId = await cardTaskId(card);
 
     await window.evaluate(
-      (id) => window.harbormaster.core.moveTask(id, "working"),
+      (id) => window.harbormaster.core.moveTask(id, "in-progress"),
       taskId,
     );
     await expect(
       window
-        .getByTestId("column-working-cards")
+        .getByTestId("column-in-progress-cards")
         .locator(`[data-testid="card-${taskId}"]`),
     ).toBeVisible();
 
@@ -444,7 +446,7 @@ test.describe("toAwait and toDone drive the board through the real core command 
     await expect(window.getByTestId("toast-error")).toHaveCount(0);
   });
 
-  test("dragging a branch-backed Working card to Awaiting opens the Await picker; confirming the preselected review kind pushes the branch and the PR badge appears", async () => {
+  test("dragging a branch-backed In progress card to Waiting opens the Move to… picker; confirming the preselected In review stage pushes the branch and the PR badge appears", async () => {
     await window.getByTestId("sidebar-new-task-button").click();
     await window.getByTestId("new-task-title-input").fill("Drag Review");
     await chooseWhere(window, { index: 1 });
@@ -456,11 +458,11 @@ test.describe("toAwait and toDone drive the board through the real core command 
     await expect(card).toBeVisible();
     const taskId = await cardTaskId(card);
     await window.evaluate(
-      (id) => window.harbormaster.core.startTask(id),
+      (id) => window.harbormaster.core.moveTask(id, "in-progress"),
       taskId,
     );
     const devCard = window
-      .getByTestId("column-working-cards")
+      .getByTestId("column-in-progress-cards")
       .locator(`[data-testid="card-${taskId}"]`);
     await expect(devCard).toBeVisible();
     const branch = await window.evaluate(
@@ -468,17 +470,19 @@ test.describe("toAwait and toDone drive the board through the real core command 
       taskId,
     );
 
-    await dragTo(window, devCard, window.getByTestId("column-awaiting"));
-    await expect(window.getByTestId("await-picker")).toBeVisible();
-    await expect(window.getByTestId("await-picker-kind-review")).toBeChecked();
-    await window.getByTestId("await-picker-confirm").click();
+    await dragTo(window, devCard, window.getByTestId("column-waiting"));
+    await expect(window.getByTestId("move-to-picker")).toBeVisible();
+    await expect(
+      window.getByTestId("move-to-picker-stage-in-review"),
+    ).toBeChecked();
+    await window.getByTestId("move-to-picker-confirm").click();
 
     const awaitingCard = window
-      .getByTestId("column-awaiting-cards")
+      .getByTestId("column-waiting-cards")
       .locator(`[data-testid="card-${taskId}"]`);
     await expect(awaitingCard).toBeVisible({ timeout: 15_000 });
     await expect(awaitingCard.getByTestId("badge-pr")).toContainText("PR #42");
-    // The review kind's onEnter pushed the branch (a plain moveTask never would).
+    // The In review stage's on-entry action pushed the branch (a plain moveTask never would).
     const remoteRefs = execFileSync(
       "git",
       ["ls-remote", "--heads", path.join(root, "bare-origin.git")],
@@ -500,11 +504,11 @@ test.describe("toAwait and toDone drive the board through the real core command 
     await expect(card).toBeVisible();
     const taskId = await cardTaskId(card);
     await window.evaluate(
-      (id) => window.harbormaster.core.startTask(id),
+      (id) => window.harbormaster.core.moveTask(id, "in-progress"),
       taskId,
     );
     const devCard = window
-      .getByTestId("column-working-cards")
+      .getByTestId("column-in-progress-cards")
       .locator(`[data-testid="card-${taskId}"]`);
     await expect(devCard).toBeVisible();
     const worktreePath = await window.evaluate(
@@ -545,7 +549,7 @@ test.describe("toAwait and toDone drive the board through the real core command 
 
   // Last in this lane on purpose: the fake gh's PR #42 is shared by every
   // task here and stays MERGED once merged.
-  test("the Await picker's deploy kind squash-merges the open PR via gh and lands the card in the stage-less Production deploy group", async () => {
+  test("the Move to… picker's Deploying stage squash-merges the open PR via gh and lands the card in the Deploying group", async () => {
     // The board button lives in the workspace sidebar (hidden on the board).
     if (!(await window.getByTestId("board-view").isVisible())) {
       await window.getByTestId("board-button").click();
@@ -555,30 +559,30 @@ test.describe("toAwait and toDone drive the board through the real core command 
     const taskId = await cardTaskId(card);
     await expect(
       window
-        .getByTestId("column-awaiting-cards")
+        .getByTestId("column-waiting-cards")
         .locator(`[data-testid="card-${taskId}"]`),
     ).toBeVisible();
 
     await selectCard(window, taskId);
     await window.keyboard.press("r");
-    await expect(window.getByTestId("await-picker")).toBeVisible();
-    const deploy = window.getByTestId("await-picker-kind-deploy");
+    await expect(window.getByTestId("move-to-picker")).toBeVisible();
+    const deploy = window.getByTestId("move-to-picker-stage-deploying");
     await expect(deploy).toBeEnabled();
     await deploy.check();
-    await expect(window.getByTestId("await-picker-notice")).toContainText(
+    await expect(window.getByTestId("move-to-picker-notice")).toContainText(
       "Squash-merges PR #42 and enters the deployment pipeline",
     );
-    await window.getByTestId("await-picker-confirm").click();
-    await expect(window.getByTestId("await-picker")).toHaveCount(0);
+    await window.getByTestId("move-to-picker-confirm").click();
+    await expect(window.getByTestId("move-to-picker")).toHaveCount(0);
 
     const deployGroup = window
-      .getByTestId("column-awaiting-cards")
+      .getByTestId("column-waiting-cards")
       .getByTestId("group-primary-label")
-      .filter({ hasText: "Production deploy" });
+      .filter({ hasText: "Deploying" });
     await expect(deployGroup).toBeVisible({ timeout: 15_000 });
     await expect(
       window
-        .getByTestId("column-awaiting-cards")
+        .getByTestId("column-waiting-cards")
         .locator(`[data-testid="card-${taskId}"]`)
         .getByTestId("badge-pr"),
     ).toContainText("merged");
@@ -627,7 +631,7 @@ test.describe("Done is final: one small question, then the app owns the worktree
     rmSync(root, { recursive: true, force: true });
   });
 
-  /** A started repo task (worktree on disk) and its Working card, from the board. */
+  /** A started repo task (worktree on disk) and its In progress card, from the board. */
   async function startedRepoTask(
     title: string,
   ): Promise<{ taskId: string; worktreePath: string; devCard: Locator }> {
@@ -642,11 +646,11 @@ test.describe("Done is final: one small question, then the app owns the worktree
     await expect(card).toBeVisible();
     const taskId = await cardTaskId(card);
     await window.evaluate(
-      (id) => window.harbormaster.core.startTask(id),
+      (id) => window.harbormaster.core.moveTask(id, "in-progress"),
       taskId,
     );
     const devCard = window
-      .getByTestId("column-working-cards")
+      .getByTestId("column-in-progress-cards")
       .locator(`[data-testid="card-${taskId}"]`);
     await expect(devCard).toBeVisible();
     const worktreePath = (await window.evaluate(
@@ -687,7 +691,7 @@ test.describe("Done is final: one small question, then the app owns the worktree
     ]);
     await window.getByTestId("confirm-dialog-cancel").click();
     await expect(confirm).toHaveCount(0);
-    // Cancel changed nothing: still in Working, the change still on disk.
+    // Cancel changed nothing: still In progress, the change still on disk.
     await expect(devCard).toBeVisible();
     expect(existsSync(dirtyFile)).toBe(true);
 
@@ -768,7 +772,7 @@ test.describe("Done is final: one small question, then the app owns the worktree
           (id) => window.harbormaster.core.getTask(id),
           taskId,
         )
-      )?.state,
+      )?.phase,
     ).toBe("done");
   });
 });
@@ -829,11 +833,11 @@ test.describe("the refresh loop surfaces a dismissible warning banner when gh fa
     await expect(card).toBeVisible();
     const taskId = await cardTaskId(card);
 
-    // refresh() only inspects working/awaiting repo-backed tasks (see
+    // refresh() only inspects in-progress/waiting repo-backed tasks (see
     // CoreManager.refresh): move it out of backlog so the next tick's PR
     // status check actually calls the (failing) fake gh.
     await window.evaluate(
-      (id) => window.harbormaster.core.startTask(id),
+      (id) => window.harbormaster.core.moveTask(id, "in-progress"),
       taskId,
     );
 
@@ -1026,7 +1030,7 @@ test.describe("archived done tasks stay hidden until the Done column's toggle is
       (id) => window.harbormaster.core.getTask(id),
       "parked-task-1",
     );
-    expect(parked?.state).toBe("done");
+    expect(parked?.phase).toBe("done");
     expect(parked?.archivedAt).toBeTruthy();
 
     // A Done task's card ×: still one question; cancel keeps it.

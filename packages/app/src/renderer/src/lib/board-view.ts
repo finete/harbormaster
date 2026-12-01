@@ -194,3 +194,31 @@ export function dropPreviewLabel(
   if (phase === "done") return "Drop to mark done (cleans up the worktree)";
   return `Drop to move to ${column.title}`;
 }
+
+/**
+ * The group a dropped card will land in, so the placement preview sits
+ * there: its parent's group (lineage hoisting, lib/task-lineage.ts), else
+ * the group of its repository (scratch: no repository) — in All tasks the
+ * one under the stage the drop resolves to (`dropStageId`), when known.
+ * `undefined` when no such group exists yet (the preview then sits at the
+ * column's end).
+ */
+export function landingGroupId(
+  groups: readonly BoardGroup[],
+  dragTask: Pick<Task, "parentTaskId" | "repositoryId">,
+  dropStageId?: string,
+): string | undefined {
+  if (dragTask.parentTaskId) {
+    const parentGroup = groups.find((group) =>
+      group.tasks.some((task) => task.id === dragTask.parentTaskId),
+    );
+    if (parentGroup) return parentGroup.id;
+  }
+  return groups.find(
+    (group) =>
+      (dropStageId === undefined ||
+        group.stageId === undefined ||
+        group.stageId === dropStageId) &&
+      group.tasks.some((task) => task.repositoryId === dragTask.repositoryId),
+  )?.id;
+}
