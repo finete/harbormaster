@@ -13,14 +13,20 @@
 #      every package.json, sync package-lock.json
 #   2. npm run dist (core, app, electron-builder zip + latest-mac.yml)
 #   3. sha256 of the zip; rewrite release/homebrew/Casks/harbormaster.rb
-#   4. commit "release: v<version>", tag v<version>, push main + tag
+#   4. commit "release: v<version>", tag v<version>, push it to main + the tag
 #   5. create the GitHub release with the zip, blockmap and latest-mac.yml
 #      (as finete, per AGENTS.md "Identity")
 #   6. copy the cask into the finete/homebrew-tap checkout, commit, push
 #
-# The tap checkout defaults to a sibling of this repo (../homebrew-tap);
-# override with --tap-dir or HARBORMASTER_TAP_DIR. --dry-run prints every
-# command that would change files, git or GitHub, and runs none of them.
+# Run it from `main` or from a separate worktree detached at origin/main
+# (`git worktree add --detach <dir> origin/main`): either way HEAD must be
+# exactly origin/main, and the release commit is pushed as HEAD:main. It
+# refuses to build in a checkout whose dist/ app is running (the build would
+# overwrite the running bundle): use a worktree then. The tap checkout
+# defaults to a sibling of the repository's main checkout (../homebrew-tap,
+# also from a worktree); override with --tap-dir or HARBORMASTER_TAP_DIR.
+# --dry-run prints every command that would change files, git or GitHub,
+# and runs none of them.
 # One-time setup (tap repo creation) is in release/README.md.
 set -euo pipefail
 
@@ -36,7 +42,7 @@ die() {
 }
 
 usage() {
-  sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -70,7 +76,9 @@ fi
 
 VERSION=""
 DRY_RUN=0
-TAP_DIR="${HARBORMASTER_TAP_DIR:-$(dirname "$ROOT")/homebrew-tap}"
+# The main checkout is the first entry of `git worktree list`; the tap sits next to it.
+MAIN_CHECKOUT="$(git -C "$ROOT" worktree list --porcelain | sed -n '1s/^worktree //p')"
+TAP_DIR="${HARBORMASTER_TAP_DIR:-$(dirname "${MAIN_CHECKOUT:-$ROOT}")/homebrew-tap}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
@@ -144,8 +152,20 @@ NODE
 cd "$ROOT"
 command -v gh >/dev/null || die "gh is not installed"
 command -v shasum >/dev/null || die "shasum is not available"
-[[ "$(git rev-parse --abbrev-ref HEAD)" == "main" ]] || die "releases are cut from main"
 [[ -z "$(git status --porcelain)" ]] || die "working tree is not clean"
+git fetch --quiet origin main || die "cannot fetch origin/main"
+[[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] ||
+  die "releases are cut from origin/main: HEAD is $(git rev-parse --short HEAD), origin/main is $(git rev-parse --short origin/main)"
+# A Harbormaster running from this checkout's own build would have its bundle
+# replaced under it by `npm run dist`.
+if pgrep -f "$DIST_DIR/mac-arm64/Harbormaster.app/Contents/MacOS/" >/dev/null 2>&1; then
+  die "the running Harbormaster is this checkout's build ($DIST_DIR); release from a worktree: git worktree add --detach <dir> origin/main"
+fi
+# A fresh worktree needs its dependencies and Electron's binary (AGENTS.md
+# "Fresh worktree: install Electron's binary").
+[[ -d "$ROOT/node_modules" ]] || die "no node_modules: run npm ci first"
+node -e 'require("fs").accessSync(require("electron"))' 2>/dev/null ||
+  die "Electron's binary is missing: see AGENTS.md 'Fresh worktree: install Electron's binary'"
 git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && die "tag $TAG already exists"
 [[ -d "$TAP_DIR/.git" ]] || die "no homebrew-tap checkout at $TAP_DIR (see release/README.md)"
 if [[ $DRY_RUN -eq 0 ]]; then
@@ -180,6 +200,11 @@ real_smoke() {
   local log status login
   log="$(mktemp)"
   smoke_binaries
+  # The review hook (harbormaster-open-url) reaches the app through the CLI:
+  # without packages/cli/dist (a fresh worktree) Plannotator opens in the
+  # system browser and the review cases fail.
+  (cd "$ROOT" && npm run build -w @harbormaster/core && npm run build -w @harbormaster/cli) ||
+    die "core/cli build failed"
   (cd "$ROOT/packages/app" && npx electron-vite build) || die "electron-vite build failed"
   set +e
   (cd "$ROOT/packages/app" && HARBORMASTER_REAL_SMOKE=1 npx playwright test e2e/real-smoke.spec.ts) 2>&1 | tee "$log"
@@ -221,7 +246,7 @@ run render_cask "$VERSION" "$SHA" "$CASK_TEMPLATE"
 run git add -A package.json package-lock.json packages/*/package.json "$CASK_TEMPLATE"
 run git commit -m "release: $TAG"
 run git tag -a "$TAG" -m "Harbormaster $TAG"
-run git push origin main
+run git push origin HEAD:main
 run git push origin "$TAG"
 
 # --- 5. GitHub release ---------------------------------------------------------

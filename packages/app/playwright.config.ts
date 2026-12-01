@@ -71,8 +71,15 @@ for (const key of [
   "HARBORMASTER_STATE_DIR",
   "HARBORMASTER_SOCKET",
   "HARBORMASTER_CLI",
+  "HARBORMASTER_MCP_SERVER",
+  // The session's review hook (harbormaster-open-url) reaches the user's
+  // running app: a test app's Plannotator review would open there.
+  "PLANNOTATOR_BROWSER",
 ]) {
   delete process.env[key];
+}
+if (process.env.BROWSER?.endsWith("harbormaster-open-url")) {
+  delete process.env.BROWSER;
 }
 
 // Smoke-lane e2e config for the Electron app shell. Playwright drives the
