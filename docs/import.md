@@ -121,6 +121,23 @@ optional): `ImportSessionRecord.agentReplies`; `ImportOrchestratorRecord`
   task; CLI `harbormaster resume list [query] [--older] [--json]` and
   `harbormaster resume <sessionId> [--fork | --move-here]`.
 
+### Revision 2: as built
+
+- Measured on the developer's Mac after the fixes (temp state dir, so
+  nothing on the board): 316 items, 250 hidden (185 tiny, 65 folder
+  missing); the harbormaster main checkout went from 1 item "+41 other
+  sessions" to 42 items, 37 of them visible. Listing takes ~3.9 s cold
+  (mostly `gh` PR lookups, as before) and ~2 s warm; Resume… ~2 s per open.
+- herdr panes are recorded by `scripts/record-herdr-panes.mjs`
+  (`tests/fixtures/import/herdr/0.9.5/panes/`: Pi, Claude Code and Codex
+  panes idle/done/working, panes without the integration, process-info,
+  pane close, the restart of F15); Codex locks by
+  `scripts/record-codex-locks.mjs` (`tests/fixtures/import/codex-locks/`).
+- The e2e (`e2e/resume.spec.ts`) plugs a fake pane control through
+  `HARBORMASTER_IMPORT_PANES_FILE` (our wiring only); the close-and-wait
+  sequence is covered by the manager tests, the real herdr behavior by the
+  recordings.
+
 ### Revision 2: delivery
 
 One owner branch and ONE draft PR. Children commit on their own branch

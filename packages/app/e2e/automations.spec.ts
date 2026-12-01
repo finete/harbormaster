@@ -148,7 +148,7 @@ test.afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("+ New task ▾: click opens the default type, the menu lists every type then Import…", async () => {
+test("+ New task ▾: click opens the default type, the menu lists every type then Import… and Resume…", async () => {
   await window.getByTestId("board-button").click();
   await expect(window.getByTestId("board-view")).toBeVisible();
   const composer = window.getByTestId("new-task-composer");
@@ -159,7 +159,7 @@ test("+ New task ▾: click opens the default type, the menu lists every type th
   await window.getByTestId("sidebar-draft-close").click();
   await expect(composer).toHaveCount(0);
 
-  // The menu: every type with its description, a separator, Import….
+  // The menu: every type with its description, a separator, Import…, Resume….
   await window.getByTestId("board-button").click();
   await window.getByTestId("board-new-menu-trigger").click();
   const menu = window.getByTestId("board-new-menu");
@@ -177,6 +177,7 @@ test("+ New task ▾: click opens the default type, the menu lists every type th
     "board-new-type-chat",
     "separator",
     "board-new-import",
+    "board-new-resume",
   ]);
   await expect(menu.getByTestId("board-new-type-development")).toContainText(
     "Development",
