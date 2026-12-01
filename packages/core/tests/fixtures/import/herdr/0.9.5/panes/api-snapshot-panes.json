@@ -1,0 +1,107 @@
+{
+  "id": "cli:api:snapshot",
+  "result": {
+    "snapshot": {
+      "workspaces": [
+        {
+          "workspace_id": "w1",
+          "label": "Codex work"
+        },
+        {
+          "workspace_id": "w2",
+          "label": "Claude work"
+        },
+        {
+          "workspace_id": "w3",
+          "label": "Pi duo"
+        },
+        {
+          "workspace_id": "w4",
+          "label": "Pi solo"
+        },
+        {
+          "workspace_id": "w5",
+          "label": "Subshell"
+        }
+      ],
+      "panes": [
+        {
+          "pane_id": "w1:p1",
+          "workspace_id": "w1",
+          "tab_id": "w1:t1",
+          "cwd": "__ROOT__/worktrees/codex-work",
+          "foreground_cwd": "__ROOT__/worktrees/codex-work",
+          "agent": "codex",
+          "agent_status": "idle",
+          "agent_session": {
+            "agent": "codex",
+            "kind": "id",
+            "source": "herdr:codex",
+            "value": "01a231c0-779d-74d0-ac82-4200c30f79d7"
+          }
+        },
+        {
+          "pane_id": "w2:p1",
+          "workspace_id": "w2",
+          "tab_id": "w2:t1",
+          "cwd": "__ROOT__/worktrees/claude-work",
+          "foreground_cwd": "__ROOT__/worktrees/claude-work",
+          "agent": "claude",
+          "agent_status": "done",
+          "agent_session": {
+            "agent": "claude",
+            "kind": "id",
+            "source": "herdr:claude",
+            "value": "1997e263-8506-4007-914d-d0b2692db2fd"
+          }
+        },
+        {
+          "pane_id": "w3:p1",
+          "workspace_id": "w3",
+          "tab_id": "w3:t1",
+          "cwd": "__ROOT__/worktrees/pi-duo",
+          "foreground_cwd": "__ROOT__/worktrees/pi-duo",
+          "agent": "pi",
+          "agent_status": "done",
+          "agent_session": {
+            "agent": "pi",
+            "kind": "path",
+            "source": "herdr:pi",
+            "value": "__ROOT__/pi-hooks/sessions/--private-tmp-hm-panes-P7I18x-worktrees-pi-duo--/2026-12-01T13-17-23-400Z_01a231c0-b848-76b4-bf1e-343951e34ba0.jsonl"
+          }
+        },
+        {
+          "pane_id": "w3:p2",
+          "workspace_id": "w3",
+          "tab_id": "w3:t1",
+          "cwd": "__ROOT__/worktrees/pi-duo",
+          "foreground_cwd": "__ROOT__/worktrees/pi-duo",
+          "agent_status": "unknown"
+        },
+        {
+          "pane_id": "w4:p1",
+          "workspace_id": "w4",
+          "tab_id": "w4:t1",
+          "cwd": "__ROOT__/worktrees/pi-solo",
+          "foreground_cwd": "__ROOT__/worktrees/pi-solo",
+          "agent": "pi",
+          "agent_status": "done",
+          "agent_session": {
+            "agent": "pi",
+            "kind": "path",
+            "source": "herdr:pi",
+            "value": "__ROOT__/pi-hooks/sessions/--private-tmp-hm-panes-P7I18x-worktrees-pi-solo--/2026-12-01T13-17-28-718Z_01a231c0-cd0d-71aa-bcdc-37260a44b9aa.jsonl"
+          }
+        },
+        {
+          "pane_id": "w5:p1",
+          "workspace_id": "w5",
+          "tab_id": "w5:t1",
+          "cwd": "__ROOT__/worktrees/subshell",
+          "foreground_cwd": "__ROOT__/elsewhere",
+          "agent_status": "unknown"
+        }
+      ]
+    }
+  }
+}

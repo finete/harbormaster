@@ -65,9 +65,13 @@ import type {
   ImportCandidateListing,
   ImportItemsInput,
   ImportItemsResult,
+  ImportPaneControl,
   ImportProcessAccess,
   ImportSourceReader,
   ListImportCandidatesInput,
+  ResumableSessionListing,
+  ResumeSessionInput,
+  ResumeSessionResult,
   UndoImportResult,
 } from "../contracts/import.js";
 import type {
@@ -386,6 +390,12 @@ export interface CoreManagerDependencies {
   importReaders?: readonly ImportSourceReader[];
   /** Agents running outside Harbormaster (`ps` + `lsof`); without it nothing is "running". */
   importProcesses?: ImportProcessAccess;
+  /** Move here's pane control (herdr): inspect and close one pane. Without it no Move here is offered. */
+  importPaneControl?: ImportPaneControl;
+  /** Move here's wait between polls (tests inject a no-op). */
+  importSleep?: (ms: number) => Promise<void>;
+  /** Move here's longest wait for the agent to let go. */
+  importMoveWaitMs?: number;
   /** The home folder import never treats as a project. */
   importHome?: string;
   /** Harbormaster's worktrees root (`<stateDir>/worktrees`): an untracked folder under it is a leftover, not importable. */
@@ -574,6 +584,13 @@ export class CoreManager implements CoreCommands {
     this.importer = new ImportRuntime({
       readers: deps.importReaders ?? [],
       ...(deps.importProcesses ? { processes: deps.importProcesses } : {}),
+      ...(deps.importPaneControl
+        ? { paneControl: deps.importPaneControl }
+        : {}),
+      ...(deps.importSleep ? { sleep: deps.importSleep } : {}),
+      ...(deps.importMoveWaitMs !== undefined
+        ? { moveWaitMs: deps.importMoveWaitMs }
+        : {}),
       tasks: deps.tasks,
       bindings: deps.bindings,
       repositories: deps.repositories,
@@ -4371,6 +4388,16 @@ export class CoreManager implements CoreCommands {
 
   importItems(input: ImportItemsInput): Promise<ImportItemsResult> {
     return this.importer.importItems(input);
+  }
+
+  listResumableSessions(
+    input?: ListImportCandidatesInput,
+  ): Promise<ResumableSessionListing> {
+    return this.importer.listResumable(input);
+  }
+
+  resumeSession(input: ResumeSessionInput): Promise<ResumeSessionResult> {
+    return this.importer.resume(input);
   }
 
   async undoImport(batchId: string): Promise<UndoImportResult> {

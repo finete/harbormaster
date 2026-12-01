@@ -1,0 +1,19 @@
+{
+  "id": "cli:pane:process_info",
+  "result": {
+    "process_info": {
+      "foreground_process_group_id": 60556,
+      "foreground_processes": [
+        {
+          "argv0": "pi",
+          "cwd": "__ROOT__/worktrees/pi-duo",
+          "name": "node",
+          "pid": 60556
+        }
+      ],
+      "pane_id": "w3:p1",
+      "shell_pid": 60510
+    },
+    "type": "pane_process_info"
+  }
+}

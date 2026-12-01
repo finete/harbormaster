@@ -2,17 +2,20 @@
 // ptys (docs/import.md F3, F6). `ps` for the process table, ONE batched
 // `lsof -a -d cwd -p <pids> -Fpn` for their folders, and Claude Code's own
 // registry (`<claude config>/sessions/<pid>.json`) for the exact session of
-// each Claude process. The parsing is pure and unit-tested on recorded
-// output (tests/fixtures/import/processes/); only `listRunningAgents` does
-// I/O, through an injectable runner.
+// each Claude process. Codex threads come from their writer locks (R5, F16):
+// ONE `lsof +d <codex home>/thread-writer-locks -Fpn`, every held
+// `<threadId>.lock` is a session-exact entry (`host: "app-server"` when the
+// holder is `codex app-server`). The parsing is pure and unit-tested on
+// recorded output (tests/fixtures/import/processes/, …/codex-locks/); only
+// `listRunningAgents` / `alivePids` do I/O, through an injectable runner.
 
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   ImportProcessAccess,
   RunningAgentProcess,
 } from "../contracts/import.js";
-import { runOutcome } from "../utilities/run.js";
+import { type RunOutcome, runOutcome } from "../utilities/run.js";
 import {
   type ImportReaderOptions,
   readerEnv,
@@ -99,6 +102,47 @@ export function parseLsofCwds(text: string): Map<number, string> {
   return cwds;
 }
 
+/** One open Codex thread lock: the holder and the thread. */
+export interface CodexLockHolder {
+  pid: number;
+  threadId: string;
+}
+
+/**
+ * Parse `lsof +d <locks dir> -Fpn` output (`p<pid>`, then `f<fd>` / `n<path>`
+ * lines per open file) into the held `<threadId>.lock` files. The
+ * `.coordination.lock` and anything else is skipped. `undefined` when the
+ * text is not lsof's field output (no `p` line at all).
+ */
+export function parseCodexLockHolders(
+  text: string,
+): CodexLockHolder[] | undefined {
+  const holders = new Map<string, CodexLockHolder>();
+  let pid: number | undefined;
+  let sawProcess = false;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("p")) {
+      const value = Number(line.slice(1));
+      pid = Number.isInteger(value) && value > 0 ? value : undefined;
+      sawProcess = true;
+    } else if (line.startsWith("n") && pid !== undefined) {
+      const name = basename(line.slice(1));
+      if (name.endsWith(".lock") && name !== ".coordination.lock") {
+        const threadId = name.slice(0, -".lock".length);
+        if (threadId) holders.set(`${pid}:${threadId}`, { pid, threadId });
+      }
+    }
+  }
+  return sawProcess ? [...holders.values()] : undefined;
+}
+
+/** Is this `ps` row `codex app-server …` (the daemon behind the desktop app, an IDE or a TUI)? */
+export function isCodexAppServer(row: PsRow | undefined): boolean {
+  if (!row) return false;
+  const [, argv0, ...rest] = row.tokens;
+  return basename(argv0) === "codex" && rest.includes("app-server");
+}
+
 /** One `<claude config>/sessions/<pid>.json`. */
 export interface ClaudeRegistryEntry {
   pid: number;
@@ -179,11 +223,25 @@ export type CommandOutput = (
   args: string[],
 ) => Promise<string>;
 
+/** Runs a command and returns how it ended (the lock scan and `alivePids` must tell "none" from "could not run"). */
+export type CommandOutcome = (
+  command: string,
+  args: string[],
+) => Promise<
+  Pick<RunOutcome, "stdout" | "notFound" | "timedOut" | "exitCode"> & {
+    ok: boolean;
+  }
+>;
+
 export interface AgentProcessAccessOptions extends ImportReaderOptions {
   /** Claude's config dir (default `$CLAUDE_CONFIG_DIR`, else `<home>/.claude`). */
   claudeConfigDir?: string;
+  /** Codex's home (default `$CODEX_HOME`, else `<home>/.codex`); its `thread-writer-locks` dir is scanned. */
+  codexHome?: string;
   /** Overrides how `ps` / `lsof` run; tests inject recorded output. */
   output?: CommandOutput;
+  /** Overrides how the lock scan and `alivePids` run (default: `output` wrapped as a success, else a real spawn). */
+  outcome?: CommandOutcome;
 }
 
 const defaultOutput: CommandOutput = async (command, args) =>
@@ -191,6 +249,20 @@ const defaultOutput: CommandOutput = async (command, args) =>
 
 export class AgentProcessAccess implements ImportProcessAccess {
   constructor(private readonly options: AgentProcessAccessOptions = {}) {}
+
+  private outcome(): CommandOutcome {
+    const { outcome, output } = this.options;
+    if (outcome) return outcome;
+    if (output) {
+      return async (command, args) => ({
+        ok: true,
+        stdout: await output(command, args),
+        notFound: false,
+        timedOut: false,
+      });
+    }
+    return (command, args) => runOutcome(command, args, { timeoutMs: 10_000 });
+  }
 
   async listRunningAgents(): Promise<RunningAgentProcess[]> {
     const output = this.options.output ?? defaultOutput;
@@ -201,18 +273,95 @@ export class AgentProcessAccess implements ImportProcessAccess {
     // out, which must read as "unknown", never as "nothing runs" (I13).
     if (rows.length === 0) throw new Error("ps returned no processes");
     const agents = rows.filter((row) => classifyAgentProcess(row.tokens));
-    if (agents.length === 0) return [];
-    // One batched lsof for every agent pid.
+    const locks = await this.codexLocks();
+    const pids = [
+      ...new Set([
+        ...agents.map((row) => row.pid),
+        ...locks.map((lock) => lock.pid),
+      ]),
+    ];
+    if (pids.length === 0) return [];
+    // One batched lsof for every agent pid and lock holder.
     const lsof = await output("lsof", [
       "-a",
       "-d",
       "cwd",
       "-p",
-      agents.map((row) => row.pid).join(","),
+      pids.join(","),
       "-Fpn",
     ]);
     const registry = await this.claudeRegistry();
-    return buildRunningAgents(agents, parseLsofCwds(lsof), registry);
+    const cwds = parseLsofCwds(lsof);
+    const running = buildRunningAgents(agents, cwds, registry);
+    const byPid = new Map(rows.map((row) => [row.pid, row]));
+    for (const lock of locks) {
+      running.push({
+        harness: "codex",
+        pid: lock.pid,
+        // The holder's own folder when lsof gave it (a managed daemon starts
+        // in its TUI's folder); "/" otherwise: an exact entry marks its
+        // session wherever it is, the folder only decides nothing.
+        cwd: cwds.get(lock.pid) ?? "/",
+        sessionId: lock.threadId,
+        ...(isCodexAppServer(byPid.get(lock.pid))
+          ? { host: "app-server" as const }
+          : {}),
+      });
+    }
+    return running;
+  }
+
+  /**
+   * The Codex threads whose writer lock is open (R5, F16). A missing locks
+   * dir holds nothing; a failed lsof (not found, timeout, unparseable, an
+   * exit status other than lsof's 1) throws: unknown is never "free". lsof
+   * exits 1 both with and without matches, so only the output tells.
+   */
+  private async codexLocks(): Promise<CodexLockHolder[]> {
+    const env = readerEnv(this.options);
+    const dir = join(
+      this.options.codexHome ??
+        env.CODEX_HOME ??
+        join(readerHome(this.options), ".codex"),
+      "thread-writer-locks",
+    );
+    try {
+      await stat(dir);
+    } catch {
+      return [];
+    }
+    const result = await this.outcome()("lsof", ["+d", dir, "-Fpn"]);
+    if (result.notFound) throw new Error("lsof not found (Codex lock scan)");
+    if (result.timedOut) throw new Error("lsof timed out (Codex lock scan)");
+    if (result.stdout.trim() === "") {
+      if (result.ok || result.exitCode === 1) return [];
+      throw new Error(
+        `lsof failed (Codex lock scan, exit ${result.exitCode ?? "unknown"})`,
+      );
+    }
+    const holders = parseCodexLockHolders(result.stdout);
+    if (!holders) throw new Error("lsof output unreadable (Codex lock scan)");
+    return holders;
+  }
+
+  async alivePids(pids: readonly number[]): Promise<number[]> {
+    if (pids.length === 0) return [];
+    const result = await this.outcome()("ps", [
+      "-o",
+      "pid=",
+      "-p",
+      pids.join(","),
+    ]);
+    if (result.notFound) throw new Error("ps not found");
+    if (result.timedOut) throw new Error("ps timed out");
+    const alive = result.stdout
+      .split("\n")
+      .map((line) => Number(line.trim()))
+      .filter((pid) => Number.isInteger(pid) && pids.includes(pid));
+    if (alive.length === 0 && !result.ok && result.exitCode !== 1) {
+      throw new Error(`ps failed (exit ${result.exitCode ?? "unknown"})`);
+    }
+    return alive;
   }
 
   private async claudeRegistry(): Promise<ClaudeRegistryEntry[]> {

@@ -11,14 +11,16 @@ import type {
   PullRequestStatus,
 } from "../contracts/github.js";
 import {
-  IMPORT_TINY_PROMPTS,
+  IMPORT_MOVE_WAIT_MS,
   IMPORT_WINDOW_DAYS,
   type ImportCandidate,
   type ImportCandidateGroup,
   type ImportCandidateListing,
   type ImportCandidateSession,
+  type ImportItemSelection,
   type ImportItemsInput,
   type ImportItemsResult,
+  type ImportPaneControl,
   type ImportProcessAccess,
   type ImportPullRequestInfo,
   type ImportSkipReason,
@@ -26,6 +28,9 @@ import {
   type ImportSourceReader,
   type ImportSourceReading,
   type ListImportCandidatesInput,
+  type ResumableSessionListing,
+  type ResumeSessionInput,
+  type ResumeSessionResult,
   type RunningAgentProcess,
   type UndoImportResult,
 } from "../contracts/import.js";
@@ -46,11 +51,14 @@ import type {
 } from "../contracts/workspace.js";
 import {
   buildImportCandidates,
+  buildResumeRows,
   countLeftOut,
   DEFAULT_BRANCHES,
   type ImportBoardFacts,
   type ImportFolderFacts,
   importCandidateId,
+  importFolderIdOf,
+  isTinySession,
   summarizeImport,
 } from "../engines/import.js";
 import { repositoryLabel } from "../engines/repository-label.js";
@@ -79,6 +87,12 @@ export interface ImportRuntimeDeps {
   /** The agent store readers plus any orchestrator reader (herdr) the host plugs in. */
   readers: readonly ImportSourceReader[];
   processes?: ImportProcessAccess;
+  /** Move here (docs/import.md R3): inspect and close one herdr pane. Without it no offer is made. */
+  paneControl?: ImportPaneControl;
+  /** Wait between Move here polls (injected in tests). */
+  sleep?(ms: number): Promise<void>;
+  /** How long Move here waits for the agent to let go (default `IMPORT_MOVE_WAIT_MS`). */
+  moveWaitMs?: number;
   tasks: TaskStateAccess;
   bindings: WorkspaceBindingAccess;
   repositories: GitRepositoryAccess;
@@ -129,6 +143,22 @@ function toPullRequestInfo(status: PullRequestStatus): ImportPullRequestInfo {
   };
 }
 
+/**
+ * A row listed before its folder's git facts were known (a tiny item) has a
+ * per-session id; with the facts a linked worktree is ONE item under the
+ * folder's id (docs/import.md R1), so fall back to that.
+ */
+function findCandidate(
+  candidates: ReadonlyMap<string, ImportCandidate>,
+  id: string,
+): ImportCandidate | undefined {
+  const found = candidates.get(id);
+  if (found) return found;
+  const folderId = importFolderIdOf(id);
+  const worktree = folderId === id ? undefined : candidates.get(folderId);
+  return worktree?.kind === "worktree" ? worktree : undefined;
+}
+
 export class ImportRuntime {
   private readonly facts = new Map<
     string,
@@ -140,7 +170,7 @@ export class ImportRuntime {
   async list(
     input: ListImportCandidatesInput = {},
     /** Candidate ids whose folder gets git facts even when tiny (an import of a row ticked under Show hidden). */
-    inspect: ReadonlySet<string> = new Set(),
+    inspect: ReadonlySet<string> | "all" = new Set(),
   ): Promise<ImportCandidateListing> {
     const { deps } = this;
     const now = deps.clock.now();
@@ -193,17 +223,18 @@ export class ImportRuntime {
     const canon = (path: string) => canonical.get(path) ?? path;
 
     const board = this.boardFacts(tasks, bindings, canon);
-    const prompts = new Map<string, number>();
+    // A folder whose sessions are all tiny skips git (it is hidden anyway).
+    const tinyFolders = new Map<string, boolean>();
     for (const session of sessions) {
       const folder = canon(session.cwd);
-      prompts.set(
+      tinyFolders.set(
         folder,
-        Math.max(prompts.get(folder) ?? 0, session.userPrompts),
+        (tinyFolders.get(folder) ?? true) && isTinySession(session),
       );
     }
     const folderFacts = await this.gatherFacts(
-      [...prompts.keys()],
-      prompts,
+      [...tinyFolders.keys()],
+      tinyFolders,
       inspect,
     );
     const pullRequests = await this.gatherPullRequests(folderFacts, board);
@@ -222,6 +253,7 @@ export class ImportRuntime {
       ...(input.includeOlder ? { includeOlder: true } : {}),
       ...(deps.homeDir ? { homeDir: deps.homeDir } : {}),
       ...(deps.worktreesRoot ? { worktreesRoot: deps.worktreesRoot } : {}),
+      ...(this.canMove() ? { moveEnabled: true } : {}),
     });
     return {
       groups,
@@ -269,8 +301,8 @@ export class ImportRuntime {
   /** Folder / git facts for every folder worth them (tiny items skip git: they are hidden anyway). */
   private async gatherFacts(
     folders: readonly string[],
-    prompts: ReadonlyMap<string, number>,
-    inspect: ReadonlySet<string> = new Set(),
+    tinyFolders: ReadonlyMap<string, boolean>,
+    inspect: ReadonlySet<string> | "all" = new Set(),
   ): Promise<
     Map<string, { facts: ImportFolderFacts; inspection?: GitFolderInspection }>
   > {
@@ -293,7 +325,8 @@ export class ImportRuntime {
       let facts: ImportFolderFacts = { exists, kind: "folder" };
       let inspection: GitFolderInspection | undefined;
       const tiny =
-        (prompts.get(folder) ?? 0) < IMPORT_TINY_PROMPTS &&
+        (tinyFolders.get(folder) ?? false) &&
+        inspect !== "all" &&
         !inspect.has(importCandidateId(folder));
       if (exists && !tiny && deps.repositories.inspectFolder) {
         inspection = await deps.repositories.inspectFolder(folder);
@@ -429,28 +462,14 @@ export class ImportRuntime {
     input: ImportItemsInput,
   ): Promise<ImportItemsResult> {
     const { deps } = this;
-    // State may have moved since the user's listing: never trust cached git facts here.
-    this.facts.clear();
-    const listing = await this.list(
-      input.includeOlder ? { includeOlder: true } : {},
-      // A tiny row ticked under Show hidden still gets its git facts, so a
-      // linked worktree imports as one (External), not as a plain folder.
-      new Set(input.items.map((item) => item.candidateId)),
+    const { listing, candidates } = await this.relist(
+      input.includeOlder === true,
+      input.items,
     );
-    const candidates = new Map<string, ImportCandidate>();
-    for (const group of listing.groups) {
-      for (const candidate of group.candidates)
-        candidates.set(candidate.id, candidate);
-    }
     const batchId = deps.ids.next();
     const at = deps.clock.now().toISOString();
     const imported: ImportItemsResult["imported"] = [];
     const skipped: ImportItemsResult["skipped"] = [];
-    const skip = (
-      candidateId: string,
-      reason: ImportSkipReason,
-      detail?: string,
-    ) => skipped.push({ candidateId, reason, ...(detail ? { detail } : {}) });
     const seen = new Set<string>();
     const created: {
       task: Task;
@@ -461,68 +480,25 @@ export class ImportRuntime {
     for (const selection of input.items) {
       if (seen.has(selection.candidateId)) continue;
       seen.add(selection.candidateId);
-      const candidate = candidates.get(selection.candidateId);
-      if (!candidate) {
-        skip(selection.candidateId, "error", "no longer listed");
-        continue;
-      }
-      if (candidate.blocked === "on-board") {
-        skip(candidate.id, "on-board");
-        continue;
-      }
-      if (candidate.hidden === "folder-missing") {
-        skip(candidate.id, "folder-missing");
-        continue;
-      }
-      if (candidate.hidden === "harbormaster-leftover") {
-        // Harbormaster's own orphan worktree: the orphan scan owns it.
-        skip(candidate.id, "error", "a Harbormaster leftover worktree");
-        continue;
-      }
-      const session = candidate.sessions.find(
-        (s) =>
-          s.sessionId === (selection.sessionId || candidate.defaultSessionId),
+      const outcome = await this.createFromSelection(
+        selection,
+        candidates,
+        batchId,
+        at,
       );
-      if (!session) {
-        skip(candidate.id, "session-missing");
-        continue;
-      }
-      const fork = selection.fork === true;
-      if (fork && !session.canFork) {
-        skip(candidate.id, "cannot-fork");
-        continue;
-      }
-      if (session.running && !fork) {
-        skip(candidate.id, "running", session.running.message);
-        continue;
-      }
-      try {
-        const sources = [
-          ...new Set<ImportSourceId>([
-            session.harness as ImportSourceId,
-            ...(candidate.sources.includes("herdr")
-              ? (["herdr"] as ImportSourceId[])
-              : []),
-          ]),
-        ];
-        const task = await deps.createTask({
-          candidate,
-          session,
-          title: selection.title.trim() || candidate.title,
-          fork,
-          batchId,
-          at,
-          sources,
+      if (outcome.skip) {
+        skipped.push({
+          candidateId: selection.candidateId,
+          reason: outcome.skip.reason,
+          ...(outcome.skip.detail ? { detail: outcome.skip.detail } : {}),
         });
-        imported.push({ candidateId: candidate.id, taskId: task.id });
-        created.push({ task, candidate, session });
-      } catch (error) {
-        skip(
-          candidate.id,
-          "error",
-          error instanceof Error ? error.message : String(error),
-        );
+        continue;
       }
+      imported.push({
+        candidateId: selection.candidateId,
+        taskId: outcome.task.id,
+      });
+      created.push(outcome);
     }
 
     const leftOut = countLeftOut(
@@ -568,6 +544,286 @@ export class ImportRuntime {
       leftOut,
       ...(inboxItemId ? { inboxItemId } : {}),
     };
+  }
+
+  /** Move here can run: a pane control and a way to see processes exit (docs/import.md R3). */
+  private canMove(): boolean {
+    return !!(this.deps.paneControl && this.deps.processes?.alivePids);
+  }
+
+  /** Re-list with fresh git facts (state may have moved); rows ticked under Show hidden get theirs too. */
+  private async relist(
+    includeOlder: boolean,
+    items: readonly { candidateId: string }[],
+  ): Promise<{
+    listing: ImportCandidateListing;
+    candidates: Map<string, ImportCandidate>;
+  }> {
+    this.facts.clear();
+    const listing = await this.list(
+      includeOlder ? { includeOlder: true } : {},
+      // A tiny row ticked under Show hidden still gets its git facts, so a
+      // linked worktree imports as one (External), not as a plain folder.
+      // Per-session ids carry the folder's id as their prefix.
+      new Set(items.map((item) => importFolderIdOf(item.candidateId))),
+    );
+    const candidates = new Map<string, ImportCandidate>();
+    for (const group of listing.groups) {
+      for (const candidate of group.candidates) {
+        candidates.set(candidate.id, candidate);
+      }
+    }
+    return { listing, candidates };
+  }
+
+  /**
+   * Validate one selection against the fresh listing and create its task:
+   * the shared path of `importItems` and `resumeSession`. Move here's close
+   * and wait run here, so they stay inside the one-at-a-time queue.
+   */
+  private async createFromSelection(
+    selection: ImportItemSelection,
+    candidates: ReadonlyMap<string, ImportCandidate>,
+    batchId: string,
+    at: string,
+  ): Promise<
+    | { skip: { reason: ImportSkipReason; detail?: string }; task?: never }
+    | {
+        skip?: never;
+        task: Task;
+        candidate: ImportCandidate;
+        session: ImportCandidateSession;
+      }
+  > {
+    const { deps } = this;
+    const refuse = (reason: ImportSkipReason, detail?: string) => ({
+      skip: { reason, ...(detail ? { detail } : {}) },
+    });
+    const candidate = findCandidate(candidates, selection.candidateId);
+    if (!candidate) return refuse("error", "no longer listed");
+    if (candidate.blocked === "on-board") return refuse("on-board");
+    if (candidate.hidden === "folder-missing") return refuse("folder-missing");
+    if (candidate.hidden === "harbormaster-leftover") {
+      // Harbormaster's own orphan worktree: the orphan scan owns it.
+      return refuse("error", "a Harbormaster leftover worktree");
+    }
+    const session = candidate.sessions.find(
+      (s) =>
+        s.sessionId === (selection.sessionId || candidate.defaultSessionId),
+    );
+    if (!session) return refuse("session-missing");
+    const fork = selection.fork === true;
+    const moveHere = selection.moveHere === true;
+    if (fork && !session.canFork) return refuse("cannot-fork");
+    if (fork && moveHere) {
+      return refuse(
+        "cannot-move",
+        "Move here and Fork instead cannot be combined.",
+      );
+    }
+    if (moveHere) {
+      const failure = await this.moveHere(candidate, session);
+      if (failure) return refuse("cannot-move", failure);
+    } else if (session.running && !fork) {
+      return refuse("running", session.running.message);
+    }
+    try {
+      const sources = [
+        ...new Set<ImportSourceId>([
+          session.harness as ImportSourceId,
+          ...(candidate.sources.includes("herdr")
+            ? (["herdr"] as ImportSourceId[])
+            : []),
+        ]),
+      ];
+      const task = await deps.createTask({
+        candidate,
+        session,
+        title: selection.title.trim() || candidate.title,
+        fork,
+        batchId,
+        at,
+        sources,
+      });
+      return { task, candidate, session };
+    } catch (error) {
+      return refuse(
+        "error",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  /**
+   * Every process that could hold the session right now: an exact entry for
+   * it, or a folder-level one of its harness in its folder (conservative,
+   * I13). Throws when the scan fails (unknown is never free).
+   */
+  private async holdersOf(
+    candidate: ImportCandidate,
+    session: ImportCandidateSession,
+  ): Promise<RunningAgentProcess[]> {
+    const { deps } = this;
+    const running = (await deps.processes?.listRunningAgents()) ?? [];
+    const holders: RunningAgentProcess[] = [];
+    for (const process of running) {
+      if (process.harness !== session.harness) continue;
+      if (process.sessionId) {
+        if (process.sessionId === session.sessionId) holders.push(process);
+      } else if (
+        (await deps.worktrees.canonicalPath(process.cwd)) ===
+        candidate.folderPath
+      ) {
+        holders.push(process);
+      }
+    }
+    return holders;
+  }
+
+  /**
+   * Move here (docs/import.md R3): close the one herdr pane that holds the
+   * session, wait until it let go. Returns the refusal text, or undefined
+   * once the session is free. Nothing is closed unless every check passed.
+   */
+  private async moveHere(
+    candidate: ImportCandidate,
+    session: ImportCandidateSession,
+  ): Promise<string | undefined> {
+    const { deps } = this;
+    const offer = session.moveHere;
+    const control = deps.paneControl;
+    const alivePids = deps.processes?.alivePids?.bind(deps.processes);
+    if (!offer || !control || !alivePids) {
+      return "Move here is not available for this session anymore: check again.";
+    }
+    const target = {
+      orchestratorSession: offer.orchestratorSession,
+      paneId: offer.paneId,
+    };
+    // (2) the pane now: still there, idle or done, still this session.
+    let pane: Awaited<ReturnType<ImportPaneControl["inspectPane"]>>;
+    try {
+      pane = await control.inspectPane(target);
+    } catch (error) {
+      return `Couldn't read the herdr pane (${error instanceof Error ? error.message : String(error)}): nothing was closed.`;
+    }
+    if (!pane) return "The herdr pane is gone: check again.";
+    const sameSession =
+      pane.session !== undefined &&
+      ((pane.session.sessionId !== undefined &&
+        pane.session.sessionId === session.sessionId) ||
+        (pane.session.sessionPath !== undefined &&
+          pane.session.sessionPath === session.sessionPath));
+    if (
+      (pane.agentStatus !== "idle" && pane.agentStatus !== "done") ||
+      !sameSession
+    ) {
+      return "The agent in the herdr pane is busy or changed: nothing was closed.";
+    }
+    // (3) nobody else may hold it (the pane's own processes, and a Codex
+    // app-server daemon that is waited for, are fine).
+    let holders: RunningAgentProcess[];
+    try {
+      holders = await this.holdersOf(candidate, session);
+    } catch (error) {
+      return `Couldn't check what else holds this session (${error instanceof Error ? error.message : String(error)}): nothing was closed.`;
+    }
+    const foreign = holders.find(
+      (holder) =>
+        holder.host !== "app-server" && !pane.pids.includes(holder.pid),
+    );
+    if (foreign) {
+      return `Another process (pid ${foreign.pid}) also holds this session: nothing was closed.`;
+    }
+    // (4) close that pane.
+    try {
+      await control.closePane(target);
+    } catch (error) {
+      return `herdr could not close the pane (${error instanceof Error ? error.message : String(error)}): nothing was closed.`;
+    }
+    deps.logger.info("import", `Move here closed herdr pane ${offer.paneId}`, {
+      outcome: "ok",
+    });
+    // (5) wait until the pane's processes exited and nothing holds the session.
+    const sleep =
+      deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+    const step = 1000;
+    const polls = Math.max(
+      1,
+      Math.ceil((deps.moveWaitMs ?? IMPORT_MOVE_WAIT_MS) / step),
+    );
+    for (let poll = 0; poll < polls; poll++) {
+      if (poll > 0) await sleep(step);
+      try {
+        const alive = await alivePids(pane.pids);
+        if (
+          alive.length === 0 &&
+          (await this.holdersOf(candidate, session)).length === 0
+        ) {
+          return undefined;
+        }
+      } catch {
+        // A failed scan while waiting is still held.
+      }
+    }
+    return `The pane was closed, but ${pane.agent ?? session.harness} still holds this session: Check again in a minute.`;
+  }
+
+  /** Resume… rows: the import listing, flattened (docs/import.md R4). */
+  async listResumable(
+    input: ListImportCandidatesInput = {},
+  ): Promise<ResumableSessionListing> {
+    // Every folder gets its git facts (tiny ones are listed too, and a linked
+    // worktree must read as Development).
+    const listing = await this.list(input, "all");
+    return {
+      sessions: buildResumeRows(listing.groups),
+      sources: listing.sources,
+      scannedAt: listing.scannedAt,
+    };
+  }
+
+  /** Resume… picked one session: existing task, a new task, or a refusal; no inbox summary. */
+  resume(input: ResumeSessionInput): Promise<ResumeSessionResult> {
+    const next = this.importing.then(() => this.resumeNow(input));
+    this.importing = next.catch(() => undefined);
+    return next;
+  }
+
+  private async resumeNow(
+    input: ResumeSessionInput,
+  ): Promise<ResumeSessionResult> {
+    const { deps } = this;
+    const { candidates } = await this.relist(input.includeOlder === true, [
+      input,
+    ]);
+    const candidate = findCandidate(candidates, input.candidateId);
+    if (candidate?.onBoardTaskId) {
+      return { status: "existing", taskId: candidate.onBoardTaskId };
+    }
+    const outcome = await this.createFromSelection(
+      {
+        candidateId: input.candidateId,
+        sessionId: input.sessionId,
+        title:
+          candidate?.sessions
+            .find((entry) => entry.sessionId === input.sessionId)
+            ?.title?.trim() ?? "",
+        ...(input.fork ? { fork: true } : {}),
+        ...(input.moveHere ? { moveHere: true } : {}),
+      },
+      candidates,
+      deps.ids.next(),
+      deps.clock.now().toISOString(),
+    );
+    if (outcome.skip) {
+      return {
+        status: "refused",
+        reason: outcome.skip.reason,
+        ...(outcome.skip.detail ? { detail: outcome.skip.detail } : {}),
+      };
+    }
+    return { status: "created", taskId: outcome.task.id };
   }
 
   /** The summary body: what was left out, by reason, one line per item. */

@@ -26,6 +26,9 @@ import type {
   ImportItemsInput,
   ImportItemsResult,
   ListImportCandidatesInput,
+  ResumableSessionListing,
+  ResumeSessionInput,
+  ResumeSessionResult,
   UndoImportResult,
 } from "./import.js";
 import type {
@@ -1084,6 +1087,23 @@ export interface CoreCommands extends StageCommandsContract {
    * each selection, creates the tasks, writes the summary inbox item.
    */
   importItems(input: ImportItemsInput): Promise<ImportItemsResult>;
+  /**
+   * Resume… (docs/import.md R4): every recent conversation across the agent
+   * stores and herdr, one row per session, newest first, from the same
+   * readers and engine as `listImportCandidates`. Read-only.
+   */
+  listResumableSessions(
+    input?: ListImportCandidatesInput,
+  ): Promise<ResumableSessionListing>;
+  /**
+   * Resume… picked one session: a session (or worktree) that already is a
+   * task returns it (`existing`); otherwise creates the task its folder fits
+   * (worktree → Development External, else Chat in place) bound to resume
+   * that session (or its fork, or after Move here), through the same
+   * validation and task creation as `importItems`, with no summary item.
+   * Nothing is launched: the frontend opens and focuses the task.
+   */
+  resumeSession(input: ResumeSessionInput): Promise<ResumeSessionResult>;
   /**
    * Undo one import batch: tasks not opened or changed since are removed
    * (folders, branches and sessions are never touched); touched ones are

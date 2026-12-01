@@ -1,0 +1,45 @@
+{
+  "note": "agent panes before the stop and 20 s after the server started again (herdr resume_agents_on_restore default)",
+  "before": [
+    {
+      "pane_id": "w1:p1",
+      "agent": "codex",
+      "agent_status": "idle",
+      "session": "01a231c0-779d-74d0-ac82-4200c30f79d7"
+    },
+    {
+      "pane_id": "w2:p1",
+      "agent": "claude",
+      "agent_status": "done",
+      "session": "1997e263-8506-4007-914d-d0b2692db2fd"
+    }
+  ],
+  "savedWhileStopped": [
+    "01a231c0-779d-74d0-ac82-4200c30f79d7",
+    "1997e263-8506-4007-914d-d0b2692db2fd"
+  ],
+  "after": [
+    {
+      "pane_id": "w1:p1",
+      "agent": "codex",
+      "agent_status": "blocked",
+      "session": "01a231c0-779d-74d0-ac82-4200c30f79d7"
+    },
+    {
+      "pane_id": "w2:p1",
+      "agent": "claude",
+      "agent_status": "idle",
+      "session": "1997e263-8506-4007-914d-d0b2692db2fd"
+    }
+  ],
+  "resumedSameSession": [
+    {
+      "pane_id": "w1:p1",
+      "resumed": true
+    },
+    {
+      "pane_id": "w2:p1",
+      "resumed": true
+    }
+  ]
+}

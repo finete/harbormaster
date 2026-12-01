@@ -1,8 +1,9 @@
-import { ChevronDown, Download } from "lucide-react";
+import { ChevronDown, Download, History } from "lucide-react";
 import type { JSX } from "react";
 import { useRef } from "react";
 import { openImportDialog } from "../lib/import-dialog";
 import { modKeyLabel } from "../lib/platform";
+import { openResumeDialog } from "../lib/resume-dialog";
 import { typeHint, useTaskTypes } from "../lib/task-types";
 import { TypeIcon } from "./NewTaskPickers";
 import {
@@ -22,7 +23,7 @@ import {
 /**
  * The board header's "+ New task ▾" (docs/language.md N9): click opens the
  * composer on the default type (`launch.defaultType`); the menu lists every
- * type (label + description), a separator, then Import… (docs/import.md I4).
+ * type (label + description), a separator, then Import… (docs/import.md I4) and Resume… (R4).
  */
 export function NewTaskMenu({
   onNewTask,
@@ -93,6 +94,14 @@ export function NewTaskMenu({
           >
             <Download />
             Import…
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            data-testid="board-new-resume"
+            title="Continue a conversation from Claude Code, Codex, Pi, Cursor or herdr"
+            onSelect={openResumeDialog}
+          >
+            <History />
+            Resume…
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

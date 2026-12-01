@@ -12,6 +12,7 @@
 //   harbormaster hook cursor --event session-start|before-submit-prompt|post-tool-use|stop   (C2-C5)
 //   harbormaster inbox claim --task <id> [--idle true|false]
 //   harbormaster import list|apply|undo ...   (onto the import_* catalog tools)
+//   harbormaster resume list [query] | resume <sessionId> ...   (onto resume_list / resume_session)
 //   harbormaster inbox list [--priority|--other] [--json]
 //   harbormaster inbox resolve <id> [<button>]
 //   harbormaster events [--task <id>] [--automation <id> [--file <f>]] [--since <time>] [--limit <n>] [--json]
@@ -174,6 +175,9 @@ function usage(): string {
     "  import apply <candidateId>... [--preselected] [--fork <id>]... [--older] [--json]",
     "                                            Import listed items as tasks (titles/sessions: import_apply --json)",
     "  import undo <batchId> [--json]            Undo an import batch (untouched tasks are removed, touched ones kept)",
+    "  resume list [query] [--older] [--json]    The user's recent agent conversations, newest first (only when asked)",
+    "  resume <sessionId> [--fork | --move-here] [--older] [--json]",
+    "                                            Make one conversation a task bound to resume it (--move-here closes the herdr pane that holds it)",
     "  events [--task <id>] [--automation <id> [--file <f>]] [--since <t>] [--limit <n>] [--json]  The automations audit log",
     "  automations list [--json]                 Automations by type and General: label, last fired, problems",
     "  automations on | automations off          Turn the automations on or off",
@@ -973,7 +977,7 @@ async function runReview(
 }
 
 const IMPORT_USAGE =
-  "usage: import list [--older] [--hidden] [--json] | import apply <candidateId>... [--preselected] [--fork <candidateId>]... [--older] [--json] | import undo <batchId> [--json]";
+  "usage: import list [--older] [--hidden] [--json] | import apply <candidateId>... [--preselected] [--fork <candidateId>]... [--move-here <candidateId>]... [--older] [--json] | import undo <batchId> [--json]";
 
 /** `import list|apply|undo`: shapes flags into the `import_*` tool arguments (titles / sessions per item: `harbormaster import_apply --json '{…}'`). */
 async function runImport(
@@ -986,12 +990,17 @@ async function runImport(
   const positional: string[] = [];
   const flags = new Set<string>();
   const forks: string[] = [];
+  const moves: string[] = [];
   for (let index = 0; index < rest.length; index++) {
     const token = rest[index] as string;
     if (token === "--fork" && verb === "apply") {
       const id = rest[++index];
       if (!id) throw new UsageError("--fork needs a candidate id");
       forks.push(id);
+    } else if (token === "--move-here" && verb === "apply") {
+      const id = rest[++index];
+      if (!id) throw new UsageError("--move-here needs a candidate id");
+      moves.push(id);
     } else if (token.startsWith("--")) flags.add(token.slice(2));
     else positional.push(token);
   }
@@ -1026,12 +1035,65 @@ async function runImport(
       ...(positional.length > 0 ? { candidateIds: positional } : {}),
       ...(flags.has("preselected") ? { preselected: true } : {}),
       ...(forks.length > 0 ? { forks } : {}),
+      ...(moves.length > 0 ? { moveHere: moves } : {}),
     };
   } else if (verb === "undo" && positional.length === 1) {
     tool = "import_undo";
     args = { batchId: positional[0] };
   } else {
     throw new UsageError(IMPORT_USAGE);
+  }
+  const result = await callTool(socketPath, tool, args, caller);
+  io.stdout(
+    flags.has("json")
+      ? `${JSON.stringify(result.details ?? {}, null, 2)}\n`
+      : `${result.text}\n`,
+  );
+  return 0;
+}
+
+const RESUME_USAGE =
+  "usage: resume list [query] [--older] [--json] | resume <sessionId> [--fork | --move-here] [--older] [--json]";
+
+/** `resume list [query]` and `resume <sessionId>`: onto `resume_list` / `resume_session`. */
+async function runResume(
+  argv: readonly string[],
+  socketPath: string,
+  caller: ToolCaller,
+  io: CliIo,
+): Promise<number> {
+  const positional: string[] = [];
+  const flags = new Set<string>();
+  for (const token of argv) {
+    if (token.startsWith("--")) flags.add(token.slice(2));
+    else positional.push(token);
+  }
+  const listing = positional[0] === "list";
+  const allowed = listing
+    ? ["older", "json"]
+    : ["older", "json", "fork", "move-here"];
+  const unknown = [...flags].find((flag) => !allowed.includes(flag));
+  if (unknown) throw new UsageError(`unknown flag --${unknown}`);
+  if (flags.has("fork") && flags.has("move-here")) {
+    throw new UsageError("--fork and --move-here cannot be combined");
+  }
+  const older = flags.has("older") ? { includeOlder: true } : {};
+  let tool: string;
+  let args: Record<string, unknown>;
+  if (listing) {
+    const query = positional.slice(1).join(" ").trim();
+    tool = "resume_list";
+    args = { ...older, ...(query ? { query } : {}) };
+  } else if (positional.length === 1) {
+    tool = "resume_session";
+    args = {
+      sessionId: positional[0],
+      ...older,
+      ...(flags.has("fork") ? { fork: true } : {}),
+      ...(flags.has("move-here") ? { moveHere: true } : {}),
+    };
+  } else {
+    throw new UsageError(RESUME_USAGE);
   }
   const result = await callTool(socketPath, tool, args, caller);
   io.stdout(
@@ -1125,6 +1187,9 @@ export async function main(
     }
     if (command === "import") {
       return await runImport(rest, socketPath, caller, io);
+    }
+    if (command === "resume") {
+      return await runResume(rest, socketPath, caller, io);
     }
     if (command === "events") {
       const flags = parseFlags(rest);

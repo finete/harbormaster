@@ -22,6 +22,8 @@ export interface ImportChoices {
   sessions: Readonly<Record<string, string>>;
   /** Rows set to "Fork instead". */
   forks: ReadonlySet<string>;
+  /** Rows set to "Move here" (confirmed): core closes the herdr pane that holds the session. */
+  moves: ReadonlySet<string>;
 }
 
 export const EMPTY_CHOICES: ImportChoices = {
@@ -29,6 +31,7 @@ export const EMPTY_CHOICES: ImportChoices = {
   titles: {},
   sessions: {},
   forks: new Set(),
+  moves: new Set(),
 };
 
 /** The grey hint under a title: where core took it from (decision I7). */
@@ -94,10 +97,11 @@ export function rowBlock(
   }
   const session = pickedSession(candidate, choices);
   if (session.running) {
-    // A running session can only come in as a fork, and only where the agent can fork.
-    return choices.forks.has(candidate.id) && session.canFork
-      ? undefined
-      : "running";
+    // A running session can only come in as a fork (where the agent can fork)
+    // or, once confirmed, by moving it out of its herdr pane.
+    if (choices.forks.has(candidate.id) && session.canFork) return undefined;
+    if (choices.moves.has(candidate.id) && session.moveHere) return undefined;
+    return "running";
   }
   return undefined;
 }
@@ -116,6 +120,15 @@ export function canOfferFork(
 ): boolean {
   const session = pickedSession(candidate, choices);
   return Boolean(session.running) && session.canFork;
+}
+
+/** Whether "Move here" is offered: the picked session is held by one idle/done herdr pane. */
+export function canOfferMove(
+  candidate: ImportCandidate,
+  choices: Pick<ImportChoices, "sessions">,
+): boolean {
+  const session = pickedSession(candidate, choices);
+  return Boolean(session.running) && Boolean(session.moveHere);
 }
 
 /** The row's title: the edit, else core's proposal. */
@@ -198,6 +211,7 @@ export function mergeChoices(
   const titles: Record<string, string> = {};
   const sessions: Record<string, string> = {};
   const forks = new Set<string>();
+  const moves = new Set<string>();
   for (const group of listing.groups) {
     for (const candidate of group.candidates) {
       const id = candidate.id;
@@ -215,10 +229,11 @@ export function mergeChoices(
         sessions[id] = session;
       }
       if (previous.forks.has(id)) forks.add(id);
+      if (previous.moves.has(id)) moves.add(id);
       if (previous.selected.has(id)) selected.add(id);
     }
   }
-  const merged: ImportChoices = { selected, titles, sessions, forks };
+  const merged: ImportChoices = { selected, titles, sessions, forks, moves };
   const kept = new Set<string>();
   for (const group of listing.groups) {
     for (const candidate of group.candidates) {
@@ -287,7 +302,9 @@ export function pickSession(
   const sessions = { ...choices.sessions, [candidate.id]: sessionId };
   const forks = new Set(choices.forks);
   forks.delete(candidate.id);
-  const next: ImportChoices = { ...choices, sessions, forks };
+  const moves = new Set(choices.moves);
+  moves.delete(candidate.id);
+  const next: ImportChoices = { ...choices, sessions, forks, moves };
   const selected = new Set(next.selected);
   // The new session may be running (can't stay ticked) or free (stays as the user left it).
   if (!isSelectable(candidate, next)) selected.delete(candidate.id);
@@ -302,9 +319,38 @@ export function forkInstead(
   if (!canOfferFork(candidate, choices)) return choices;
   const forks = new Set(choices.forks);
   forks.add(candidate.id);
+  const moves = new Set(choices.moves);
+  moves.delete(candidate.id);
   const selected = new Set(choices.selected);
   selected.add(candidate.id);
-  return { ...choices, forks, selected };
+  return { ...choices, forks, moves, selected };
+}
+
+/** "Move here", after the user confirmed: tick the row; core closes the pane when Import runs. */
+export function moveHere(
+  choices: ImportChoices,
+  candidate: ImportCandidate,
+): ImportChoices {
+  if (!canOfferMove(candidate, choices)) return choices;
+  const moves = new Set(choices.moves);
+  moves.add(candidate.id);
+  const forks = new Set(choices.forks);
+  forks.delete(candidate.id);
+  const selected = new Set(choices.selected);
+  selected.add(candidate.id);
+  return { ...choices, moves, forks, selected };
+}
+
+/** Back out of "Move here": a plain running row again. */
+export function cancelMove(
+  choices: ImportChoices,
+  candidate: ImportCandidate,
+): ImportChoices {
+  const moves = new Set(choices.moves);
+  moves.delete(candidate.id);
+  const selected = new Set(choices.selected);
+  selected.delete(candidate.id);
+  return { ...choices, moves, selected };
 }
 
 /** Back out of "Fork instead": the row is a plain running row again. */
@@ -366,6 +412,7 @@ export function buildSelections(
       sessionId: pickedSession(candidate, choices).sessionId,
       title: title || candidate.title,
       ...(choices.forks.has(candidate.id) ? { fork: true } : {}),
+      ...(choices.moves.has(candidate.id) ? { moveHere: true } : {}),
     };
   });
 }
@@ -377,4 +424,19 @@ export function sourceFootnote(
   const broken = sources.filter((source) => source.error);
   if (broken.length === 0) return undefined;
   return broken.map((source) => `${source.label}: ${source.error}`).join(" · ");
+}
+
+/** The Move here confirmation (docs/import.md R3): core's sentence names the pane. */
+export function moveHereQuestion(session: ImportCandidateSession): {
+  title: string;
+  message: string;
+  lines: string[];
+  confirmLabel: string;
+} {
+  return {
+    title: "Move this conversation here?",
+    message: session.moveHere?.confirm ?? "",
+    lines: ["The conversation is kept and continues in Harbormaster."],
+    confirmLabel: "Move here",
+  };
 }

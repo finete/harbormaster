@@ -51,6 +51,9 @@ import type {
   RepositoryInfo,
   ResolveInboxItemOptions,
   ResolveInboxItemResult,
+  ResumableSessionListing,
+  ResumeSessionInput,
+  ResumeSessionResult,
   ReviewSupport,
   SetDefaultAgentInput,
   SettingsPatch,
@@ -148,6 +151,10 @@ export type {
   RepositoryCheckout,
   RepositoryInfo,
   ResolveInboxItemResult,
+  ResumableSession,
+  ResumableSessionListing,
+  ResumeSessionInput,
+  ResumeSessionResult,
   ReviewSupport,
   ReviewSupportHarness,
   ReviewSupportPiece,
@@ -541,6 +548,12 @@ export interface HarbormasterApi {
     ): Promise<ImportCandidateListing>;
     /** Import the ticked rows as tasks. See `CoreCommands.importItems`. */
     importItems(input: ImportItemsInput): Promise<ImportItemsResult>;
+    /** Resume… (docs/import.md R4): every recent conversation. See `CoreCommands.listResumableSessions`. */
+    listResumableSessions(
+      input?: ListImportCandidatesInput,
+    ): Promise<ResumableSessionListing>;
+    /** Resume… picked one: create or find its task. See `CoreCommands.resumeSession`. */
+    resumeSession(input: ResumeSessionInput): Promise<ResumeSessionResult>;
     /** Undo one import batch. See `CoreCommands.undoImport`. */
     undoImport(batchId: string): Promise<UndoImportResult>;
     /** Remove an imported External worktree of a Done/archived task; same question/confirm protocol as `toDone`. See `CoreCommands.removeExternalWorktree`. */

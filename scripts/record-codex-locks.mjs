@@ -1,0 +1,192 @@
+#!/usr/bin/env node
+// Records REAL Codex thread-writer locks for the process access's tests
+// (docs/import.md R5, F16): starts `codex app-server --listen ws://…` in a
+// TEMP `CODEX_HOME` (a copy of `auth.json` only, never the user's
+// `~/.codex`), starts one thread over its WebSocket (`thread/start`, JSON-RPC)
+// so the server holds `<home>/thread-writer-locks/<threadId>.lock`, and
+// captures the raw output of the scans Harbormaster runs:
+//
+//   packages/core/tests/fixtures/import/codex-locks/<codex version>/
+//     lsof-before.txt   `lsof +d <locks dir> -Fpn` + exit status, before a thread exists
+//     lsof-held.txt     the same with the thread loaded (one `<threadId>.lock`)
+//     ps-held.txt       `ps -axo pid=,lstart=,comm=,args=` rows of the holder
+//     lsof-cwd.txt      `lsof -a -d cwd -p <holder> -Fpn`
+//     ps-alive.txt      `ps -o pid= -p <holder>,<dead pid>` + exit status (alivePids)
+//     ps-alive-none.txt `ps -o pid= -p <dead pid>` + exit status
+//     meta.json         { codex, threadId, holderPid, recordedAt }
+//
+// The temp home path is `__CODEX_HOME__`, the temp cwd `__CWD__`. It stops
+// exactly the server it started (SIGTERM) and removes the temp dir; no token
+// is spent (`thread/start` makes no model call). Run from anywhere:
+//
+//   node scripts/record-codex-locks.mjs [--codex <path>] [--out <dir>] [--keep-temp]
+
+import { spawn, spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import {
+  FIXTURES,
+  flags,
+  sleep,
+  waitFor,
+  writeFixtures,
+} from "./recording-common.mjs";
+
+const flag = flags();
+const CODEX = flag.value("--codex") ?? "codex";
+const KEEP_TEMP = flag.has("--keep-temp");
+
+const temp = realpathSync(mkdtempSync(join("/tmp", "hm-cxlock-")));
+const home = join(temp, "home");
+const cwd = join(temp, "cwd");
+mkdirSync(home, { recursive: true });
+mkdirSync(cwd, { recursive: true });
+const realHome = process.env.CODEX_HOME || join(homedir(), ".codex");
+copyFileSync(join(realHome, "auth.json"), join(home, "auth.json"));
+const env = { ...process.env, CODEX_HOME: home };
+const locksDir = join(home, "thread-writer-locks");
+
+let server;
+let failure;
+try {
+  const version = /(\d+\.\d+\.\d+\S*)/.exec(
+    spawnSync(CODEX, ["--version"], { encoding: "utf8" }).stdout,
+  )?.[1];
+  if (!version) throw new Error("cannot read `codex --version`");
+  const out = flag.value("--out") ?? join(FIXTURES, "codex-locks", version);
+
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  server = spawn(CODEX, ["app-server", "--listen", `ws://127.0.0.1:${port}`], {
+    env,
+    cwd,
+    stdio: "ignore",
+  });
+  const socket = await waitFor("the app-server to listen", async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    return new Promise((resolve) => {
+      ws.onopen = () => resolve(ws);
+      ws.onerror = () => resolve(undefined);
+    });
+  });
+  const pending = new Map();
+  socket.onmessage = (event) => {
+    const message = JSON.parse(String(event.data));
+    if (message.id !== undefined && pending.has(message.id)) {
+      pending.get(message.id)(message);
+      pending.delete(message.id);
+    }
+  };
+  let nextId = 1;
+  const request = (method, params) =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      const timer = setTimeout(
+        () => reject(new Error(`${method}: timeout`)),
+        30_000,
+      );
+      pending.set(id, (message) => {
+        clearTimeout(timer);
+        resolve(message);
+      });
+      socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    });
+
+  const scan = () => {
+    const result = spawnSync("lsof", ["+d", locksDir, "-Fpn"], {
+      encoding: "utf8",
+    });
+    return `${result.stdout}# exit ${result.status}\n`;
+  };
+  const initialized = await request("initialize", {
+    clientInfo: { name: "harbormaster-recorder", version: "0" },
+  });
+  if (initialized.error) throw new Error(JSON.stringify(initialized.error));
+  socket.send(JSON.stringify({ jsonrpc: "2.0", method: "initialized" }));
+  const before = scan();
+
+  const started = await request("thread/start", { cwd });
+  if (started.error) throw new Error(JSON.stringify(started.error));
+  const threadId = started.result?.thread?.id;
+  if (!threadId) throw new Error(`no thread id in ${JSON.stringify(started)}`);
+  await sleep(1500);
+  if (!existsSync(join(locksDir, `${threadId}.lock`))) {
+    throw new Error("the thread's lock file does not exist");
+  }
+  const held = scan();
+  const holderPid = server.pid;
+  if (!held.includes(`p${holderPid}`)) {
+    throw new Error(`the holder is not the server we started:\n${held}`);
+  }
+  const ps = spawnSync("ps", ["-axo", "pid=,lstart=,comm=,args="], {
+    encoding: "utf8",
+  })
+    .stdout.split("\n")
+    .filter((line) => new RegExp(`^\\s*${holderPid}\\s`).test(line))
+    .join("\n");
+  const cwdScan = spawnSync(
+    "lsof",
+    ["-a", "-d", "cwd", "-p", String(holderPid), "-Fpn"],
+    { encoding: "utf8" },
+  ).stdout;
+  // A pid that has certainly exited: a child that has finished.
+  const deadPid = spawnSync("true").pid;
+  const alive = spawnSync(
+    "ps",
+    ["-o", "pid=", "-p", `${holderPid},${deadPid}`],
+    {
+      encoding: "utf8",
+    },
+  );
+  const none = spawnSync("ps", ["-o", "pid=", "-p", String(deadPid)], {
+    encoding: "utf8",
+  });
+  socket.close();
+
+  const meta = {
+    codex: version,
+    threadId,
+    holderPid,
+    deadPid,
+    recordedAt: new Date().toISOString(),
+    note: "codex app-server --listen ws:// in a temp CODEX_HOME; thread/start over its WebSocket; paths rewritten to __CODEX_HOME__ / __CWD__",
+  };
+  writeFixtures(
+    out,
+    {
+      "lsof-before.txt": before,
+      "lsof-held.txt": held,
+      "ps-held.txt": ps,
+      "lsof-cwd.txt": cwdScan,
+      "ps-alive.txt": `${alive.stdout}# exit ${alive.status}\n`,
+      "ps-alive-none.txt": `${none.stdout}# exit ${none.status}\n`,
+      "meta.json": `${JSON.stringify(meta, null, 2)}\n`,
+    },
+    [
+      [home, "__CODEX_HOME__"],
+      [cwd, "__CWD__"],
+    ],
+  );
+  console.log(`recorded codex ${version} lock fixtures in ${out}`);
+} catch (error) {
+  failure = error;
+} finally {
+  if (server && server.exitCode === null) {
+    server.kill("SIGTERM");
+    await sleep(1000);
+    if (server.exitCode === null) server.kill("SIGKILL");
+  }
+  if (!KEEP_TEMP) rmSync(temp, { recursive: true, force: true });
+  else console.log(`kept ${temp}`);
+}
+if (failure) {
+  console.error(failure instanceof Error ? failure.message : failure);
+  process.exit(1);
+}

@@ -117,15 +117,17 @@ async function parseClaudeSession(
   let customTitle: string | undefined;
   let aiTitle: string | undefined;
   let userPrompts = 0;
+  let agentReplies = 0;
   let mainEntries = 0;
   let sidechainEntries = 0;
   try {
     await streamLines(path, (line) => {
       const isUser = line.includes('"type":"user"');
+      const isAssistant = line.includes('"type":"assistant"');
       const isTitle =
         line.includes('"custom-title"') || line.includes('"ai-title"');
       const needsFacts = !cwd && line.includes('"cwd"');
-      if (!isUser && !isTitle && !needsFacts) return true;
+      if (!isUser && !isAssistant && !isTitle && !needsFacts) return true;
       let entry: Record<string, unknown> & {
         isMeta?: boolean;
         isSidechain?: boolean;
@@ -158,6 +160,10 @@ async function parseClaudeSession(
         startedAt ??= isoOr(entry.timestamp);
       }
       if (entry.type === "user" && isTypedPrompt(entry)) userPrompts += 1;
+      // One entry per content block (a thinking block, a text, a tool call).
+      if (entry.type === "assistant" && entry.isSidechain !== true) {
+        agentReplies += 1;
+      }
       return true;
     });
   } catch {
@@ -178,6 +184,7 @@ async function parseClaudeSession(
     ...(startedAt ? { startedAt } : {}),
     lastActiveAt,
     userPrompts,
+    agentReplies,
     ...(title ? { title } : {}),
     ...(branch ? { branch } : {}),
   };

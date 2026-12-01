@@ -19,6 +19,7 @@ import {
   type NewTaskOutcome,
 } from "./components/NewTaskComposer";
 import { NewTaskMenu } from "./components/NewTaskMenu";
+import { ResumeDialogHost } from "./components/ResumeDialog";
 
 import { Sidebar } from "./components/Sidebar";
 import {
@@ -66,6 +67,7 @@ import {
   setAppFocus,
   startRendererDiagnostics,
 } from "./lib/renderer-diagnostics";
+import { subscribeResumed } from "./lib/resume-dialog";
 import { startReviewRejectedListener } from "./lib/review";
 import { closeReview, reviewUrlFor } from "./lib/review-close";
 import {
@@ -708,6 +710,10 @@ export function App({
     [],
   );
 
+  // Resume… picked a conversation: open and focus its task through the normal
+  // path, so the takeover-offer guard applies (docs/import.md R4).
+  useEffect(() => subscribeResumed(selectTask), [selectTask]);
+
   // A launched task (agent tool or the composer's launch mode) whose
   // background session just started: add it to the rail so it is one click
   // away, but never steal focus or the view (/docs/design-decisions.md
@@ -971,8 +977,10 @@ export function App({
           {/* "New version available" card with the brew command (see UpdateBanner). */}
           <UpdateBanner />
         </ToastHost>
-        <ConfirmHost />
         <ImportDialogHost />
+        <ResumeDialogHost />
+        {/* After the dialogs that ask questions, so a confirmation stacks above them. */}
+        <ConfirmHost />
       </div>
     </div>
   );

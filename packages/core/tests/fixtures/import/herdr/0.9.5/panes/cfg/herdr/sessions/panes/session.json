@@ -1,0 +1,195 @@
+{
+  "version": 3,
+  "workspaces": [
+    {
+      "id": "w1",
+      "custom_name": "Codex work",
+      "identity_cwd": "__ROOT__/worktrees/codex-work",
+      "public_pane_numbers": {
+        "1": 1
+      },
+      "next_public_pane_number": 2,
+      "public_tab_numbers": [1],
+      "next_public_tab_number": 2,
+      "tabs": [
+        {
+          "custom_name": null,
+          "layout": {
+            "Pane": 1
+          },
+          "panes": {
+            "1": {
+              "cwd": "__ROOT__/worktrees/codex-work",
+              "agent_name": "codex-w1-p1",
+              "managed_agent_kind": "codex",
+              "agent_session": {
+                "source": "herdr:codex",
+                "agent": "codex",
+                "kind": "id",
+                "value": "01a231c0-779d-74d0-ac82-4200c30f79d7"
+              }
+            }
+          },
+          "zoomed": false,
+          "focused": 1,
+          "root_pane": 1
+        }
+      ],
+      "active_tab": 0
+    },
+    {
+      "id": "w2",
+      "custom_name": "Claude work",
+      "identity_cwd": "__ROOT__/worktrees/claude-work",
+      "public_pane_numbers": {
+        "2": 1
+      },
+      "next_public_pane_number": 2,
+      "public_tab_numbers": [1],
+      "next_public_tab_number": 2,
+      "tabs": [
+        {
+          "custom_name": null,
+          "layout": {
+            "Pane": 2
+          },
+          "panes": {
+            "2": {
+              "cwd": "__ROOT__/worktrees/claude-work",
+              "agent_name": "claude-w2-p1",
+              "managed_agent_kind": "claude",
+              "agent_session": {
+                "source": "herdr:claude",
+                "agent": "claude",
+                "kind": "id",
+                "value": "1997e263-8506-4007-914d-d0b2692db2fd"
+              }
+            }
+          },
+          "zoomed": false,
+          "focused": 2,
+          "root_pane": 2
+        }
+      ],
+      "active_tab": 0
+    },
+    {
+      "id": "w3",
+      "custom_name": "Pi duo",
+      "identity_cwd": "__ROOT__/worktrees/pi-duo",
+      "public_pane_numbers": {
+        "4": 2,
+        "3": 1
+      },
+      "next_public_pane_number": 3,
+      "public_tab_numbers": [1],
+      "next_public_tab_number": 2,
+      "tabs": [
+        {
+          "custom_name": null,
+          "layout": {
+            "Split": {
+              "direction": "Horizontal",
+              "ratio": 0.5,
+              "first": {
+                "Pane": 3
+              },
+              "second": {
+                "Pane": 4
+              }
+            }
+          },
+          "panes": {
+            "3": {
+              "cwd": "__ROOT__/worktrees/pi-duo",
+              "agent_name": "pi-w3-p1",
+              "managed_agent_kind": "pi",
+              "agent_session": {
+                "source": "herdr:pi",
+                "agent": "pi",
+                "kind": "path",
+                "value": "__ROOT__/pi-hooks/sessions/--private-tmp-hm-panes-P7I18x-worktrees-pi-duo--/2026-12-01T13-17-23-400Z_01a231c0-b848-76b4-bf1e-343951e34ba0.jsonl"
+              }
+            },
+            "4": {
+              "cwd": "__ROOT__/worktrees/pi-duo"
+            }
+          },
+          "zoomed": false,
+          "focused": 3,
+          "root_pane": 3
+        }
+      ],
+      "active_tab": 0
+    },
+    {
+      "id": "w4",
+      "custom_name": "Pi solo",
+      "identity_cwd": "__ROOT__/worktrees/pi-solo",
+      "public_pane_numbers": {
+        "5": 1
+      },
+      "next_public_pane_number": 2,
+      "public_tab_numbers": [1],
+      "next_public_tab_number": 2,
+      "tabs": [
+        {
+          "custom_name": null,
+          "layout": {
+            "Pane": 5
+          },
+          "panes": {
+            "5": {
+              "cwd": "__ROOT__/worktrees/pi-solo",
+              "agent_name": "pi-w4-p1",
+              "managed_agent_kind": "pi",
+              "agent_session": {
+                "source": "herdr:pi",
+                "agent": "pi",
+                "kind": "path",
+                "value": "__ROOT__/pi-hooks/sessions/--private-tmp-hm-panes-P7I18x-worktrees-pi-solo--/2026-12-01T13-17-28-718Z_01a231c0-cd0d-71aa-bcdc-37260a44b9aa.jsonl"
+              }
+            }
+          },
+          "zoomed": false,
+          "focused": 5,
+          "root_pane": 5
+        }
+      ],
+      "active_tab": 0
+    },
+    {
+      "id": "w5",
+      "custom_name": "Subshell",
+      "identity_cwd": "__ROOT__/worktrees/subshell",
+      "public_pane_numbers": {
+        "6": 1
+      },
+      "next_public_pane_number": 2,
+      "public_tab_numbers": [1],
+      "next_public_tab_number": 2,
+      "tabs": [
+        {
+          "custom_name": null,
+          "layout": {
+            "Pane": 6
+          },
+          "panes": {
+            "6": {
+              "cwd": "__ROOT__/worktrees/subshell"
+            }
+          },
+          "zoomed": false,
+          "focused": 6,
+          "root_pane": 6
+        }
+      ],
+      "active_tab": 0
+    }
+  ],
+  "active": 0,
+  "selected": 0,
+  "sidebar_width": null,
+  "sidebar_section_split": null,
+  "collapsed_space_keys": []
+}
