@@ -3,6 +3,7 @@ import type { JSX } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { Task } from "../../../preload/api";
 import { reopenTaskMutation } from "../lib/task-mutations";
+import { taskPhase } from "../lib/task-stage";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 
@@ -34,7 +35,7 @@ export function ResumeEmptyState({
   }, [active]);
   // The reopen landed (the task left Done) and the workspace is waiting on
   // the new cycle's worktree before it starts the agent.
-  const starting = task.state !== "done";
+  const starting = taskPhase(task) !== "done";
   const where = task.repositoryId
     ? "a fresh branch and worktree"
     : task.folderPath

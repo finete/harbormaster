@@ -426,25 +426,24 @@ test("dragging a card into Waiting opens the Move to… picker; cancel keeps the
   );
 });
 
-test("confirming the Move to… picker (In review preselected) moves the card and shows the In review stage heading with its type tag", async () => {
+test("confirming the Move to… picker (the next stage preselected) moves the card and shows its stage heading with the type tag", async () => {
   await dragTo(cardLocator("Task Alpha"), window.getByTestId("column-waiting"));
   await expect(window.getByTestId("move-to-picker")).toBeVisible();
 
-  // In review is the suggested stage (the drop landed on it too); the
-  // type's other waiting stages are listed.
-  await expect(
-    window.getByTestId("move-to-picker-stage-in-review"),
-  ).toBeChecked();
+  // These cards are Chat tasks (no folder: a Development task needs a git
+  // branch). Waiting on reply is the suggested stage (the drop landed on it
+  // too); Backlog is listed, the current stage is not choosable, and Done
+  // has its own verbs.
   await expect(
     window.getByTestId("move-to-picker-stage-waiting-on-reply"),
+  ).toBeChecked();
+  await expect(
+    window.getByTestId("move-to-picker-stage-backlog"),
   ).toBeVisible();
   await expect(
-    window.getByTestId("move-to-picker-stage-deploying"),
-  ).toBeVisible();
-  // A repository-less task has no PR to merge: deploying doesn't apply.
-  await expect(
-    window.getByTestId("move-to-picker-stage-deploying"),
+    window.getByTestId("move-to-picker-stage-in-progress"),
   ).toBeDisabled();
+  await expect(window.getByTestId("move-to-picker-stage-done")).toHaveCount(0);
   await window.getByTestId("move-to-picker-confirm").click();
   await expect(window.getByTestId("move-to-picker")).toHaveCount(0);
 
@@ -459,13 +458,13 @@ test("confirming the Move to… picker (In review preselected) moves the card an
       .getByTestId("column-waiting-cards")
       .getByTestId("group-primary-label")
       .first(),
-  ).toHaveText("In review");
+  ).toHaveText("Waiting on reply");
   await expect(
     window
       .getByTestId("column-waiting-cards")
       .getByTestId("group-type-tag")
       .first(),
-  ).toHaveText("Dev");
+  ).toHaveText("Chat");
 });
 
 test("the workspace header keeps the verbs (Move to… · Done · Drop, no stage names) and Move to… opens the same stage picker", async () => {
@@ -498,10 +497,13 @@ test("the workspace header keeps the verbs (Move to… · Done · Drop, no stage
 
   await actions.getByTestId(`move-to-button-${taskId}`).click();
   await expect(window.getByTestId("move-to-picker")).toBeVisible();
-  // Alpha already sits in In review: the suggested stage is the next one.
+  // Alpha already sits in Waiting on reply: that stage is not a choice.
   await expect(
-    window.getByTestId("move-to-picker-stage-in-review"),
+    window.getByTestId("move-to-picker-stage-waiting-on-reply"),
   ).toBeDisabled();
+  await expect(
+    window.getByTestId("move-to-picker-stage-in-progress"),
+  ).toBeEnabled();
   await window.getByTestId("move-to-picker-cancel").click();
   await expect(window.getByTestId("move-to-picker")).toHaveCount(0);
 
@@ -574,8 +576,8 @@ test("sidebar rows group under a repository header with a state chip per task", 
   const beta = window
     .locator('[data-testid^="sidebar-task-row-"]')
     .filter({ hasText: "Task Beta" });
-  // Alpha was confirmed into Waiting / In review above; Beta never left backlog.
-  await expect(alpha.getByTestId("state-chip")).toHaveText("In review");
+  // Alpha was confirmed into Waiting / Waiting on reply above; Beta never left backlog.
+  await expect(alpha.getByTestId("state-chip")).toHaveText("Waiting on reply");
   await expect(beta.getByTestId("state-chip")).toHaveText("Backlog");
   // Every row carries a quiet repo chip; repository-less tasks read "scratch".
   await expect(alpha.getByTestId("sidebar-row-repo-chip")).toHaveText(

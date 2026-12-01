@@ -1,12 +1,14 @@
 // Board views, Move to… and Drop (docs/automations.md "UI" > Board, Task
 // actions; docs/language.md C4, C7, N8, N10, N12). One real-core launch on a
 // scratch (repository-less) state dir with one Development and one Chat
-// task: the header view switch (All tasks = phase columns with stage groups
+// task (the Development one runs in a fixture repository: it needs a git
+// branch): the header view switch (All tasks = phase columns with stage groups
 // and a type tag; a type's view = its stages as columns; the choice
 // persists), a drag onto a stage column and the Move to… picker (`r`,
 // suggested stage preselected), and Done / Drop through the Done question
 // (a dropped task shows the "Dropped" chip, a completed one does not).
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -69,6 +71,39 @@ test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
   stateDir = mkdtempSync(path.join(tmpdir(), "harbormaster-e2e-board-views-"));
+  // A Development task needs a git branch: a fixture repository with a local
+  // bare origin, found through codeRoot.
+  const codeRoot = path.join(stateDir, "Code");
+  mkdirSync(codeRoot, { recursive: true });
+  const barePath = path.join(stateDir, "bare-origin.git");
+  const checkout = path.join(codeRoot, "fixture-repo");
+  const git = (args: string[], cwd?: string): void => {
+    execFileSync("git", args, { ...(cwd ? { cwd } : {}), stdio: "ignore" });
+  };
+  git(["init", "-q", "--bare", "-b", "main", barePath]);
+  git(["init", "-q", "-b", "main", checkout]);
+  git(
+    [
+      "-c",
+      "user.name=Harbormaster E2E",
+      "-c",
+      "user.email=harbormaster-e2e@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "init",
+    ],
+    checkout,
+  );
+  git(["remote", "add", "origin", barePath], checkout);
+  git(["push", "-q", "origin", "main"], checkout);
+  writeFileSync(
+    path.join(stateDir, "config.json"),
+    JSON.stringify({ automation: false, codeRoot, branchPrefix: "" }),
+  );
   app = await electron.launch({
     args: [mainEntry],
     env: {
@@ -83,10 +118,12 @@ test.beforeAll(async () => {
   await window.waitForLoadState("domcontentloaded");
   [devId, chatId] = await window.evaluate(async () => {
     const core = window.harbormaster.core;
+    const repositories = await core.listRepositories();
     const dev = await core.createTask({
       title: "View Dev",
       initialPrompt: "",
       type: "development",
+      repositoryId: repositories[0]?.id ?? "",
     });
     const chat = await core.createTask({
       title: "View Chat",
@@ -94,6 +131,11 @@ test.beforeAll(async () => {
       type: "chat",
     });
     return [dev.id, chat.id];
+  });
+  // Wide enough for all seven of Development's stage columns, so a drag
+  // between any two never needs the row scrolled.
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setSize(2200, 900);
   });
   await window.getByTestId("board-button").click();
   await expect(window.getByTestId("board-view")).toBeVisible();
@@ -113,19 +155,13 @@ test("the view switch: All tasks shows phase columns with type-tagged stage grou
     await expect(window.getByTestId(`board-view-${key}`)).toBeVisible();
   }
 
-  // All tasks: the four phase columns, both tasks in Backlog under stage
-  // groups that carry their type's tag.
+  // All tasks: the four phase columns, both tasks in Backlog (a plain
+  // stage: grouped by repository only, no stage heading).
   for (const id of ["backlog", "in-progress", "waiting", "done"]) {
     await expect(column(id)).toBeVisible();
   }
   await expect(cards("backlog")).toContainText("View Dev");
   await expect(cards("backlog")).toContainText("View Chat");
-  await expect(
-    cards("backlog").getByTestId("group-type-tag").filter({ hasText: "Dev" }),
-  ).toHaveCount(1);
-  await expect(
-    cards("backlog").getByTestId("group-type-tag").filter({ hasText: "Chat" }),
-  ).toHaveCount(1);
 
   // Chat: its own stages as columns, only its own task.
   await viewSwitchTo("type:chat");
@@ -177,23 +213,25 @@ test("a drop on a stage column starts the task, and r opens Move to… with the 
   await expect(cards("approved")).toContainText("View Dev");
   await expect.poll(async () => (await taskOf(devId))?.stage).toBe("approved");
 
-  // A drag from one stage column to another is the same move.
+  // All tasks: the card sits in the Waiting phase column under a stage
+  // heading with its type tag.
+  await viewSwitchTo("all");
+  await expect(cards("waiting")).toContainText("View Dev");
+  await expect(
+    cards("waiting").getByTestId("group-type-tag").first(),
+  ).toHaveText("Dev");
+  await expect(
+    cards("waiting").getByTestId("group-primary-label").first(),
+  ).toHaveText("Approved");
+
+  // Back in Development's view, a drag from one stage column to another is
+  // the same move.
+  await viewSwitchTo("type:development");
   await dragTo(window, card(devId), column("in-progress"));
   await expect(cards("in-progress")).toContainText("View Dev");
   await expect
     .poll(async () => (await taskOf(devId))?.phase)
     .toBe("in-progress");
-
-  // All tasks: the card sits in the In progress phase column under its
-  // type-tagged stage heading.
-  await viewSwitchTo("all");
-  await expect(cards("in-progress")).toContainText("View Dev");
-  await expect(
-    cards("in-progress").getByTestId("group-type-tag").first(),
-  ).toHaveText("Dev");
-  await expect(
-    cards("in-progress").getByTestId("group-primary-label").first(),
-  ).toHaveText("In progress");
 });
 
 test("Done and Drop both ask the Done question; only a dropped task shows the Dropped chip", async () => {

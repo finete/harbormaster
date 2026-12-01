@@ -258,7 +258,10 @@ test('"x" moves the selected card to Done', async () => {
   );
 });
 
-test('"r" opens the Move to… picker with the next stage preselected; Enter (the fast path) moves the card to Waiting / In review', async () => {
+// The board's scratch cards are Chat tasks (no folder: a Development task
+// needs a git branch), so their next stage after In progress is Waiting on
+// reply, which takes an optional Slack permalink.
+test('"r" opens the Move to… picker with the next stage preselected; its permalink field is stored, and Enter (the fast path) moves the card to Waiting / Waiting on reply', async () => {
   // Keyboard Alpha sits at the top of the backlog column: s starts it.
   for (let i = 0; i < 4; i++) await window.keyboard.press("ArrowLeft");
   for (let i = 0; i < 3; i++) await window.keyboard.press("ArrowUp");
@@ -278,14 +281,17 @@ test('"r" opens the Move to… picker with the next stage preselected; Enter (th
   const picker = window.getByTestId("move-to-picker");
   await expect(picker).toBeVisible();
   await expect(
-    window.getByTestId("move-to-picker-stage-in-review"),
+    window.getByTestId("move-to-picker-stage-waiting-on-reply"),
   ).toBeChecked();
   // Single keys are dead while the picker is open (no stray Done).
   await window.keyboard.press("x");
   await expect(window.getByTestId("column-done-cards")).not.toContainText(
     "Keyboard Alpha",
   );
-  await window.keyboard.press("Enter");
+  const permalink = window.getByTestId("move-to-picker-field-permalink");
+  await expect(permalink).toBeVisible();
+  await permalink.fill("https://acme.slack.com/archives/C1/p2");
+  await permalink.press("Enter");
   await expect(picker).toHaveCount(0);
   await expect(window.getByTestId("column-waiting-cards")).toContainText(
     "Keyboard Alpha",
@@ -295,32 +301,13 @@ test('"r" opens the Move to… picker with the next stage preselected; Enter (th
       .getByTestId("column-waiting-cards")
       .getByTestId("group-primary-label")
       .first(),
-  ).toHaveText("In review");
-});
-
-test("the Move to… picker's Waiting on reply stage shows its permalink field and stores it", async () => {
-  // Keyboard Alpha is still selected (now in Waiting / In review).
-  await expect(cardLocator("Keyboard Alpha")).toHaveAttribute(
-    "data-selected",
-    "true",
-  );
-  await window.keyboard.press("r");
-  await expect(window.getByTestId("move-to-picker")).toBeVisible();
-  await expect(
-    window.getByTestId("move-to-picker-field-permalink"),
-  ).toHaveCount(0);
-  await window.getByTestId("move-to-picker-stage-waiting-on-reply").check();
-  const permalink = window.getByTestId("move-to-picker-field-permalink");
-  await expect(permalink).toBeVisible();
-  await permalink.fill("https://acme.slack.com/archives/C1/p2");
-  await permalink.press("Enter");
-  await expect(window.getByTestId("move-to-picker")).toHaveCount(0);
+  ).toHaveText("Waiting on reply");
   await expect(
     window
       .getByTestId("column-waiting-cards")
-      .getByTestId("group-primary-label")
+      .getByTestId("group-type-tag")
       .first(),
-  ).toHaveText("Waiting on reply");
+  ).toHaveText("Chat");
   const id = (
     await cardLocator("Keyboard Alpha").getAttribute("data-testid")
   )?.replace("card-", "");
