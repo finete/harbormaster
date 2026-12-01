@@ -248,7 +248,9 @@ describe("buildDiagnosticsZip", () => {
           {
             id: "t1",
             kind: "standalone",
-            state: "working",
+            type: "development",
+            stage: "in-progress",
+            phase: "in-progress",
             title: "Fix it",
             hasPr: false,
           },
@@ -275,7 +277,9 @@ describe("buildDiagnosticsZip", () => {
       {
         id: "t1",
         kind: "standalone",
-        state: "working",
+        type: "development",
+        stage: "in-progress",
+        phase: "in-progress",
         title: "Fix it",
         hasPr: false,
       },
@@ -289,8 +293,9 @@ describe("buildDiagnosticsZip", () => {
 function fakeTask(overrides: Record<string, unknown> = {}): BoardColumn[] {
   return [
     {
-      state: "working",
-      title: "Working",
+      id: "in-progress",
+      phase: "in-progress",
+      title: "In progress",
       groups: [
         {
           id: "g1",
@@ -298,7 +303,9 @@ function fakeTask(overrides: Record<string, unknown> = {}): BoardColumn[] {
             {
               id: "t1",
               kind: "standalone",
-              state: "working",
+              type: "development",
+              stage: "in-progress",
+              phase: "in-progress",
               title: "Fix the bug",
               initialPrompt: "do not leak this prompt text",
               createdAt: "2024-01-01T00:00:00.000Z",
@@ -344,7 +351,9 @@ describe("buildTasksSummary", () => {
       {
         id: "t1",
         kind: "standalone",
-        state: "working",
+        type: "development",
+        stage: "in-progress",
+        phase: "in-progress",
         title: "Fix the bug",
         hasPr: true,
         harness: "pi",
@@ -650,7 +659,9 @@ describe("buildDiagnosticsZip manifest, limits and home replacement", () => {
       {
         id: "t1",
         kind: "standalone",
-        state: "working",
+        type: "development",
+        stage: "in-progress",
+        phase: "in-progress",
         title: "x",
         hasPr: false,
         binding: { worktreePath: `${home}/w/t1`, hasSessionPath: true },
@@ -965,7 +976,9 @@ describe("buildDiagnosticsState", () => {
     const [entry] = state.tasks ?? [];
     expect(entry?.task).toMatchObject({
       id: "t1",
-      state: "working",
+      type: "development",
+      stage: "in-progress",
+      phase: "in-progress",
       hasInitialPrompt: true,
       createdAt: "2024-01-01T00:00:00.000Z",
       launch: { status: "started" },

@@ -1288,11 +1288,7 @@ function registerCoreIpc(): void {
       ]);
       // Archiving a task already Done only flags it: its Done cleanup ran
       // (or keeps retrying) on its own, so nothing in its worktree ends here.
-      if (
-        verb === "archiveTask" &&
-        task &&
-        (task.phase ?? task.state) === "done"
-      ) {
+      if (verb === "archiveTask" && task && task.phase === "done") {
         return core.commands.archiveTask(taskId, {
           protectedPaths: activeSessionCwds(),
           force,
@@ -1308,7 +1304,7 @@ function registerCoreIpc(): void {
       let notStopped: string[] = [];
       if (stopDescendants) {
         const active = (await core.commands.listDescendants(taskId)).filter(
-          (descendant) => (descendant.phase ?? descendant.state) !== "done",
+          (descendant) => descendant.phase !== "done",
         );
         const result = await stopTaskAgents(
           active.map((descendant) => descendant.id),
@@ -1880,7 +1876,7 @@ async function pollPresenceTick(): Promise<number> {
   }
   const columns = await core.commands.listBoard();
   const tasks = columns
-    .filter((column) => (column.phase ?? column.state) !== "done")
+    .filter((column) => column.phase !== "done")
     .flatMap((column) => column.groups.flatMap((group) => group.tasks));
   const entries = await Promise.all(
     tasks.map(async (task) => {

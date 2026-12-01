@@ -41,7 +41,7 @@ function columnName(state: string, awaitingKind?: string): string {
 function fromName(from: NonNullable<AuditActionEntry["from"]>): string {
   const stage = (from as { stage?: unknown }).stage;
   if (typeof stage === "string" && stage) return columnName(stage);
-  return columnName(from.state, from.awaitingKind);
+  return columnName(from.state ?? from.phase ?? "", from.awaitingKind);
 }
 
 function moveTarget(entry: AuditActionEntry): string {

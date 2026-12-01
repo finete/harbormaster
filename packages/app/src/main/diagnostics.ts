@@ -502,7 +502,12 @@ export function diagnosticsTask(task: Task): Record<string, unknown> {
   return compact({
     id: task.id,
     kind: task.kind,
-    state: task.state,
+    type: task.type,
+    stage: task.stage,
+    phase: task.phase,
+    stageInputs: task.stageInputs ? Object.keys(task.stageInputs) : undefined,
+    environment: task.environment,
+    outcome: task.outcome,
     title: task.title,
     hasInitialPrompt: Boolean(task.initialPrompt),
     initialPromptDeliveredAt: task.initialPromptDeliveredAt,
@@ -517,7 +522,6 @@ export function diagnosticsTask(task: Task): Record<string, unknown> {
     targetBranch: task.targetBranch,
     pr: task.pr,
     issueRef: task.issueRef,
-    awaiting: task.awaiting,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     stateChangedAt: task.stateChangedAt,
@@ -690,7 +694,10 @@ export interface TaskSummaryBinding {
 export interface TaskSummaryEntry {
   id: string;
   kind: string;
-  state: string;
+  /** The task's type, stage and phase (docs/language.md). */
+  type: string;
+  stage: string;
+  phase: string;
   /** Titles are fine in a diagnostics bundle — only prompts/message bodies are excluded. */
   title: string;
   harness?: string;
@@ -725,7 +732,9 @@ export async function buildTasksSummary(
       const entry: TaskSummaryEntry = {
         id: task.id,
         kind: task.kind,
-        state: task.state,
+        type: task.type,
+        stage: task.stage,
+        phase: task.phase,
         title: task.title,
         hasPr: Boolean(task.pr),
         ...(task.harness ? { harness: task.harness } : {}),
