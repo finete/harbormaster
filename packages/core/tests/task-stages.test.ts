@@ -920,6 +920,7 @@ describe.skipIf(!gitAvailable)(
         phase: "waiting",
         stage: "waiting-on-author",
       });
+      await f.core.commands.moveTask(parked.id, "in-progress");
       const back = await f.core.commands.moveTask(parked.id, "backlog");
       expect(back).toMatchObject({ phase: "backlog", stage: "backlog" });
     });
