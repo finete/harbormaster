@@ -1527,10 +1527,133 @@ describe("harbormaster import", () => {
     }
   });
 
+  it("maps --move-here onto import_apply's moveHere", async () => {
+    const calls: unknown[] = [];
+    const fakeDir = await mkdtemp(join(tmpdir(), "hm-cli-move-"));
+    const fakeServer = await startToolSocketServer({
+      socketPath: resolveSocketPath(fakeDir),
+      commands: {
+        listImportCandidates: async () => ({
+          groups: [],
+          sources: [],
+          scannedAt: "2026-11-25T00:00:00.000Z",
+        }),
+        importItems: async (input: unknown) => {
+          calls.push(input);
+          return { imported: [], skipped: [], leftOut: {} };
+        },
+      } as never,
+    });
+    try {
+      const out = io({ HARBORMASTER_STATE_DIR: fakeDir });
+      await main(["import", "apply", "x1", "--move-here", "x1"], out);
+      expect(calls.at(-1)).toEqual({
+        items: [
+          { candidateId: "x1", sessionId: "", title: "x1", moveHere: true },
+        ],
+      });
+      const bad = io({ HARBORMASTER_STATE_DIR: fakeDir });
+      expect(await main(["import", "apply", "x1", "--move-here"], bad)).toBe(
+        64,
+      );
+    } finally {
+      await fakeServer.close();
+      await rm(fakeDir, { recursive: true, force: true });
+    }
+  });
+
   it("is in --help and exposed by the MCP server", async () => {
     const out = io();
     await main(["--help"], out);
+    expect(out.out()).toContain("resume <sessionId>");
     expect(out.out()).toContain("import apply <candidateId>...");
     expect(out.out()).toContain("import_apply");
+  });
+});
+
+describe("harbormaster resume", () => {
+  it("maps list [query] and <sessionId> with their flags onto resume_list / resume_session", async () => {
+    const calls: { name: string; args: unknown }[] = [];
+    const fakeDir = await mkdtemp(join(tmpdir(), "hm-cli-resume-"));
+    const rowOf = {
+      sessionId: "s1",
+      candidateId: "c1",
+      displayTitle: "Billing chat",
+      harness: "pi",
+      groupLabel: "billing",
+      folderPath: "/code/billing",
+      lastActiveAt: "2026-11-25T00:00:00.000Z",
+      taskType: "chat",
+    };
+    const fakeServer = await startToolSocketServer({
+      socketPath: resolveSocketPath(fakeDir),
+      commands: {
+        listResumableSessions: async (input: unknown) => {
+          calls.push({ name: "list", args: input });
+          return {
+            sessions: [
+              rowOf,
+              {
+                ...rowOf,
+                sessionId: "s2",
+                displayTitle: "Other",
+                harness: "codex",
+                groupLabel: "x",
+                folderPath: "/x",
+              },
+            ],
+            sources: [],
+            scannedAt: "2026-11-25T00:00:00.000Z",
+          };
+        },
+        resumeSession: async (input: unknown) => {
+          calls.push({ name: "resume", args: input });
+          return { status: "created", taskId: "t1" };
+        },
+      } as never,
+    });
+    const run = (...argv: string[]) => {
+      const out = io({ HARBORMASTER_STATE_DIR: fakeDir });
+      return main(argv, out).then((code) => ({
+        code,
+        out: out.out(),
+        err: out.err(),
+      }));
+    };
+    try {
+      const listed = await run("resume", "list", "BILLING", "--older");
+      expect(calls.at(-1)).toEqual({
+        name: "list",
+        args: { includeOlder: true },
+      });
+      expect(listed.out).toContain("Billing chat");
+      expect(listed.out).not.toContain("Other");
+      expect(
+        JSON.parse((await run("resume", "list", "--json")).out).sessions,
+      ).toHaveLength(2);
+
+      const resumed = await run("resume", "s1", "--fork");
+      expect(calls.at(-1)).toEqual({
+        name: "resume",
+        args: { candidateId: "c1", sessionId: "s1", fork: true },
+      });
+      expect(resumed.out).toContain("Open the task in Harbormaster");
+      await run("resume", "s1", "--move-here");
+      expect(calls.at(-1)).toEqual({
+        name: "resume",
+        args: { candidateId: "c1", sessionId: "s1", moveHere: true },
+      });
+
+      expect((await run("resume")).code).toBe(64);
+      expect((await run("resume", "s1", "--fork", "--move-here")).code).toBe(
+        64,
+      );
+      expect((await run("resume", "list", "--bogus")).err).toContain(
+        "unknown flag --bogus",
+      );
+    } finally {
+      await fakeServer.close();
+      await rm(fakeDir, { recursive: true, force: true });
+    }
   });
 });

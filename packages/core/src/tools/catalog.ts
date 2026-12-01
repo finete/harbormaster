@@ -20,6 +20,8 @@ import {
 import {
   formatImportListText,
   formatImportResultText,
+  formatResumeListText,
+  formatResumeResultText,
   formatUndoImportText,
 } from "./import-format.js";
 import {
@@ -700,7 +702,7 @@ const importList: ToolDefinition = {
 const importApply: ToolDefinition = {
   name: "import_apply",
   title: "Harbormaster import: import existing work as tasks",
-  description: `Import items from import_list as tasks (one folder + its sessions = one task; nothing is launched, the session resumes when the user opens the task). ${IMPORT_WARNING} Pass candidateIds (the ids import_list shows) and/or preselected=true (every pre-ticked item). Optional: titles and sessions map a candidateId to a title / the session id to bind (default: the most recent); forks lists candidateIds to import as a fork of their session (for one running elsewhere; not every agent can fork). The result names a batch id for import_undo.`,
+  description: `Import items from import_list as tasks (one folder + its sessions = one task; nothing is launched, the session resumes when the user opens the task). ${IMPORT_WARNING} Pass candidateIds (the ids import_list shows) and/or preselected=true (every pre-ticked item). Optional: titles and sessions map a candidateId to a title / the session id to bind (default: the most recent); forks lists candidateIds to import as a fork of their session (for one running elsewhere; not every agent can fork); moveHere lists candidateIds whose session is open in an idle herdr pane: it CLOSES that herdr pane (the user's own terminal pane) and then imports the session, so only pass it when the user asked to move that session. A checkout or plain folder lists one item per session. The result names a batch id for import_undo.`,
   inputSchema: {
     type: "object",
     properties: {
@@ -728,6 +730,12 @@ const importApply: ToolDefinition = {
         items: { type: "string" },
         description: "candidateIds to import as a fork of their session.",
       },
+      moveHere: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "candidateIds to Move here: closes the herdr pane that holds the session (only offered for an idle agent), waits until it let go, then imports the session itself. Never with forks.",
+      },
       includeOlder: {
         type: "boolean",
         description: "Resolve ids among items older than 30 days too.",
@@ -741,6 +749,7 @@ const importApply: ToolDefinition = {
     const titles = readStringMap(args, "titles");
     const sessions = readStringMap(args, "sessions");
     const forks = new Set(readStringArray(args, "forks") ?? []);
+    const moves = new Set(readStringArray(args, "moveHere") ?? []);
     const listing = await commands.listImportCandidates(
       includeOlder ? { includeOlder: true } : {},
     );
@@ -759,6 +768,7 @@ const importApply: ToolDefinition = {
         sessionId: sessions[id] ?? candidate?.defaultSessionId ?? "",
         title: titles[id]?.trim() || candidate?.title || id,
         ...(forks.has(id) ? { fork: true } : {}),
+        ...(moves.has(id) ? { moveHere: true } : {}),
       };
     });
     const result = await commands.importItems({
@@ -766,6 +776,115 @@ const importApply: ToolDefinition = {
       ...(includeOlder ? { includeOlder: true } : {}),
     });
     return { text: formatImportResultText(result), details: result };
+  },
+};
+
+const RESUME_WARNING =
+  "This puts one of the USER's existing conversations (Claude Code, Codex, Pi, Cursor, herdr) on the board as a task bound to resume that session. Only run it when the user asked you to resume a conversation.";
+
+const resumeList: ToolDefinition = {
+  name: "resume_list",
+  title: "Harbormaster resume: list recent conversations",
+  description: `List the user's recent agent conversations, one row per session, newest first (title, folder, agent, age, whether it is running elsewhere or already a task). Read-only. ${RESUME_WARNING} Optional query filters title, folder and agent (case-insensitive); includeOlder lists conversations older than 30 days too.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: {
+        type: "string",
+        description:
+          "Only rows whose title, folder or agent contains this text.",
+      },
+      includeOlder: {
+        type: "boolean",
+        description:
+          "Also list conversations last active more than 30 days ago.",
+      },
+    },
+    additionalProperties: false,
+  },
+  async handler(args, { commands }) {
+    const query = readString(args, "query");
+    const includeOlder = readBoolean(args, "includeOlder") === true;
+    const listing = await commands.listResumableSessions(
+      includeOlder ? { includeOlder: true } : {},
+    );
+    const needle = query?.trim().toLowerCase();
+    const sessions = needle
+      ? listing.sessions.filter((row) =>
+          [
+            row.displayTitle,
+            row.title,
+            row.folderPath,
+            row.groupLabel,
+            row.harness,
+          ]
+            .filter(Boolean)
+            .some((text) => (text as string).toLowerCase().includes(needle)),
+        )
+      : listing.sessions;
+    const filtered = { ...listing, sessions };
+    return {
+      text: formatResumeListText(filtered, { filtered: !!needle }),
+      details: filtered,
+    };
+  },
+};
+
+const resumeSession: ToolDefinition = {
+  name: "resume_session",
+  title: "Harbormaster resume: resume a conversation as a task",
+  description: `Create the task for one conversation from resume_list (a linked worktree becomes a Development task, a checkout or plain folder a Chat) bound to resume that exact session, or return the task that already has it. Nothing is launched: tell the user to open the task in Harbormaster to continue. ${RESUME_WARNING} Pass sessionId and optionally candidateId (from resume_list; looked up from the session id when omitted). fork resumes a copy instead (for a session running elsewhere; not every agent can fork). moveHere CLOSES the herdr pane that holds the session (only offered when its agent is idle), waits until it let go, then resumes it; never pass it unless the user asked for that. fork and moveHere cannot be combined.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      sessionId: {
+        type: "string",
+        description: "The session id from resume_list.",
+      },
+      candidateId: {
+        type: "string",
+        description: "The candidate id from resume_list (optional).",
+      },
+      fork: { type: "boolean", description: "Resume a fork of the session." },
+      moveHere: {
+        type: "boolean",
+        description: "Close the herdr pane that holds the session first.",
+      },
+      includeOlder: {
+        type: "boolean",
+        description:
+          "Resolve the session among conversations older than 30 days too.",
+      },
+    },
+    required: ["sessionId"],
+    additionalProperties: false,
+  },
+  async handler(args, { commands }) {
+    const sessionId = readString(args, "sessionId", true);
+    const includeOlder = readBoolean(args, "includeOlder") === true;
+    let candidateId = readString(args, "candidateId");
+    if (!candidateId) {
+      const listing = await commands.listResumableSessions(
+        includeOlder ? { includeOlder: true } : {},
+      );
+      const matches = listing.sessions.filter(
+        (row) => row.sessionId === sessionId,
+      );
+      if (matches.length === 0) {
+        throw new Error(
+          `No conversation with session id ${sessionId}: run resume_list`,
+        );
+      }
+      candidateId = (matches[0] as { candidateId: string }).candidateId;
+    }
+    const result = await commands.resumeSession({
+      candidateId,
+      sessionId,
+      ...(readBoolean(args, "fork") === true ? { fork: true } : {}),
+      ...(readBoolean(args, "moveHere") === true ? { moveHere: true } : {}),
+      ...(includeOlder ? { includeOlder: true } : {}),
+    });
+    return { text: formatResumeResultText(result), details: result };
   },
 };
 
@@ -804,6 +923,8 @@ export const TOOL_CATALOG: readonly ToolDefinition[] = [
   importList,
   importApply,
   importUndo,
+  resumeList,
+  resumeSession,
 ];
 
 export function findTool(name: string): ToolDefinition | undefined {

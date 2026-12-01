@@ -44,6 +44,7 @@ import type { CoreEvents } from "./contracts/events.js";
 import type { PullRequestAccess, VersionAccess } from "./contracts/github.js";
 import type { HarnessAdapter } from "./contracts/harness.js";
 import type {
+  ImportPaneControl,
   ImportProcessAccess,
   ImportSourceReader,
 } from "./contracts/import.js";
@@ -131,6 +132,8 @@ export interface CoreOptions {
     readers?: ImportSourceReader[];
     extraReaders?: ImportSourceReader[];
     processes?: ImportProcessAccess;
+    /** Move here's herdr pane control (docs/import.md R3); defaults to the built-in herdr reader. e2e plugs a fake. */
+    paneControl?: ImportPaneControl;
   };
 }
 
@@ -140,6 +143,15 @@ export interface Core {
   events: CoreEvents;
   /** Shutdown: stop core's own watchers (config.json). Idempotent. */
   close(): void;
+}
+
+/** The herdr reader doubles as the pane control once its access class implements it (docs/import.md R3). */
+function isPaneControl(value: unknown): value is ImportPaneControl {
+  const candidate = value as Partial<ImportPaneControl>;
+  return (
+    typeof candidate.inspectPane === "function" &&
+    typeof candidate.closePane === "function"
+  );
 }
 
 export function createCore(options: CoreOptions = {}): Core {
@@ -188,14 +200,20 @@ export function createCore(options: CoreOptions = {}): Core {
 
   const importHome = options.import?.home;
   const homeOption = importHome ? { home: importHome } : {};
+  const herdrReader = new ImportHerdrAccess(homeOption);
   const importReaders = options.import?.readers ?? [
     new PiSessionsReader(homeOption),
     new ClaudeSessionsReader(homeOption),
     new CodexSessionsReader(homeOption),
     new CursorChatsReader(homeOption),
-    new ImportHerdrAccess(homeOption),
+    herdrReader,
     ...(options.import?.extraReaders ?? []),
   ];
+  const paneControl =
+    options.import?.paneControl ??
+    (options.import?.readers || !isPaneControl(herdrReader)
+      ? undefined
+      : herdrReader);
 
   const commands = new CoreManager({
     tasks: taskState,
@@ -241,6 +259,7 @@ export function createCore(options: CoreOptions = {}): Core {
     importReaders,
     importProcesses:
       options.import?.processes ?? new AgentProcessAccess(homeOption),
+    ...(paneControl ? { importPaneControl: paneControl } : {}),
     importHome: importHome ?? homedir(),
     worktreesRoot: paths.worktreesDir,
     ...(options.openUrlHandler
