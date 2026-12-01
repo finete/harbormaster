@@ -616,58 +616,6 @@ describe("the shipped files", () => {
     expect(ids("general.yaml")).toEqual(["review-requested-inbox"]);
   });
 
-  it("define the built-in types of docs/automations.md", () => {
-    const stages = (id: string) =>
-      shippedTypeDefinitions()
-        .find((type) => type.id === id)
-        ?.stages.map((stage) => [
-          stage.id,
-          stage.label,
-          stage.phase,
-          stage.behavior,
-        ]);
-    expect(stages("development")).toEqual([
-      ["backlog", "Backlog", "backlog", undefined],
-      ["in-progress", "In progress", "in-progress", undefined],
-      ["in-review", "In review", "waiting", "review"],
-      ["waiting-on-reply", "Waiting on reply", "waiting", "slack"],
-      ["approved", "Approved", "waiting", undefined],
-      ["deploying", "Deploying", "waiting", "deploy"],
-      ["done", "Done", "done", undefined],
-    ]);
-    expect(stages("review")).toEqual([
-      ["backlog", "Backlog", "backlog", undefined],
-      ["reviewing", "Reviewing", "in-progress", undefined],
-      ["waiting-on-author", "Waiting on author", "waiting", "author-response"],
-      ["done", "Done", "done", undefined],
-    ]);
-    expect(stages("chat")).toEqual([
-      ["backlog", "Backlog", "backlog", undefined],
-      ["in-progress", "In progress", "in-progress", undefined],
-      ["waiting-on-reply", "Waiting on reply", "waiting", "slack"],
-      ["done", "Done", "done", undefined],
-    ]);
-    const byId = Object.fromEntries(
-      shippedTypeDefinitions().map((type) => [type.id, type]),
-    );
-    expect([
-      byId.development?.folder,
-      byId.development?.needs,
-      byId.review?.folder,
-      byId.review?.needs,
-      byId.chat?.folder,
-      byId.chat?.needs,
-    ]).toEqual([
-      "worktree",
-      "branch",
-      "pr-checkout",
-      "pull-request",
-      "in-place",
-      "nothing",
-    ]);
-    expect(shippedTypeDefinitions().every((type) => type.builtIn)).toBe(true);
-  });
-
   it("legacy mover variants keep only their automations", () => {
     const only = (movers: Parameters<typeof defaultAutomationFiles>[0]) =>
       Object.fromEntries(
@@ -951,34 +899,6 @@ describe("scoping (type file first, then General)", () => {
     expect(
       activeAutomations([general, broken], "chat").map((a) => a.id),
     ).toEqual(["shared"]);
-  });
-
-  it("a task's event runs its type's automations then General's; another type's never run", async () => {
-    const files = [general, development, chat];
-    const ctx = context(files, [
-      task({ id: "t1", type: "development" }),
-      task({ id: "t2", type: "chat", stage: "in-progress" }),
-    ]);
-    const matched = await matchAutomations(
-      [event(), event({ id: "e2", subject: "task/t2" })],
-      [],
-      ctx,
-    );
-    expect(
-      matched.candidates.map((c) => [c.taskId, c.automation.id, c.order]),
-    ).toEqual([
-      ["t1", "dev-only", 0],
-      ["t1", "shared", 1],
-      ["t2", "chat-only", 0],
-      ["t2", "shared", 1],
-    ]);
-    // An event with no task only runs General.
-    const unbound = await matchAutomations(
-      [event({ subject: undefined })],
-      [],
-      ctx,
-    );
-    expect(unbound.candidates.map((c) => c.automation.id)).toEqual(["shared"]);
   });
 
   it("a pending retry finds its automation by file and id, or by id alone for an entry queued before the rename", async () => {

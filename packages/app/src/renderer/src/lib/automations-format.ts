@@ -24,17 +24,13 @@ import type {
   TaskTypeNeed,
 } from "../../../preload/api";
 import { folderWhere } from "./new-task-draft";
+import { TASK_PHASE_TITLES } from "./task-stage";
 import { relativeTime } from "./time-format";
 
 // --- Phases, stage flow, tiles -------------------------------------------
 
-/** Phase titles (mirrors core's `TASK_PHASE_TITLES`; not imported: the renderer takes only types from core). */
-export const PHASE_TITLES: Readonly<Record<TaskPhase, string>> = {
-  backlog: "Backlog",
-  "in-progress": "In progress",
-  waiting: "Waiting",
-  done: "Done",
-};
+/** Phase titles (core's `TASK_PHASE_TITLES`). */
+export const PHASE_TITLES = TASK_PHASE_TITLES;
 
 /** Tailwind classes of a stage chip per phase (status-* tokens only). */
 export const PHASE_CHIP_CLASS: Readonly<Record<TaskPhase, string>> = {

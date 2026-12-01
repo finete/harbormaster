@@ -7,6 +7,19 @@
 // them); the legacy `state` is dual-written beside them for older builds.
 // Reading through `taskPhase` keeps a task that only has `state` (an older
 // snapshot, a test fixture) working instead of falling off the board.
+// The phase / type / stage rules themselves are core's pure engines,
+// imported here (as task-tree.ts is) rather than copied.
+import {
+  TASK_PHASE_TITLES,
+  TASK_PHASES,
+} from "@harbormaster/core/dist/contracts/stages.js";
+import {
+  findStage,
+  findTaskType,
+  firstStageOfPhase as firstStageOfPhaseIn,
+  stageLabelIn,
+} from "@harbormaster/core/dist/engines/task-types.js";
+import { phaseOfLegacyState } from "@harbormaster/core/dist/utilities/legacy-task-state.js";
 import type {
   BoardColumn,
   StageDefinition,
@@ -15,21 +28,7 @@ import type {
   TaskTypeDefinition,
 } from "../../../preload/api";
 
-/** Phases in board order (the All tasks columns). Mirrors core's `TASK_PHASES` (the renderer imports core types only). */
-export const TASK_PHASES: readonly TaskPhase[] = [
-  "backlog",
-  "in-progress",
-  "waiting",
-  "done",
-];
-
-/** Display titles of the phases (All tasks columns). Mirrors core's `TASK_PHASE_TITLES`. */
-export const TASK_PHASE_TITLES: Readonly<Record<TaskPhase, string>> = {
-  backlog: "Backlog",
-  "in-progress": "In progress",
-  waiting: "Waiting",
-  done: "Done",
-};
+export { TASK_PHASE_TITLES, TASK_PHASES };
 
 /** A Done task that ended as dropped (the only ending that shows a chip). */
 export function isDroppedTask(
@@ -41,21 +40,13 @@ export function isDroppedTask(
 /** The id of the built-in type new tasks default to. */
 export const DEFAULT_TYPE_ID = "development";
 
-/** The pre-rename state ids and the phases that replaced them (docs/language.md "Persisted state"). */
-const LEGACY_STATE_PHASE: Readonly<Record<string, TaskPhase>> = {
-  backlog: "backlog",
-  working: "in-progress",
-  awaiting: "waiting",
-  done: "done",
-};
-
 /** Maps a phase id or a legacy state id to a phase; `undefined` for anything else. */
 export function toPhase(value: string | undefined): TaskPhase | undefined {
   if (value === undefined) return undefined;
   if ((TASK_PHASES as readonly string[]).includes(value)) {
     return value as TaskPhase;
   }
-  return LEGACY_STATE_PHASE[value];
+  return phaseOfLegacyState(value);
 }
 
 /** The task's phase: `phase`, else the legacy `state` mapped (never throws on an unknown value: it reads as In progress). */
@@ -92,9 +83,9 @@ export function columnPhase(
   );
 }
 
-/** `in-review` → "In review": the fallback label of a stage whose type is unknown. */
+/** `in-review` → "In review" (also rule ids, `a.b-c` → "A b c"): the fallback label of an id. */
 export function humanizeStageId(id: string): string {
-  const spaced = id.replace(/[-_]+/g, " ").trim();
+  const spaced = id.replace(/[-_.]+/g, " ").trim();
   if (!spaced) return id;
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
@@ -109,7 +100,7 @@ export function typeOf(
   types: readonly TaskTypeDefinition[],
   typeId: string | undefined,
 ): TaskTypeDefinition | undefined {
-  return types.find((type) => type.id === (typeId ?? DEFAULT_TYPE_ID));
+  return findTaskType(types, typeId ?? DEFAULT_TYPE_ID);
 }
 
 /** A stage of `type` by id. */
@@ -117,8 +108,7 @@ export function stageOf(
   type: TaskTypeDefinition | undefined,
   stageId: string | undefined,
 ): StageDefinition | undefined {
-  if (!type || stageId === undefined) return undefined;
-  return type.stages.find((stage) => stage.id === stageId);
+  return findStage(type, stageId);
 }
 
 /**
@@ -131,10 +121,8 @@ export function firstStageOfPhase(
   phase: TaskPhase,
 ): StageDefinition | undefined {
   if (!type) return undefined;
-  return (
-    type.stages.find((stage) => stage.id === phase) ??
-    type.stages.find((stage) => stage.phase === phase)
-  );
+  // The same resolution as core's moveTask (A7): a real stage id first.
+  return findStage(type, phase) ?? firstStageOfPhaseIn(type, phase);
 }
 
 /**
@@ -162,8 +150,8 @@ export function stageLabel(
   const phase = taskPhase(task);
   const stageId = task.stage;
   if (stageId === undefined) return TASK_PHASE_TITLES[phase];
-  const definition = stageOf(typeOf(types, task.type), stageId);
-  const label = definition?.label ?? humanizeStageId(stageId);
+  const known = stageLabelIn(types, taskTypeId(task), stageId);
+  const label = known === stageId ? humanizeStageId(stageId) : known;
   return task.environment?.label
     ? `${label} \u00b7 ${task.environment.label}`
     : label;

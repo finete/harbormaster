@@ -5,6 +5,7 @@
 // technical "why" (event type, rule id, file:line) stays available as a
 // secondary line / tooltip. Free of React (tests/audit-lines.test.ts).
 import type { AuditActionEntry, AuditEntry } from "../../../preload/api";
+import { humanizeStageId, TASK_PHASE_TITLES } from "./task-stage";
 import { relativeTime } from "./time-format";
 
 // Old entries are never rewritten and keep their words: entries logged
@@ -14,12 +15,9 @@ import { relativeTime } from "./time-format";
 // carry stage ids (`in-progress`, `in-review`, `waiting-on-reply`) and read
 // as their humanized stage label ("In progress", "In review").
 const STATE: Record<string, string> = {
-  backlog: "Backlog",
+  ...TASK_PHASE_TITLES,
   working: "Working",
   awaiting: "Awaiting",
-  done: "Done",
-  "in-progress": "In progress",
-  waiting: "Waiting",
 };
 
 const AWAITING_KIND: Record<string, string> = {
@@ -56,10 +54,7 @@ function moveTarget(entry: AuditActionEntry): string {
 }
 
 /** "review-changes-requested" → "Review changes requested". */
-export function humanize(id: string): string {
-  const words = id.replace(/[-_.]+/g, " ").trim();
-  return words ? words[0]?.toUpperCase() + words.slice(1) : id;
-}
+export const humanize = humanizeStageId;
 
 /** The rule's tag: its `label`, else its id humanized. */
 export function auditRuleLabel(entry: AuditActionEntry): string {

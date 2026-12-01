@@ -184,7 +184,7 @@ test("the view switch: All tasks shows phase columns with type-tagged stage grou
   await expect(card(chatId)).toHaveCount(0);
 });
 
-test("a drop on a stage column starts the task, and r opens Move to… with the next stage preselected", async () => {
+test("a drop on a stage column starts the task and moves it between stages; All tasks shows it under its stage heading", async () => {
   // Still in Development's view. Backlog -> In progress is Start.
   await dragTo(window, card(devId), column("in-progress"));
   await expect(cards("in-progress")).toContainText("View Dev");
@@ -192,24 +192,9 @@ test("a drop on a stage column starts the task, and r opens Move to… with the 
     .poll(async () => (await taskOf(devId))?.stage)
     .toBe("in-progress");
 
-  // The only card of this view is the keyboard selection; r opens the picker.
-  await expect(card(devId)).toHaveAttribute("data-selected", "true");
-  await window.keyboard.press("r");
-  const picker = window.getByTestId("move-to-picker");
-  await expect(picker).toBeVisible();
-  // The suggested next stage (In review) is preselected; Done is not offered
-  // (Done and Drop have their own verbs).
-  await expect(
-    window.getByTestId("move-to-picker-stage-in-review"),
-  ).toBeChecked();
-  await expect(window.getByTestId("move-to-picker-stage-done")).toHaveCount(0);
-  // Single keys stay dead while the picker is open (no stray Drop).
-  await window.keyboard.press("d");
-  await expect(window.getByTestId("confirm-dialog")).toHaveCount(0);
-
-  await window.getByTestId("move-to-picker-stage-approved").check();
-  await window.getByTestId("move-to-picker-confirm").click();
-  await expect(picker).toHaveCount(0);
+  // Approved has no on-entry action: a drop moves straight there (the Move
+  // to… picker itself is covered by keyboard.spec's `r` and smoke.spec).
+  await dragTo(window, card(devId), column("approved"));
   await expect(cards("approved")).toContainText("View Dev");
   await expect.poll(async () => (await taskOf(devId))?.stage).toBe("approved");
 

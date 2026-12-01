@@ -5,6 +5,7 @@
 // vitest (see tests/sidebar-persistence.test.ts); Sidebar.tsx is the only
 // caller that ever passes the real `window.localStorage`.
 
+import { phaseOfLegacyState } from "@harbormaster/core/dist/utilities/legacy-task-state.js";
 import type { BoardView } from "../../../preload/api";
 
 /** Minimal `Storage` surface these helpers need. */
@@ -82,14 +83,9 @@ export function storeCollapsedGroups(
 }
 
 /** Old board column ids (the `TaskState` the board used to key columns by) and the phase ids that replaced them. */
-const LEGACY_COLUMN_IDS: Readonly<Record<string, string>> = {
-  working: "in-progress",
-  awaiting: "waiting",
-};
-
 /** Maps a saved column id to its current id (`working` → `in-progress`, `awaiting` → `waiting`); anything else is kept. */
 export function migrateBoardColumnId(id: string): string {
-  return LEGACY_COLUMN_IDS[id] ?? id;
+  return phaseOfLegacyState(id) ?? id;
 }
 
 /**

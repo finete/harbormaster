@@ -398,7 +398,7 @@ test("the rail lists only opened tasks: a parked backlog task stays off the rail
   ).toHaveCount(2);
 });
 
-test("dragging a card into Waiting opens the Move to… picker; cancel keeps the card in place", async () => {
+test("dragging a card into Waiting opens the Move to… picker: cancel keeps it in place; confirming (the next stage preselected) moves it under its stage heading with the type tag", async () => {
   await window.getByTestId("board-button").click();
 
   // "Task Alpha" is still in backlog; move it to In progress first (allowed
@@ -424,9 +424,8 @@ test("dragging a card into Waiting opens the Move to… picker; cancel keeps the
   await expect(window.getByTestId("column-waiting-cards")).not.toContainText(
     "Task Alpha",
   );
-});
 
-test("confirming the Move to… picker (the next stage preselected) moves the card and shows its stage heading with the type tag", async () => {
+  // Again, and confirm this time.
   await dragTo(cardLocator("Task Alpha"), window.getByTestId("column-waiting"));
   await expect(window.getByTestId("move-to-picker")).toBeVisible();
 

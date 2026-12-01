@@ -4,6 +4,7 @@
 // under plain vitest. App.tsx owns the single draft; NewTaskComposer edits it.
 // Design record: /docs/new-task-composer.md.
 
+import { builtinTaskTypes } from "@harbormaster/core/dist/engines/task-types.js";
 import type {
   CreateTaskInput,
   LaunchTaskInput,
@@ -81,12 +82,9 @@ export type DraftType = string;
 /** The type a draft opens on when `launch.defaultType` says nothing. */
 export const DEFAULT_DRAFT_TYPE: DraftType = "development";
 
-/** The built-in types' folder setups, for before (or without) `listTaskTypes`. */
-const BUILTIN_FOLDERS: Readonly<Record<string, TaskFolderSetup>> = {
-  development: "worktree",
-  review: "pr-checkout",
-  chat: "in-place",
-};
+/** The built-in types' folder setups (core's definitions), for before (or without) `listTaskTypes`. */
+const BUILTIN_FOLDERS: Readonly<Record<string, TaskFolderSetup>> =
+  Object.fromEntries(builtinTaskTypes().map((type) => [type.id, type.folder]));
 
 /**
  * How a type's tasks run: its `folder` from the loaded definitions, else the

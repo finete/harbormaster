@@ -7,6 +7,7 @@
 // never empty. Pure helpers (`typeSwitchStyle`, `defaultTypeId`) are free of
 // React (tests/new-task-type.test.ts).
 
+import { builtinTaskTypes } from "@harbormaster/core/dist/engines/task-types.js";
 import { useSyncExternalStore } from "react";
 import type { TaskFolderSetup, TaskTypeDefinition } from "../../../preload/api";
 import { configValuesStore } from "./config-values";
@@ -18,27 +19,8 @@ export type TypeChoice = Pick<
   "id" | "label" | "description" | "folder"
 >;
 
-/** The shipped types, as `engines/task-types.ts` defines them, until core answers. */
-export const FALLBACK_TYPES: readonly TypeChoice[] = [
-  {
-    id: "development",
-    label: "Development",
-    description: "Its own branch and worktree, through review and merge",
-    folder: "worktree",
-  },
-  {
-    id: "review",
-    label: "Review",
-    description: "Check out a pull request and review it",
-    folder: "pr-checkout",
-  },
-  {
-    id: "chat",
-    label: "Chat",
-    description: "Ask questions in place, no branch or worktree",
-    folder: "in-place",
-  },
-];
+/** The shipped types (core's built-in definitions), until core answers. */
+export const FALLBACK_TYPES: readonly TypeChoice[] = builtinTaskTypes();
 
 /** At most this many types are a segmented control; beyond it, a dropdown (docs/language.md N9). */
 export const MAX_SEGMENTED_TYPES = 3;

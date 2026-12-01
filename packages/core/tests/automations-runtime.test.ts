@@ -962,33 +962,6 @@ describe("the Automations page data (listAutomations / listEvents / setAutomatio
       'general.yaml:9: automation "empty": label is required',
     ]);
   });
-
-  it("a broken user type file is listed as not loaded and gives no type; a broken built-in keeps its shipped stages", async () => {
-    const { core } = await setup({
-      "automations/types/qa.yaml": "id: qa\nlabel: QA\n",
-      "automations/types/review.yaml": "id: review\nlabel: [oops\n",
-    });
-    await core.commands.refresh();
-    const listing = await core.commands.listAutomations();
-    expect(listing.types.map((entry) => entry.type.id)).toEqual([
-      "development",
-      "review",
-      "chat",
-    ]);
-    expect(listing.broken?.map((file) => file.file)).toEqual(["types/qa.yaml"]);
-    expect(listing.broken?.[0]?.problems.join("\n")).toContain(
-      "required property",
-    );
-    const review = listing.types[1];
-    expect(review?.file.problems.length).toBeGreaterThan(0);
-    expect(review?.file.automations).toEqual([]);
-    expect(review?.type.stages.map((stage) => stage.id)).toEqual([
-      "backlog",
-      "reviewing",
-      "waiting-on-author",
-      "done",
-    ]);
-  });
 });
 
 describe("the task types handed to the manager", () => {

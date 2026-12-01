@@ -14,6 +14,7 @@
 // looked at every task on every tick).
 
 import type { TaskTypeDefinition } from "../../contracts/stages.js";
+import { builtinTaskTypes } from "../task-types.js";
 import {
   GENERAL_AUTOMATIONS_FILE,
   parseAutomationFile,
@@ -258,73 +259,52 @@ export function defaultAutomationBlocks(): readonly DefaultAutomationBlock[] {
   return AUTOMATION_BLOCKS;
 }
 
-const TYPE_DEFINITIONS: Readonly<Record<string, string>> = {
-  development: `id: development
-label: Development
-description: Build a change on its own branch and worktree, through review and deploy.
-icon: GitBranch
-folder: worktree
-needs: branch
+/** A scalar as plain YAML when that is unambiguous, else double-quoted. */
+function yamlScalar(value: string): string {
+  return /^[A-Za-z][\w .,;'()/-]*$/.test(value) && !value.includes(": ")
+    ? value
+    : JSON.stringify(value);
+}
 
-stages:
-  - { id: backlog, label: Backlog, phase: backlog }
-  - { id: in-progress, label: In progress, phase: in-progress }
-  - id: in-review
-    label: In review
-    phase: waiting
-    behavior: review
-    description: Waiting on a pull-request review
-  - id: waiting-on-reply
-    label: Waiting on reply
-    phase: waiting
-    behavior: slack
-    description: Waiting on a reply in a Slack thread
-  - id: approved
-    label: Approved
-    phase: waiting
-    description: Approved; waiting to be merged
-  - id: deploying
-    label: Deploying
-    phase: waiting
-    behavior: deploy
-    description: Merged; waiting for the change to roll out
-  - { id: done, label: Done, phase: done }
-`,
-  review: `id: review
-label: Review
-description: Review someone else's pull request in its own checkout.
-icon: GitPullRequest
-folder: pr-checkout
-needs: pull-request
+/**
+ * The definition part of a shipped type file, written from the built-in
+ * definitions in engines/task-types.ts (the one source of the built-in
+ * types; tests/builtin-types-consistency.test.ts reads it back).
+ */
+function typeDefinitionYaml(type: TaskTypeDefinition): string {
+  const head = [
+    `id: ${type.id}`,
+    `label: ${yamlScalar(type.label)}`,
+    ...(type.description
+      ? [`description: ${yamlScalar(type.description)}`]
+      : []),
+    ...(type.icon ? [`icon: ${type.icon}`] : []),
+    `folder: ${type.folder}`,
+    `needs: ${type.needs}`,
+  ];
+  const stages = type.stages.map((stage) => {
+    const extra = [
+      ...(stage.behavior ? [`behavior: ${stage.behavior}`] : []),
+      ...(stage.description
+        ? [`description: ${yamlScalar(stage.description)}`]
+        : []),
+    ];
+    if (extra.length === 0) {
+      return `  - { id: ${stage.id}, label: ${yamlScalar(stage.label)}, phase: ${stage.phase} }`;
+    }
+    return [
+      `  - id: ${stage.id}`,
+      `    label: ${yamlScalar(stage.label)}`,
+      `    phase: ${stage.phase}`,
+      ...extra.map((line) => `    ${line}`),
+    ].join("\n");
+  });
+  return `${head.join("\n")}\n\nstages:\n${stages.join("\n")}\n`;
+}
 
-stages:
-  - { id: backlog, label: Backlog, phase: backlog }
-  - { id: reviewing, label: Reviewing, phase: in-progress }
-  - id: waiting-on-author
-    label: Waiting on author
-    phase: waiting
-    behavior: author-response
-    description: Reviewed; waiting on the PR author to push or reply
-  - { id: done, label: Done, phase: done }
-`,
-  chat: `id: chat
-label: Chat
-description: Talk with an agent in place, no branch needed.
-icon: MessageSquare
-folder: in-place
-needs: nothing
-
-stages:
-  - { id: backlog, label: Backlog, phase: backlog }
-  - { id: in-progress, label: In progress, phase: in-progress }
-  - id: waiting-on-reply
-    label: Waiting on reply
-    phase: waiting
-    behavior: slack
-    description: Waiting on a reply in a Slack thread
-  - { id: done, label: Done, phase: done }
-`,
-};
+const TYPE_DEFINITIONS: Readonly<Record<string, string>> = Object.fromEntries(
+  builtinTaskTypes().map((type) => [type.id, typeDefinitionYaml(type)]),
+);
 
 const TYPE_HEADERS: Readonly<Record<string, string>> = {
   development: TYPE_HEADER(
