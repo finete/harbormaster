@@ -370,7 +370,10 @@ describe("importItems", () => {
     expect(result.skipped).toEqual([]);
     expect(task).toMatchObject({
       kind: "task",
-      state: "working",
+      // A linked worktree is a Development task (docs/language.md C10).
+      type: "development",
+      phase: "in-progress",
+      stage: "in-progress",
       title: "Fix login",
       initialPrompt: "",
       repositoryId: REPO.id,
@@ -408,7 +411,7 @@ describe("importItems", () => {
     });
   });
 
-  it("an edited title wins; a checkout or plain folder becomes a folder task, never External", async () => {
+  it("an edited title wins; a checkout or plain folder becomes a Chat folder task, never External", async () => {
     const h = await build({
       sessions: [
         record({ cwd: "/code/app", sessionId: "c1" }),
@@ -430,6 +433,12 @@ describe("importItems", () => {
       const binding = await h.bindings.getBindingForTask(taskId);
       expect(task.repositoryId).toBeUndefined();
       expect(task.kind).toBe("temp_task");
+      // A main checkout or plain folder is a Chat (docs/language.md C10).
+      expect(task).toMatchObject({
+        type: "chat",
+        phase: "in-progress",
+        stage: "in-progress",
+      });
       expect(task.title).toMatch(/^Edited (checkout|folder)$/);
       expect(task.folderPath).toBe(binding?.worktreePath);
       expect(binding).toMatchObject({ inPlace: true });
@@ -678,9 +687,7 @@ describe("undoImport", () => {
   it("a user move, a title edit and an await touch the task; a rule's move does not", async () => {
     for (const touchWith of [
       (h: Awaited<ReturnType<typeof build>>, id: string) =>
-        h.manager.moveTask(id, "awaiting", {
-          awaiting: { kind: "review" },
-        } as never),
+        h.manager.moveTask(id, "waiting-on-reply"),
       (h: Awaited<ReturnType<typeof build>>, id: string) =>
         h.manager.updateTaskState(id, { title: "New title" }),
     ]) {
@@ -704,7 +711,7 @@ describe("undoImport", () => {
       }
     ).executeRuleMove(
       (await h.tasks.getTask(taskId)) as Task,
-      { state: "working" },
+      { state: "working", enter: false },
       [],
       [],
     );
@@ -735,7 +742,7 @@ describe("External worktrees are never removed (I9, I14, I15)", () => {
     ]);
     const done = await h.manager.toDone(taskId, { force: { confirmed: true } });
     const task = ("task" in done ? done.task : undefined) as Task;
-    expect(task.state).toBe("done");
+    expect(task.phase).toBe("done");
     expect(task.cleanup).toMatchObject({
       mode: "forced",
       worktreePath: WT,
@@ -765,7 +772,9 @@ describe("External worktrees are never removed (I9, I14, I15)", () => {
     [
       "the refresh sweep's forced-cleanup retry",
       async (h, taskId) => {
-        await h.manager.moveTask(taskId, "done");
+        await h.manager.toDone(taskId, {
+          force: { confirmed: true, leaveChildren: true },
+        });
         // an unfinished forced cleanup (an older run, or a hand edit)
         await h.tasks.patchTask(taskId, (t) => ({
           ...t,
@@ -785,7 +794,9 @@ describe("External worktrees are never removed (I9, I14, I15)", () => {
     [
       "the legacy safe-retry sweep (Done without a cleanup record)",
       async (h, taskId) => {
-        await h.manager.moveTask(taskId, "done");
+        await h.manager.toDone(taskId, {
+          force: { confirmed: true, leaveChildren: true },
+        });
         await h.manager.refresh();
       },
     ],
@@ -804,7 +815,7 @@ describe("External worktrees are never removed (I9, I14, I15)", () => {
           (await h.tasks.getTask(taskId)) as Task,
           [],
         );
-        expect(result.task?.state).toBe("done");
+        expect(result.task?.phase).toBe("done");
         expect(result.task?.imported?.touchedAt).toBeUndefined();
       },
     ],
@@ -860,7 +871,7 @@ describe("External worktrees are never removed (I9, I14, I15)", () => {
     const { taskId } = await importWorktree(h);
     await h.manager.toDone(taskId, { force: { confirmed: true } });
     const reopened = await h.manager.reopenTask(taskId);
-    expect(reopened.task.state).toBe("working");
+    expect(reopened.task.phase).toBe("in-progress");
     expect(h.worktrees.createTaskWorktree).not.toHaveBeenCalled();
     expect(await h.bindings.getBindingForTask(taskId)).toMatchObject({
       worktreePath: WT,
@@ -879,7 +890,7 @@ describe("External worktrees are never removed (I9, I14, I15)", () => {
     const binding = await h.bindings.getBindingForTask(taskId);
     expect(binding?.external).toBeUndefined();
     expect(binding?.worktreePath).toMatch(/^\/wt\/new-/);
-    expect(gone.task.state).toBe("working");
+    expect(gone.task.phase).toBe("in-progress");
   });
 
   describe("removeExternalWorktree", () => {

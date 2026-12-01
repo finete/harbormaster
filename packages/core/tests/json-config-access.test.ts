@@ -110,20 +110,132 @@ describe("JsonConfigAccess", () => {
     );
     const access = new JsonConfigAccess(path);
     const config = await access.load();
+    const environments = [
+      {
+        id: "pre",
+        label: "Preprod",
+        hook: "version-endpoint",
+        options: { url: "https://pre.example/version", hotfixDepth: 25 },
+      },
+      { id: "prod", label: "Production" },
+    ];
+    // `stages` (the legacy key) loads as `environments`; the in-memory
+    // pipeline keeps both names for the transition.
     expect(config.repositories?.["github.com/acme/widgets"]).toEqual({
       deployment: {
         releaseBranch: "releases/v{major}.{minor}.0",
-        stages: [
-          {
-            id: "pre",
-            label: "Preprod",
-            hook: "version-endpoint",
-            options: { url: "https://pre.example/version", hotfixDepth: 25 },
-          },
-          { id: "prod", label: "Production" },
-        ],
+        environments,
+        stages: environments,
       },
     });
+  });
+
+  describe("deploy environments (docs/automations.md A13)", () => {
+    const repo = "github.com/acme/widgets";
+    const deploymentOf = async (input: Record<string, unknown>) => {
+      await writeFile(
+        path,
+        JSON.stringify({ repositories: { [repo]: { deployment: input } } }),
+      );
+      return (await new JsonConfigAccess(path).load()).repositories?.[repo]
+        ?.deployment;
+    };
+
+    it("reads `environments`", async () => {
+      expect(
+        await deploymentOf({
+          environments: [{ id: "prod", label: "Production" }],
+        }),
+      ).toEqual({
+        environments: [{ id: "prod", label: "Production" }],
+        stages: [{ id: "prod", label: "Production" }],
+      });
+    });
+
+    it("prefers `environments` over a stale `stages` (an older build on another Mac wrote it)", async () => {
+      const deployment = await deploymentOf({
+        environments: [{ id: "new" }],
+        stages: [{ id: "old" }],
+      });
+      expect(deployment?.environments.map((item) => item.id)).toEqual(["new"]);
+      expect(deployment?.stages.map((item) => item.id)).toEqual(["new"]);
+    });
+
+    it("names the key it read in its errors", async () => {
+      await writeFile(
+        path,
+        JSON.stringify({
+          repositories: { [repo]: { deployment: { environments: [] } } },
+        }),
+      );
+      await expect(new JsonConfigAccess(path).load()).rejects.toThrow(
+        "deployment.environments must be a non-empty array",
+      );
+      await writeFile(
+        path,
+        JSON.stringify({
+          repositories: {
+            [repo]: {
+              deployment: { environments: [{ id: "a" }, { id: "a" }] },
+            },
+          },
+        }),
+      );
+      await expect(new JsonConfigAccess(path).load()).rejects.toThrow(
+        'deployment.environments has a duplicate id "a"',
+      );
+    });
+
+    it("writes both keys, equal, on every settings write (a file that only had `stages` gains `environments`)", async () => {
+      await writeFile(
+        path,
+        JSON.stringify({
+          repositories: {
+            [repo]: { deployment: { stages: [{ id: "pre", label: "Pre" }] } },
+          },
+        }),
+      );
+      const access = new JsonConfigAccess(path);
+      await access.applySettings({ automation: false });
+      const onDisk = JSON.parse(await readFile(path, "utf8"));
+      expect(onDisk.repositories[repo].deployment).toEqual({
+        environments: [{ id: "pre", label: "Pre" }],
+        stages: [{ id: "pre", label: "Pre" }],
+      });
+      // Idempotent: a second write changes nothing.
+      await access.applySettings({ automation: false });
+      expect(JSON.parse(await readFile(path, "utf8"))).toEqual(onDisk);
+    });
+
+    it("`save` writes both keys too", async () => {
+      const access = new JsonConfigAccess(path);
+      const config = await access.load();
+      const environments = [{ id: "prod", label: "Production" }];
+      await access.save({
+        ...config,
+        repositories: {
+          [repo]: { deployment: { environments, stages: environments } },
+        },
+      });
+      const onDisk = JSON.parse(await readFile(path, "utf8"));
+      expect(onDisk.repositories[repo].deployment).toEqual({
+        environments,
+        stages: environments,
+      });
+    });
+  });
+
+  it("reads launch.defaultType and rejects a malformed one", async () => {
+    await writeFile(path, JSON.stringify({ launch: { defaultType: "chat" } }));
+    expect((await new JsonConfigAccess(path).load()).launch).toEqual({
+      defaultType: "chat",
+    });
+    for (const bad of ["", "has space", 3]) {
+      await writeFile(path, JSON.stringify({ launch: { defaultType: bad } }));
+      await expect(new JsonConfigAccess(path).load()).rejects.toThrow(
+        "launch.defaultType",
+      );
+    }
   });
 
   it("defaults a stage label to its id and leaves manual (hookless) stages alone", async () => {
@@ -139,7 +251,8 @@ describe("JsonConfigAccess", () => {
     );
     const config = await new JsonConfigAccess(path).load();
     expect(
-      config.repositories?.["github.com/acme/widgets"]?.deployment?.stages,
+      config.repositories?.["github.com/acme/widgets"]?.deployment
+        ?.environments,
     ).toEqual([{ id: "prod", label: "prod" }]);
   });
 

@@ -150,21 +150,36 @@ describe("reviewer tasks", () => {
       true,
     );
 
-    const kinds = await f.core.commands.listAwaitingKinds(task.id);
-    const byId = Object.fromEntries(kinds.map((kind) => [kind.id, kind]));
-    expect(byId.review?.available).toBe(false);
-    expect(byId.deploy?.available).toBe(false);
-    expect(byId["author-response"]?.available).toBe(true);
-    await expect(f.core.commands.toAwait(task.id, "review")).rejects.toThrow(
-      /Cannot await review/,
+    // A reviewer task is a Review: its stages have no review or deploy stage.
+    expect(task).toMatchObject({ type: "review", stage: "reviewing" });
+    const options = await f.core.commands.listStageOptions(task.id);
+    const byId = Object.fromEntries(
+      options.map((option) => [option.stageId, option]),
     );
+    expect(Object.keys(byId)).toEqual([
+      "backlog",
+      "reviewing",
+      "waiting-on-author",
+      "done",
+    ]);
+    expect(byId["waiting-on-author"]).toMatchObject({
+      available: true,
+      suggested: true,
+    });
+    expect(byId.reviewing).toMatchObject({ current: true });
+    for (const stage of ["in-review", "deploying"]) {
+      await expect(f.core.commands.moveTask(task.id, stage)).rejects.toThrow(
+        /No stage/,
+      );
+    }
     expect(f.pullRequests.pushes).toBe(0);
 
     await f.core.commands.refresh();
-    await f.core.commands.toAwait(task.id, "author-response");
+    await f.core.commands.moveTask(task.id, "waiting-on-author");
     await f.core.commands.refresh();
-    expect((await f.core.commands.getTask(task.id))?.awaiting).toEqual({
-      kind: "author-response",
+    expect(await f.core.commands.getTask(task.id)).toMatchObject({
+      phase: "waiting",
+      stage: "waiting-on-author",
     });
 
     // The author pushes: back to Working for another look.
@@ -173,13 +188,20 @@ describe("reviewer tasks", () => {
       lastAuthorActivityAt: "2026-01-02T00:00:00Z",
     };
     await f.core.commands.refresh();
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("working");
+    expect(await f.core.commands.getTask(task.id)).toMatchObject({
+      phase: "in-progress",
+      stage: "reviewing",
+    });
 
     // The PR is closed: the review is over (auto-landing, never forced).
     f.pullRequests.pr = { ...f.pullRequests.pr, state: "CLOSED", closed: true };
     const { warnings } = await f.core.commands.refresh();
     expect(warnings).toEqual([]);
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("done");
+    expect(await f.core.commands.getTask(task.id)).toMatchObject({
+      phase: "done",
+      stage: "done",
+      outcome: "completed",
+    });
     const events = await f.core.commands.listEvents({ taskId: task.id });
     expect(
       events
@@ -234,10 +256,10 @@ describe("reviewer tasks", () => {
     expect(local).not.toBe(f.head);
 
     await f.core.commands.refresh();
-    await f.core.commands.toAwait(task.id, "author-response");
+    await f.core.commands.moveTask(task.id, "waiting-on-author");
     f.pullRequests.pr = { ...f.pullRequests.pr, state: "CLOSED", closed: true };
     await f.core.commands.refresh();
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("done");
+    expect((await f.core.commands.getTask(task.id))?.phase).toBe("done");
     // The author's branch and worktree are untouched.
     expect(await git(["rev-parse", "bob/feature"], f.checkout)).toBe(local);
     expect(await git(["branch", "--show-current"], authorTree)).toBe(
@@ -290,9 +312,9 @@ describe("reviewer tasks", () => {
       pullRequest: 7,
       role: "reviewer",
     });
-    expect(parked.state).toBe("backlog");
+    expect(parked).toMatchObject({ phase: "backlog", type: "review" });
     expect(parked.branch).toBe("bob/feature");
-    const started = await f.core.commands.startTask(parked.id);
+    const started = await f.core.commands.moveTask(parked.id, "reviewing");
     const worktree = (await f.core.commands.getTaskWorkspace(started.id))
       ?.worktreePath as string;
     expect(await git(["rev-parse", "HEAD"], worktree)).toBe(f.head);

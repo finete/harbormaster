@@ -138,7 +138,7 @@ export class UsageRuntime {
     const open = tasks.filter(
       (task) =>
         task.usage?.status === "pending" ||
-        (task.usage?.status === "ready" && task.state !== "done"),
+        (task.usage?.status === "ready" && task.phase !== "done"),
     );
     return this.computeAll(open, bindingFor, { quietMs: TICK_QUIET_MS });
   }
@@ -275,7 +275,7 @@ export class UsageRuntime {
       options.binding ??
       (await this.deps.bindingFor(task.id).catch(() => undefined));
     const paths = await this.sessionPaths(task, binding, adapter);
-    const done = task.state === "done";
+    const done = task.phase === "done";
     if (paths.length === 0) {
       if (done) {
         return {

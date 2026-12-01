@@ -173,7 +173,7 @@ describe.skipIf(!gitAvailable)("launchTask", () => {
       repository: { repositoryId: f.repositoryId },
     });
 
-    expect(task.state).toBe("working");
+    expect(task.phase).toBe("in-progress");
     expect(task.kind).toBe("task");
     expect(task.parentTaskId).toBeUndefined();
     expect(task.launchedFromTaskId).toBeUndefined();
@@ -695,18 +695,20 @@ describe.skipIf(!gitAvailable)("toDone: activeChildren confirmation", () => {
       expect(result.requiresConfirmation).toBe("activeChildren");
       expect(result.detail).toContain("Active child");
     }
-    expect((await f.core.commands.getTask(parent.id))?.state).toBe("working");
+    expect((await f.core.commands.getTask(parent.id))?.phase).toBe(
+      "in-progress",
+    );
 
     const forced = await f.core.commands.toDone(parent.id, {
       force: { leaveChildren: true, confirmed: true },
     });
     expect(isToDoneConfirmation(forced)).toBe(false);
     if (!isToDoneConfirmation(forced)) {
-      expect(forced.task.state).toBe("done");
+      expect(forced.task.phase).toBe("done");
     }
     // The child is never touched.
     const childAfter = await f.core.commands.getTask(child.id);
-    expect(childAfter?.state).toBe("working");
+    expect(childAfter?.phase).toBe("in-progress");
     // The confirmed Done's forced cleanup ran once, timed.
     const [cleanup] = f.logger.find("done.forced-cleanup");
     expect(cleanup).toMatchObject({
@@ -878,7 +880,7 @@ describe.skipIf(!gitAvailable)("task trees: nesting depth", () => {
     });
     expect(isToDoneConfirmation(landed)).toBe(false);
     const after = await f.core.commands.getTask(grandchild.id);
-    expect(after?.state).toBe("working");
+    expect(after?.phase).toBe("in-progress");
     expect(after?.parentTaskId).toBe(child.id);
     expect(
       await exists(
@@ -913,7 +915,7 @@ describe.skipIf(!gitAvailable)(
       });
       expect(isToDoneConfirmation(result)).toBe(false);
       if (!isToDoneConfirmation(result)) {
-        expect(result.task.state).toBe("done");
+        expect(result.task.phase).toBe("done");
         expect(result.warning).toBeUndefined();
       }
 

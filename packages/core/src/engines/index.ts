@@ -1,4 +1,3 @@
-export * from "./awaiting-kinds.js";
 export * from "./board-grouping.js";
 export * from "./branch-adoption.js";
 export * from "./cleanup.js";
@@ -17,9 +16,11 @@ export * from "./rules/index.js";
 export * from "./session-file-check.js";
 export * from "./settings.js";
 export * from "./sources/index.js";
+export * from "./stage-behaviors.js";
 export * from "./task-nesting.js";
 export * from "./task-transitions.js";
 export * from "./task-tree.js";
+export * from "./task-types.js";
 export * from "./task-workspace.js";
 export * from "./usage.js";
 export * from "./worktree-status.js";

@@ -59,7 +59,9 @@ function task(id: string, extra: Partial<Task> = {}): Task {
   return {
     id,
     kind: "task",
-    state: "working",
+    phase: "in-progress",
+    stage: "in-progress",
+    type: "development",
     title: `Task ${id}`,
     initialPrompt: "",
     createdAt: at(0),
@@ -158,7 +160,7 @@ describe("route classification and modes", () => {
 
   it("a grant is void once either task is Done or gone", () => {
     const grants: PairGrant[] = [{ taskIds: ["a", "x"], grantedAt: at(0) }];
-    const doneX = task("x", { state: "done" });
+    const doneX = task("x", { phase: "done", stage: "done" });
     const withDone = all.map((t) => (t.id === "x" ? doneX : t));
     expect(route("parent-and-child", a, x, grants, withDone)).toBe("approval");
     const without = all.filter((t) => t.id !== "x");
@@ -347,7 +349,7 @@ describe("deriveMessagingStates", () => {
     expect(state({ messages: [], grants }, "p")?.grantedWith).toEqual(["c"]);
     const doneTasks = [
       task("p"),
-      task("c", { parentTaskId: "p", state: "done" }),
+      task("c", { parentTaskId: "p", phase: "done", stage: "done" }),
     ];
     expect(
       state({ messages: [], grants, tasks: doneTasks }, "p"),
@@ -471,7 +473,13 @@ describe("deriveMessagingStates", () => {
     const messages = [question()];
     expect(
       state(
-        { messages, tasks: [task("p", { state: "done" }), tasks[1] as Task] },
+        {
+          messages,
+          tasks: [
+            task("p", { phase: "done", stage: "done" }),
+            tasks[1] as Task,
+          ],
+        },
         "c",
       ),
     ).toBeUndefined();
@@ -512,7 +520,10 @@ describe("deriveMessagingStates", () => {
       state(
         {
           messages: [question()],
-          tasks: [task("p"), task("c", { parentTaskId: "p", state: "done" })],
+          tasks: [
+            task("p"),
+            task("c", { parentTaskId: "p", phase: "done", stage: "done" }),
+          ],
         },
         "c",
       ),
@@ -555,7 +566,7 @@ describe("attachment pruning", () => {
       ...extra,
     });
   const done = (daysAgo: number) =>
-    task("x", { state: "done", completedAt: days(daysAgo) });
+    task("x", { phase: "done", stage: "done", completedAt: days(daysAgo) });
 
   it("needs both ends Done for 30 days (or deleted)", () => {
     const tasks = new Map([
@@ -630,7 +641,8 @@ describe("matchTasks", () => {
     }),
     task("dddd4444", {
       title: "Old login work",
-      state: "done",
+      phase: "done",
+      stage: "done",
       updatedAt: at(8),
     }),
     task("kid00001", { title: "Child of aaaa", parentTaskId: "aaaa1111" }),

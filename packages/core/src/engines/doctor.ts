@@ -560,7 +560,7 @@ export function discoveredCheck(
 
 /** A task as the `repos.remote` scope rule sees it. */
 export interface RemoteScopeTask {
-  state: string;
+  phase: string;
   repositoryId?: string | undefined;
   updatedAt: string;
 }
@@ -585,7 +585,7 @@ function newestFirst<T extends { updatedAt: string }>(
 /**
  * `repos.remote`'s scope (an `ls-remote` costs seconds on a remote with
  * many refs, so the doctor does not probe every checkout): the
- * repositories with a task in `working` / `awaiting`, newest task first,
+ * repositories with a task in `in-progress` / `waiting`, newest task first,
  * at most `REMOTE_PROBE_CAP`; with none active, the repository of the most
  * recently updated task; else nothing (`skipReason`). `all` probes every
  * repository (`harbormaster doctor --all-remotes`).
@@ -603,7 +603,7 @@ export function selectRemoteProbes<R extends { id: string }>(
   );
   const active: string[] = [];
   for (const task of known) {
-    if (task.state !== "working" && task.state !== "awaiting") continue;
+    if (task.phase !== "in-progress" && task.phase !== "waiting") continue;
     const id = task.repositoryId as string;
     if (!active.includes(id)) active.push(id);
   }

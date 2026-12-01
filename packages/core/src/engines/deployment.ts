@@ -1,10 +1,25 @@
-// Engine: pure deployment-pipeline math. Ported from pi-home's
+// Engine: pure deployment-pipeline math (a repository's deploy environments,
+// docs/language.md N3: formerly the pipeline's "stages"). Ported from pi-home's
 // src/engines/deployment.ts, unchanged in behavior; `releaseBranchFor` was
 // dropped (nothing in this phase derives a release-branch name from a
 // parsed version — it is stored on `DeploymentPipeline.releaseBranch` for a
 // later phase).
 
-import type { DeploymentStageConfig } from "../contracts/model.js";
+import type {
+  DeploymentPipeline,
+  DeploymentStageConfig,
+} from "../contracts/model.js";
+
+/**
+ * The pipeline's environments, in order. Reads `environments`, falling back
+ * to the legacy `stages` alias (hand-built pipelines in older callers);
+ * empty without a pipeline.
+ */
+export function environmentsOf(
+  pipeline: Pick<DeploymentPipeline, "environments" | "stages"> | undefined,
+): readonly DeploymentStageConfig[] {
+  return pipeline?.environments ?? pipeline?.stages ?? [];
+}
 
 /** A parsed deployment version document like `v0.115.20+ca9bdff2`. */
 export interface DeployedVersion {
@@ -40,11 +55,12 @@ export function parseDeployedVersion(document: string): DeployedVersion {
 }
 
 /**
- * The reserved stage-less "Production deploy" wait (pi-home's manual
+ * The reserved environment-less "Production deploy" wait (pi-home's manual
  * production wait): a merged PR in a repository with no deployment
- * pipeline parks here. Its id can never collide with a configured stage
- * (config stage ids must start alphanumeric), and no hook ever advances it
- * — only a manual Done lands the task.
+ * pipeline parks here (`Task.environment` = this id). Its id can never
+ * collide with a configured environment (config ids must start
+ * alphanumeric), and no hook ever advances it — only a manual Done lands
+ * the task.
  */
 export const PRODUCTION_STAGE: Readonly<DeploymentStageConfig> = Object.freeze({
   id: "__production",

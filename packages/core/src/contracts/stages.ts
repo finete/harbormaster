@@ -63,7 +63,7 @@ export type TaskTypeNeed = "branch" | "pull-request" | "nothing";
 
 /**
  * Built-in stage behaviors: today's awaiting kinds, re-homed onto stages
- * (`engines/awaiting-kinds.ts` registry, ids unchanged so the migration is a
+ * (`engines/stage-behaviors.ts` registry, ids unchanged so the migration is a
  * 1:1 mapping). A behavior contributes the stage's inputs, its availability
  * check, its side-effect notice and its optional on-entry action:
  * - `review`: push the branch, open or reuse the PR (author tasks).
@@ -205,10 +205,10 @@ export type BoardView =
   | { kind: "type"; typeId: TaskTypeId };
 
 /**
- * Stage/type commands. `CoreCommands` extends this (child A replaces
- * `startTask` / `moveTask(taskId, state)` / `toAwait` / `listAwaitingKinds`
- * with these). Every frontend uses only these verbs: Start = `moveTask` to
- * the type's first in-progress stage; Done / Drop = `toDone` with an outcome.
+ * Stage/type commands. `CoreCommands` extends this (these replaced
+ * `startTask` / `moveTask(taskId, state)` / `toAwait` / `listAwaitingKinds`).
+ * Every frontend uses only these verbs: Start = `moveTask` to the type's
+ * first in-progress stage; Done / Drop = `toDone` with an outcome.
  */
 export interface StageCommandsContract {
   /** Every loaded type (built-in first, then user types by label). */

@@ -16,7 +16,9 @@ const stamp = "2026-01-01T00:00:00.000Z";
 const makeTask = (id: string, title = "Title"): Task => ({
   id,
   kind: "task",
-  state: "backlog",
+  phase: "backlog",
+  stage: "backlog",
+  type: "development",
   title,
   initialPrompt: "",
   createdAt: stamp,

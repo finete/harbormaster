@@ -213,7 +213,9 @@ async function seed(
   await tasks.createTask({
     id,
     kind: "temp_task",
-    state: "done",
+    phase: "done",
+    stage: "done",
+    type: "development",
     title: id,
     initialPrompt: "",
     harness: "pi",
@@ -275,7 +277,7 @@ describe("usage snapshots", () => {
     events.on("task-changed", ({ task }) => changed.push(task));
     const result = await manager.toDone(taskId, { force: { confirmed: true } });
     if (!("task" in result)) throw new Error("expected the task");
-    expect(result.task.state).toBe("done");
+    expect(result.task.phase).toBe("done");
     expect(result.task.usage).toMatchObject({
       status: "ready",
       totals: { input: 110, output: 110, turns: 2 },
@@ -340,7 +342,7 @@ describe("usage snapshots", () => {
     );
     await seed(
       "reopened",
-      { state: "working" },
+      { phase: "in-progress", stage: "in-progress" },
       { sessionPath: current, previousSessionPath: previous },
     );
     const usage = await manager.refreshTaskUsage("reopened");
@@ -475,8 +477,12 @@ describe("usage backfill on refresh", () => {
     await seed("gone", {}, { sessionPath: gone });
     await seed("unbound", {});
     await seed("kept", {}, { sessionPath: kept });
-    await seed("waiting", { state: "working" }, { sessionId: "zzz" });
-    await seed("parked", { state: "backlog" });
+    await seed(
+      "waiting",
+      { phase: "in-progress", stage: "in-progress" },
+      { sessionId: "zzz" },
+    );
+    await seed("parked", { phase: "backlog", stage: "backlog" });
 
     await refreshed();
     const usage = async (id: string) => (await manager.getTask(id))?.usage;
@@ -563,7 +569,7 @@ describe("usage backfill drain", () => {
 
   it("lists not-yet-counted tasks as pending rows until the drain reaches them", async () => {
     await freshTasks(3);
-    await seed("parked", { state: "backlog" });
+    await seed("parked", { phase: "backlog", stage: "backlog" });
     const before = await manager.listTaskUsage({});
     expect(before.map((row) => row.usage.status)).toEqual([
       "pending",
@@ -681,7 +687,7 @@ describe("listTaskUsage", () => {
     expect(rows[0]).toMatchObject({
       repository: "github.com/acme/app",
       harness: "pi",
-      state: "done",
+      phase: "done",
       usage: { status: "ready", cost: 3 },
       subtaskUsage: { input: 20, count: 1, cost: 0.2 },
     });
