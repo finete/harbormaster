@@ -5,6 +5,7 @@
 // `EnvironmentProbeAccess`, the sequencing is `manager/doctor-runtime.ts`.
 
 import { delimiter, resolve } from "node:path";
+import type { AutomationFile } from "../contracts/automations.js";
 import type { OrphanWorktreeReport } from "../contracts/commands.js";
 import {
   type DoctorCheck,
@@ -22,7 +23,7 @@ import {
 import type { HarnessDescriptor } from "../contracts/harness.js";
 import type { GlobalConfig } from "../contracts/model.js";
 import type { ProbeOutcome } from "../contracts/onboarding.js";
-import type { RuleFile } from "../contracts/rules.js";
+
 import {
   comparePiExtension,
   readExtensionVersion,
@@ -459,15 +460,15 @@ export function configCheck(input: ConfigCheckInput): DoctorCheck {
   );
 }
 
-/** `state.rules`: every rules file loads; loader problems surface like `harbormaster rules list` shows them. */
+/** `state.rules`: every automations file loads; loader problems surface like `harbormaster automations list` shows them. */
 export function rulesCheck(
-  result: { files: readonly RuleFile[] } | { error: string },
+  result: { files: readonly AutomationFile[] } | { error: string },
 ): DoctorCheck {
   const id = "state.rules";
   if ("error" in result) {
-    return check(id, "fail", "Could not read the rules", {
+    return check(id, "fail", "Could not read the automations", {
       detail: result.error,
-      remediation: "Check the rules folder's permissions.",
+      remediation: "Check the automations folder's permissions.",
     });
   }
   const problems = result.files.flatMap((file) =>
@@ -477,18 +478,21 @@ export function rulesCheck(
         : `${file.file}: ${problem}`,
     ),
   );
-  const rules = result.files.reduce((sum, file) => sum + file.rules.length, 0);
-  const counts = `${rules} rule${rules === 1 ? "" : "s"} in ${result.files.length} file${result.files.length === 1 ? "" : "s"}`;
+  const automations = result.files.reduce(
+    (sum, file) => sum + file.automations.length,
+    0,
+  );
+  const counts = `${automations} automation${automations === 1 ? "" : "s"} in ${result.files.length} file${result.files.length === 1 ? "" : "s"}`;
   if (problems.length > 0) {
     const broken = result.files.filter((file) => file.problems.length > 0);
     return check(
       id,
       "warn",
-      `${broken.length} rules file${broken.length === 1 ? "" : "s"} not loaded (${counts})`,
+      `${broken.length} automations file${broken.length === 1 ? "" : "s"} not loaded (${counts})`,
       {
         detail: capLines(problems, 6),
         remediation:
-          "Fix the listed problems (`harbormaster rules list` shows them too); a file with problems contributes no rules.",
+          "Fix the listed problems (`harbormaster automations list` shows them too); a file with problems contributes no automations.",
       },
     );
   }

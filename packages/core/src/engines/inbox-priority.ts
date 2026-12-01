@@ -6,7 +6,7 @@
 // its producer's default, so a typo never empties the Priority tab. Pure.
 
 import type { InboxPriorityInput } from "../contracts/inbox.js";
-import { evaluateCel } from "./rules/cel.js";
+import { evaluateCel } from "./automations/cel.js";
 
 export interface InboxPriorityResult {
   /** One per input item, same order. */

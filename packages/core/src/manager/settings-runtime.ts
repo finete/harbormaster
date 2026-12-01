@@ -6,9 +6,9 @@
 // is the pure engine's (engines/settings.ts); file I/O and the watcher are
 // ConfigAccess's.
 
+import type { JsonSchema } from "../contracts/automations.js";
 import type { CoreLogger } from "../contracts/logger.js";
 import type { GlobalConfig } from "../contracts/model.js";
-import type { JsonSchema } from "../contracts/rules.js";
 import type { ConfigAccess, ConfigChange } from "../contracts/services.js";
 import {
   type ConfigFileError,
@@ -18,8 +18,8 @@ import {
   type SettingsSnapshot,
   type SettingsSource,
 } from "../contracts/settings.js";
+import { sourceSettingsProblems } from "../engines/automations/source-settings.js";
 import { expandHome } from "../engines/onboarding.js";
-import { sourceSettingsProblems } from "../engines/rules/source-settings.js";
 import {
   affectsConfiguration,
   changedConfigKeys,

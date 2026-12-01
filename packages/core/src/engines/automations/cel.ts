@@ -1,10 +1,10 @@
-// Engine: CEL evaluation for rule conditions and `with` templates, via
+// Engine: CEL evaluation for automation conditions and `with` templates, via
 // @marcbachmann/cel-js (zero dependencies). Pure: no I/O. Variables are
-// `event`, `task`, `facts`, `repo` (see contracts/rules.ts RuleVariables).
+// `event`, `task`, `facts`, `repo` (see contracts/automations.ts AutomationVariables).
 // Optional chaining (`a.?b.orValue(x)`) is enabled.
 
 import { type ASTNode, Environment } from "@marcbachmann/cel-js";
-import type { RuleVariables } from "../../contracts/rules.js";
+import type { AutomationVariables } from "../../contracts/automations.js";
 
 const environment = new Environment({
   unlistedVariablesAreDyn: true,
@@ -16,7 +16,7 @@ type Compiled = ((context: Record<string, unknown>) => unknown) & {
   ast: ASTNode;
 };
 
-/** Parsed expressions by source text (rules are re-read every tick). */
+/** Parsed expressions by source text (automations are re-read every tick). */
 const compiled = new Map<string, Compiled>();
 const COMPILED_CAPACITY = 500;
 
@@ -42,7 +42,7 @@ export function parseCelAst(expression: string): ASTNode {
 /** Evaluate a CEL expression; CEL ints come back as JS numbers. */
 export function evaluateCel(
   expression: string,
-  variables: RuleVariables | Record<string, unknown>,
+  variables: AutomationVariables | Record<string, unknown>,
 ): unknown {
   const run = compile(expression);
   return fromCel(run(variables as unknown as Record<string, unknown>));
@@ -51,7 +51,7 @@ export function evaluateCel(
 /** A condition: must evaluate to a boolean (anything else throws). */
 export function evaluateCondition(
   expression: string,
-  variables: RuleVariables,
+  variables: AutomationVariables,
 ): boolean {
   const value = evaluateCel(expression, variables);
   if (typeof value !== "boolean") {
@@ -72,7 +72,7 @@ const EMBEDDED_TEMPLATE = /\$\{([^}]+)\}/g;
  */
 export function renderTemplate(
   value: unknown,
-  variables: RuleVariables,
+  variables: AutomationVariables,
 ): unknown {
   if (typeof value === "string") {
     const whole = value.match(WHOLE_TEMPLATE);

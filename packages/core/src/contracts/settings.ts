@@ -5,6 +5,7 @@
 // against it (engines/settings.ts). Plain data only: no functions, no
 // Electron or filesystem types.
 
+import type { JsonSchema } from "./automations.js";
 import {
   DEFAULT_HARNESS_ID,
   DEFAULT_LAUNCH_BYPASS_PERMISSIONS,
@@ -15,7 +16,6 @@ import {
   DEFAULT_PARENT_REPLY_TIMEOUT_MINUTES,
   MESSAGE_DIRECT_ROUTES,
 } from "./model.js";
-import type { JsonSchema } from "./rules.js";
 
 /** Settings page sections, most used first (decision S7). */
 export type SettingSectionId =

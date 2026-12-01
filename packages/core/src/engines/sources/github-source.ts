@@ -13,13 +13,13 @@ import type {
   Source,
   SourceContext,
   SourcePullRequestFacts,
-} from "../../contracts/rules.js";
+} from "../../contracts/automations.js";
 import {
   DEFAULT_GITHUB_SEARCH_INTERVAL_MS,
   DEFAULT_GITHUB_WATCH_MENTIONS,
   DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS,
 } from "../../contracts/settings.js";
-import { taskSubject } from "../rules/snapshot-diff.js";
+import { taskSubject } from "../automations/snapshot-diff.js";
 
 export const GITHUB_SOURCE_ID = "github";
 
@@ -69,7 +69,7 @@ export const githubSource: Source = {
       if (!observed) {
         // Not observed this tick (lookup failed, done task, ...): a known
         // subject keeps its facts; nothing new appears.
-        if (previousSubjects.has(subject) && task.state !== "done") {
+        if (previousSubjects.has(subject) && task.phase !== "done") {
           snapshots.push({ subject, entity: "pr", facts: {}, stale: true });
         }
         continue;

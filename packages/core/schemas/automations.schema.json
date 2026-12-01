@@ -1,21 +1,147 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://github.com/finete/harbormaster/blob/main/packages/core/schemas/rules.schema.json",
-  "title": "Harbormaster rules file",
-  "description": "Board automation as event → condition → action. `rules.yaml` is the global ordered list; `repos/<repository id>.yaml`, when present, replaces it for that repository.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["rules"],
-  "properties": {
-    "rules": {
-      "type": "array",
-      "items": {
-        "$ref": "#/definitions/rule"
-      }
+  "$id": "https://github.com/finete/harbormaster/blob/main/packages/core/schemas/automations.schema.json",
+  "title": "Harbormaster automations file",
+  "description": "Board automation as event → condition → action. `general.yaml` holds the automations that belong to no type; `types/<id>.yaml` holds one task type (its stages) and the automations that move that type's tasks.",
+  "anyOf": [
+    {
+      "$ref": "#/definitions/generalFile"
+    },
+    {
+      "$ref": "#/definitions/typeFile"
     }
-  },
+  ],
   "definitions": {
-    "rule": {
+    "generalFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["automations"],
+      "properties": {
+        "automations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/automation"
+          }
+        }
+      }
+    },
+    "typeFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "folder", "needs", "stages"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "description": "The type id; the file is named <id>.yaml."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "description": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A lucide icon name."
+        },
+        "folder": {
+          "enum": ["worktree", "pr-checkout", "in-place"],
+          "description": "Where its tasks run by default: their own worktree, a PR's head checkout, or in place."
+        },
+        "needs": {
+          "enum": ["branch", "pull-request", "nothing"],
+          "description": "What a task must already have to change to this type (otherwise: Continue as)."
+        },
+        "defaults": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "agent": {
+              "type": "string",
+              "minLength": 1
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "thinking": {
+              "enum": [
+                "off",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            "prompt": {
+              "type": "string"
+            }
+          }
+        },
+        "stages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/stage"
+          },
+          "description": "Ordered. At least one in each of backlog, in-progress and done; exactly one in done."
+        },
+        "automations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/automation"
+          }
+        }
+      }
+    },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "phase"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "phase": {
+          "enum": ["backlog", "in-progress", "waiting", "done"]
+        },
+        "description": {
+          "type": "string"
+        },
+        "behavior": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A registered stage behavior: review, slack, deploy, author-response, or one an addon provides."
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "startAgent": {
+          "type": "boolean"
+        }
+      }
+    },
+    "automation": {
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "label", "on", "do"],
@@ -29,11 +155,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 40,
-          "description": "Required. Short name shown on the Rules page and with the rule's actions in the task's audit line and History (\"Needs changes\")."
+          "description": "Required. Short name shown on the Automations page and with the automation's actions in the task's audit line and History (\"Needs changes\")."
         },
         "description": {
           "type": "string",
-          "description": "Free-form note about the rule."
+          "description": "Free-form note about the automation."
         },
         "on": {
           "description": "Event type(s): exact (`github.pr.mergedChanged`) or glob (`github.pr.*`; `*` = one segment, `**` = any).",
@@ -53,7 +179,7 @@
         "if": {
           "type": "string",
           "minLength": 1,
-          "description": "CEL over `event`, `task`, `facts`, `repo`; or `js:./file.mjs#fn` (a function in the rules dir returning a boolean)."
+          "description": "CEL over `event`, `task`, `facts`, `repo`; or `js:./file.mjs#fn` (a function in the automations dir returning a boolean)."
         },
         "do": {
           "type": "array",
@@ -172,24 +298,39 @@
       "required": ["to"],
       "properties": {
         "to": {
-          "enum": ["working", "awaiting", "done"]
-        },
-        "kind": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "A stage id of the task's type, or a phase id (backlog, in-progress, waiting, done) meaning the type's first stage in that phase."
         },
         "input": {
           "type": "object",
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Awaiting-kind inputs; for `deploy`, `stage` picks a stage id (default: the entry stage)."
+          "description": "Stage inputs (e.g. `permalink` for a Slack wait)."
+        },
+        "environment": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For a deploy stage: the deploy environment id to enter (default: the first)."
         },
         "enter": {
-          "description": "Run the kind's onEnter side effect (push/open PR, squash-merge). Default false.",
+          "description": "Run the stage behavior's on-entry action (push/open PR, squash-merge). Default false.",
           "anyOf": [
             {
               "type": "boolean"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[\\s\\S]+\\}$"
+            }
+          ]
+        },
+        "outcome": {
+          "description": "How a move into done ends the task. Default completed.",
+          "anyOf": [
+            {
+              "enum": ["completed", "dropped"]
             },
             {
               "type": "string",
@@ -255,6 +396,11 @@
         },
         "prompt": {
           "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The new task's type (e.g. `review`); default derived."
         },
         "repository": {
           "type": "string"

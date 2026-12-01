@@ -1,5 +1,5 @@
-// Engine: the structure-only outline of a rule's CEL condition for the
-// Rules page (docs/rules-page.md decision 5). Top-level `&&` chains become
+// Engine: the structure-only outline of an automation's CEL condition for the
+// Automations page (docs/rules-page.md decision 5). Top-level `&&` chains become
 // `all`, `||` chains `any` (same-operator chains flattened, a
 // parenthesised group kept as its own nested group); every other node is a
 // `leaf` whose text is a verbatim slice of the source with whitespace
@@ -13,7 +13,10 @@
 // starts at `a`), so each range is first widened to balanced parentheses.
 
 import type { ASTNode } from "@marcbachmann/cel-js";
-import type { CelOutline, RuleConditionView } from "../../contracts/rules.js";
+import type {
+  AutomationConditionView,
+  CelOutline,
+} from "../../contracts/automations.js";
 import { parseCelAst } from "./cel.js";
 
 /** The outline of a CEL expression; throws the parser's error when it does not parse. */
@@ -30,10 +33,10 @@ export function outlineCel(source: string): CelOutline {
   }
 }
 
-/** How a rule's `if` reads: absent → `always`, `js:` → the ref, else the CEL outline or its parse error. */
-export function ruleConditionView(
+/** How an automation's `if` reads: absent → `always`, `js:` → the ref, else the CEL outline or its parse error. */
+export function automationConditionView(
   source: string | undefined,
-): RuleConditionView {
+): AutomationConditionView {
   if (source === undefined) return { kind: "always" };
   if (source.startsWith("js:")) return { kind: "js", ref: source };
   try {

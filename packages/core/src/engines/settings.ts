@@ -6,14 +6,14 @@
 // are validated against the registered source and its own `settingsSchema`
 // (S10), described or not.
 
-import type { JsonSchema } from "../contracts/rules.js";
+import type { JsonSchema } from "../contracts/automations.js";
 import {
   SETTINGS_DESCRIPTION,
   type SettingDescription,
   type SettingsPatch,
   type SettingValue,
 } from "../contracts/settings.js";
-import { sourceSettingsProblems } from "./rules/source-settings.js";
+import { sourceSettingsProblems } from "./automations/source-settings.js";
 
 /** The described setting at `key`, if any. */
 export function settingDescription(

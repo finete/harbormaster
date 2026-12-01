@@ -9,7 +9,7 @@ import type {
   CloudEvent,
   Snapshot,
   SourceState,
-} from "../../contracts/rules.js";
+} from "../../contracts/automations.js";
 
 export interface SnapshotDiff {
   events: CloudEvent[];

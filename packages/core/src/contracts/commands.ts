@@ -2,6 +2,15 @@
 // events out". Kept separate from model.ts because these are call-shape
 // contracts, not persisted domain data.
 
+import type {
+  AddonInfo,
+  AuditEntry,
+  AutomationsCheckInput,
+  AutomationsCheckResult,
+  AutomationsListing,
+  CreateTaskActionInput,
+  ListEventsFilter,
+} from "./automations.js";
 import type { DoctorInput, DoctorReport } from "./doctor.js";
 import type { PullRequestPreview } from "./github.js";
 import type {
@@ -60,15 +69,6 @@ import type {
   OnboardingState,
   SetDefaultAgentInput,
 } from "./onboarding.js";
-import type {
-  AddonInfo,
-  AuditEntry,
-  CreateTaskActionInput,
-  ListEventsFilter,
-  RulesCheckInput,
-  RulesCheckResult,
-  RulesListing,
-} from "./rules.js";
 import type { SettingsPatch, SettingsSnapshot } from "./settings.js";
 import type { TaskUsage, TaskUsageQuery, TaskUsageRow } from "./usage.js";
 import type { RepositoryInfo } from "./workspace.js";
@@ -947,32 +947,38 @@ export interface CoreCommands {
    */
   scanOrphanWorktrees(): Promise<OrphanWorktreeReport>;
 
-  // --- Rules engine (see docs/release-plan.md "Rules engine") ------------
+  // --- Automations engine (docs/automations.md) ---------------------------
 
   /**
-   * The rules audit log (every event and every action outcome, with rule
-   * id, file and line), oldest first; `filter.taskId` keeps entries about
-   * one task, `filter.ruleId` (+ `filter.file`) one rule's actions and
-   * warnings, `filter.since` (ISO or `YYYY-MM-DD`) bounds it, `limit`
-   * (default 500) keeps the newest entries.
+   * The automations audit log (every event and every action outcome, with
+   * automation id, file and line), oldest first; `filter.taskId` keeps
+   * entries about one task, `filter.automationId` (+ `filter.file`) one
+   * automation's actions and warnings, `filter.since` (ISO or `YYYY-MM-DD`)
+   * bounds it, `limit` (default 500) keeps the newest entries. Entries keep
+   * their stored `ruleId` field (the log is never rewritten).
    */
   listEvents(filter?: ListEventsFilter): Promise<AuditEntry[]>;
   /**
-   * Dry run: the current rules over recorded events (`replayFrom`, ISO or
-   * `YYYY-MM-DD`; default everything retained), optionally one task's,
-   * evaluated against current task state and facts. Executes nothing.
+   * Dry run: the current automations over recorded events (`replayFrom`,
+   * ISO or `YYYY-MM-DD`; default everything retained), optionally one
+   * task's, evaluated against current task state and facts. Executes
+   * nothing.
    */
-  rulesCheck(input?: RulesCheckInput): Promise<RulesCheckResult>;
+  automationsCheck(
+    input?: AutomationsCheckInput,
+  ): Promise<AutomationsCheckResult>;
   /**
-   * Every rules file as currently loaded (absolute `path`, each rule's
-   * `condition` outline), with its problems (a file with problems
-   * contributes no rules); `enabled` is `config.automation`, and each rule
+   * Every automations file as currently loaded (absolute `path`, each
+   * automation's `condition` outline), grouped as the Automations page shows
+   * it: a tile per type (definition, file, task count), General, and the
+   * moved-aside legacy files; a file with problems contributes no
+   * automations. `enabled` is `config.automation`, and each automation
    * carries its `activity` over the last `activityWindowDays` of the audit
    * log.
    */
-  listRules(): Promise<RulesListing>;
+  listAutomations(): Promise<AutomationsListing>;
   /** Flip `config.automation`; the next refresh honours it. */
-  setRulesEnabled(enabled: boolean): Promise<void>;
+  setAutomationsEnabled(enabled: boolean): Promise<void>;
   /** The built-in sources (read-only) and every user addon, loaded or skipped with its problems. */
   listAddons(): Promise<AddonInfo[]>;
 
@@ -1046,8 +1052,8 @@ export interface CoreCommands {
   githubAuthStatus(): Promise<GithubAuthStatus>;
   /** Turn an event source on or off (`sources.<id>.enabled`; e.g. `github`). */
   setSourceEnabled(sourceId: string, enabled: boolean): Promise<void>;
-  /** Write the default `rules.yaml` when missing (never overwrites). */
-  ensureDefaultRules(): Promise<{ created: boolean }>;
+  /** Write the shipped `general.yaml` and built-in type files that are missing (never overwrites); resolves the files created. */
+  ensureDefaultAutomations(): Promise<{ created: string[] }>;
   /** Stamp `onboardingCompletedAt`: the wizard does not show again. */
   completeOnboarding(): Promise<OnboardingState>;
 

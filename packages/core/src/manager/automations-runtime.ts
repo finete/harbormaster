@@ -1,39 +1,41 @@
-// Manager-side workflow of the rules engine: one refresh tick = poll the
-// due sources → diff snapshots into events (plus natively pushed events) →
-// audit → match rules → arbitrate → execute through core commands → audit
-// outcomes. Owned by CoreManager (which supplies the action executor, i.e.
-// its own moveTask/toAwait/toDone/createTask/sendTaskMessage), so this is
-// not a second client-facing Manager. Runs only from `refresh()`, which
-// only the app calls: the single automation host.
+// Manager-side workflow of the automations engine: one refresh tick = poll
+// the due sources → diff snapshots into events (plus natively pushed events)
+// → audit → match automations → arbitrate → execute through core commands →
+// audit outcomes. Owned by CoreManager (which supplies the action executor,
+// i.e. its own moveTask/toDone/createTask/sendTaskMessage), so this is not a
+// second client-facing Manager. Runs only from `refresh()`, which only the
+// app calls: the single automation host. It also owns the automations folder
+// (docs/automations.md A1): the one-time rules → automations migration, the
+// shipped defaults, the managed guide, and the task types the type files
+// define, which it hands to the manager (`onTaskTypes`).
 //
-// Moves that did not apply (superseded by an earlier rule, refused, or
+// Moves that did not apply (superseded by an earlier automation, refused, or
 // failed) are kept in a persisted pending queue and re-evaluated against
 // fresh state on the next tick — the level-triggered behavior the retired
 // movers had ("deployed and ready to land" retries until it lands).
 
-import type { CoreLogger } from "../contracts/logger.js";
-import type { GlobalConfig, Task } from "../contracts/model.js";
 import type {
   AddonAccess,
   AddonInfo,
   AuditActionEntry,
   AuditEntry,
   AuditLogAccess,
+  Automation,
+  AutomationFile,
+  AutomationFileText,
+  AutomationRepoView,
+  AutomationsCheckInput,
+  AutomationsCheckPlan,
+  AutomationsCheckResult,
+  AutomationsFileAccess,
+  AutomationsListing,
+  AutomationVariables,
   CloudEvent,
   CreateTaskActionInput,
   InboxActionInput,
   ListEventsFilter,
   MessageActionInput,
-  PendingRuleMove,
-  RuleFile,
-  RuleFileText,
-  RuleRepoView,
-  RulesCheckInput,
-  RulesCheckPlan,
-  RulesCheckResult,
-  RulesFileAccess,
-  RulesListing,
-  RuleVariables,
+  PendingAutomationMove,
   Snapshot,
   Source,
   SourceContext,
@@ -42,43 +44,60 @@ import type {
   SourceServices,
   SourceState,
   SourceStateAccess,
-} from "../contracts/rules.js";
+} from "../contracts/automations.js";
+import type { CoreLogger } from "../contracts/logger.js";
+import type { GlobalConfig, Task } from "../contracts/model.js";
 import type { ConfigAccess } from "../contracts/services.js";
-import { builtinAwaitingKinds } from "../engines/awaiting-kinds.js";
+import type { TaskTypeDefinition } from "../contracts/stages.js";
 import {
-  foldRuleActivity,
-  RULE_ACTIVITY_WINDOW_DAYS,
-  ruleActivityKey,
-  ruleActivitySince,
-} from "../engines/rules/activity.js";
-import { validateAddons } from "../engines/rules/addons.js";
-import { defaultRulesYaml } from "../engines/rules/default-rules.js";
+  AUTOMATION_ACTIVITY_WINDOW_DAYS,
+  automationActivityKey,
+  automationActivitySince,
+  foldAutomationActivity,
+} from "../engines/automations/activity.js";
+import { validateAddons } from "../engines/automations/addons.js";
 import {
+  BUILTIN_STAGE_BEHAVIORS,
+  type ParsedAutomationFile,
+  parseAutomationFile,
+} from "../engines/automations/automation-files.js";
+import { AUTOMATIONS_MANAGED_FILES } from "../engines/automations/automations-guide.js";
+import {
+  DEFAULT_AUTOMATION_FILES,
+  defaultAutomationFiles,
+} from "../engines/automations/default-files.js";
+import {
+  type AutomationWarning,
   type EvaluationContext,
-  matchRules,
+  matchAutomations,
   moveRefusal,
-  type PlannedRuleAction,
+  type PlannedAutomationAction,
   planActions,
   type ResolvedMove,
-  type RuleWarning,
-} from "../engines/rules/evaluation.js";
+} from "../engines/automations/evaluation.js";
 import {
-  GLOBAL_RULES_FILE,
-  parseRuleFile,
-  repositoryRulesFile,
-} from "../engines/rules/rule-files.js";
-import { RULES_MANAGED_FILES } from "../engines/rules/rules-guide.js";
+  legacyReposInboxText,
+  planRulesMigration,
+} from "../engines/automations/migration.js";
 import {
   diffSnapshots,
   taskIdOfSubject,
-} from "../engines/rules/snapshot-diff.js";
-import { sourceSettingsProblems } from "../engines/rules/source-settings.js";
+} from "../engines/automations/snapshot-diff.js";
+import { sourceSettingsProblems } from "../engines/automations/source-settings.js";
+import {
+  buildAutomationsListing,
+  resolveTaskTypes,
+} from "../engines/automations/type-registry.js";
 import {
   automationConfigProblems,
+  legacyAwaitingKindOf,
+  legacyStateOf,
   repositoryViews,
-  toRuleRepoView,
-  toRuleTaskView,
-} from "../engines/rules/views.js";
+  taskPhaseOf,
+  taskStageOf,
+  toAutomationRepoView,
+  toAutomationTaskView,
+} from "../engines/automations/views.js";
 import {
   BUILTIN_ADDON_NAME,
   builtinSources,
@@ -95,6 +114,7 @@ export interface ActionResult {
 
 /** Provenance handed to every executed action. */
 export interface ActionProvenance {
+  /** The automation's id (named `ruleId` as stored on inbox items and messages). */
   ruleId: string;
   eventId: string;
   /** The event's source (`github`, an addon id). */
@@ -102,8 +122,8 @@ export interface ActionProvenance {
   taskId?: string;
 }
 
-/** Core commands the rules call; implemented by CoreManager. */
-export interface RuleActionExecutor {
+/** Core commands the automations call; implemented by CoreManager. */
+export interface AutomationActionExecutor {
   move(
     task: Task,
     move: ResolvedMove,
@@ -124,14 +144,14 @@ export interface RuleActionExecutor {
   ): Promise<ActionResult>;
 }
 
-export interface RulesRuntimeDependencies {
-  rules: RulesFileAccess;
+export interface AutomationsRuntimeDependencies {
+  automations: AutomationsFileAccess;
   state: SourceStateAccess;
   audit: AuditLogAccess;
   addons?: AddonAccess;
   config: ConfigAccess;
   now(): Date;
-  /** Rules-file problems are logged here once per file content (`[core:rules]`). */
+  /** Automations-file problems are logged here once per file content (`[core:automations]`). */
   logger?: CoreLogger;
   /** Source I/O minus the per-tick PR observations (added per tick). */
   services: {
@@ -139,18 +159,25 @@ export interface RulesRuntimeDependencies {
     http: SourceServices["http"];
     tasks?: SourceServices["tasks"];
   };
+  /**
+   * Hands the loaded task types to the manager (`CoreManager.setTaskTypes`):
+   * after every load, when the set changed.
+   */
+  onTaskTypes?: (types: readonly TaskTypeDefinition[]) => void;
+  /** Files an Other inbox item (the folder migration's note about moved-aside per-repository files). */
+  notifyInbox?: (item: { title: string; body: string }) => Promise<void>;
 }
 
-export interface RulesTickInput {
+export interface AutomationsTickInput {
   tasks: readonly Task[];
   config: GlobalConfig;
   /** This tick's PR observations by task id (see SourceServices.github.observed). */
   observed: ReadonlyMap<string, { status?: unknown }>;
   protectedPaths: readonly string[];
-  executor: RuleActionExecutor;
+  executor: AutomationActionExecutor;
 }
 
-export interface RulesTickResult {
+export interface AutomationsTickResult {
   /** Problems to surface as refresh warnings (already deduplicated where noisy). */
   warnings: string[];
   /** Source observation failures (connectivity-classified by the caller). */
@@ -161,7 +188,7 @@ export interface RulesTickResult {
 
 const SEEN_WINDOW = 500;
 
-export class RulesRuntime {
+export class AutomationsRuntime {
   private readonly eventIds = new UuidGenerator();
   /** Built-in source ids plus loaded addon source ids (stage hooks may name any). */
   private known: ReadonlySet<string> = new Set(
@@ -169,30 +196,44 @@ export class RulesRuntime {
   );
   private defaultsEnsured = false;
   private managedWritten = false;
+  private migrated = false;
+  /** Stage behavior ids a type file may name (built-ins plus loaded addons). */
+  private behaviorIds: ReadonlySet<string> = new Set(
+    BUILTIN_STAGE_BEHAVIORS.map((behavior) => behavior.id),
+  );
+  /** The types last handed to the manager (JSON), to publish only changes. */
+  private publishedTypes: string | undefined;
+  /** The types of the last load, for move resolution. */
+  private types: readonly TaskTypeDefinition[] = [];
   private addonLoad:
-    | Promise<{ sources: Source[]; infos: AddonInfo[]; problems: string[] }>
+    | Promise<{
+        sources: Source[];
+        infos: AddonInfo[];
+        problems: string[];
+        warnings: string[];
+      }>
     | undefined;
-  private readonly parsedFiles = new Map<string, RuleFile>();
-  /** Problems already reported once (rule files, addons, settings, config). */
+  private readonly parsedFiles = new Map<string, ParsedAutomationFile>();
+  /** Problems already reported once (automation files, addons, settings, config). */
   private readonly reported = new Set<string>();
   private readonly subscriptions = new Map<string, () => void>();
   private readonly pushed: Array<{ source: string; event: SourceEmit }> = [];
 
-  constructor(private readonly deps: RulesRuntimeDependencies) {}
+  constructor(private readonly deps: AutomationsRuntimeDependencies) {}
 
-  /** One automation tick. Never throws for a rule/source problem. */
-  async tick(input: RulesTickInput): Promise<RulesTickResult> {
+  /** One automation tick. Never throws for an automation/source problem. */
+  async tick(input: AutomationsTickInput): Promise<AutomationsTickResult> {
     const warnings: string[] = [];
     const sourceFailures: string[] = [];
-    warnings.push(...(await this.ensureManagedFiles()));
-    await this.ensureDefaultRules(warnings);
-    const files = await this.loadRuleFiles(warnings);
+    warnings.push(...(await this.prepareFolder()));
+    await this.ensureDefaultFiles(warnings);
+    const files = await this.loadFiles(warnings);
     const sources = await this.activeSources(input.config, warnings);
     const known = new Set(sources.all.map((source) => source.id));
     this.reportOnce(warnings, automationConfigProblems(input.config, known));
 
     const liveTasks = input.tasks.filter((task) => !task.archivedAt);
-    const taskViews = liveTasks.map(toRuleTaskView);
+    const taskViews = liveTasks.map(toAutomationTaskView);
     const repositories = repositoryViews(input.config, known);
     const now = this.deps.now();
     const time = now.toISOString();
@@ -290,34 +331,29 @@ export class RulesRuntime {
     const pendingByKey = new Map(
       pending.map((entry) => [pendingKey(entry.ruleId, entry.taskId), entry]),
     );
-    const matched = await matchRules(events, pending, context);
+    const matched = await matchAutomations(events, pending, context);
     this.auditWarnings(matched.warnings, time, audit, warnings);
     const planned = await planActions(matched.candidates, context);
     this.auditWarnings(planned.warnings, time, audit, warnings);
 
     // 3. Execute.
     let changed = false;
-    const nextPending = new Map<string, PendingRuleMove>();
+    const nextPending = new Map<string, PendingAutomationMove>();
     for (const action of planned.actions) {
-      // Where a move starts, read before it runs (the audit's "Review → Working").
+      // Where a move starts, read before it runs (the audit's "In review → In progress").
       const before =
         action.action === "move" && action.candidate.taskId
           ? tasksById.get(action.candidate.taskId)
           : undefined;
-      const from: AuditActionEntry["from"] = before
-        ? {
-            state: before.state,
-            ...(before.state === "awaiting" && before.awaiting
-              ? { awaitingKind: before.awaiting.kind }
-              : {}),
-          }
-        : undefined;
+      const from = before ? movedFrom(before) : undefined;
       const result = await this.execute(action, tasksById, input, warnings);
       if (result.outcome === "applied" && action.action !== "inbox") {
         changed = true;
       }
       const taskId = action.candidate.taskId;
-      const key = taskId ? pendingKey(action.candidate.rule.id, taskId) : "";
+      const key = taskId
+        ? pendingKey(action.candidate.automation.id, taskId)
+        : "";
       const previous = key ? pendingByKey.get(key) : undefined;
       const retryRepeat =
         action.candidate.retry &&
@@ -334,8 +370,8 @@ export class RulesRuntime {
           result.outcome === "failed")
       ) {
         nextPending.set(key, {
-          ruleId: action.candidate.rule.id,
-          file: action.candidate.rule.file,
+          ruleId: action.candidate.automation.id,
+          file: action.candidate.automation.file,
           event: action.candidate.event,
           taskId,
           lastOutcome: result.outcome,
@@ -350,15 +386,15 @@ export class RulesRuntime {
     return { warnings, sourceFailures, changed };
   }
 
-  /** `rulesCheck`: current rules over recorded events, nothing executed. */
+  /** `automationsCheck`: current automations over recorded events, nothing executed. */
   async check(
-    input: RulesCheckInput,
+    input: AutomationsCheckInput,
     tasks: readonly Task[],
     config: GlobalConfig,
-  ): Promise<RulesCheckResult> {
+  ): Promise<AutomationsCheckResult> {
     const warnings: string[] = [];
-    await this.ensureManagedFiles();
-    const files = await this.loadRuleFiles(warnings, true);
+    await this.prepareFolder();
+    const files = await this.loadFiles(warnings, true);
     const sources = await this.activeSources(config, warnings, true);
     const known = new Set(sources.all.map((source) => source.id));
     const states = new Map<string, SourceState>();
@@ -380,9 +416,9 @@ export class RulesRuntime {
         entry.kind === "event" &&
         (!input.taskId || entry.event.subject === `task/${input.taskId}`),
     );
-    const plans: RulesCheckPlan[] = [];
+    const plans: AutomationsCheckPlan[] = [];
     for (const { event } of recorded) {
-      const matched = await matchRules([event], [], context);
+      const matched = await matchAutomations([event], [], context);
       const planned = await planActions(matched.candidates, context);
       for (const warning of [...matched.warnings, ...planned.warnings]) {
         warnings.push(warning.message);
@@ -395,8 +431,8 @@ export class RulesRuntime {
           ...(action.candidate.taskId
             ? { taskId: action.candidate.taskId }
             : {}),
-          ruleId: action.candidate.rule.id,
-          file: action.candidate.rule.file,
+          ruleId: action.candidate.automation.id,
+          file: action.candidate.automation.file,
           line: action.line,
           action: action.action,
           with: action.with,
@@ -424,8 +460,8 @@ export class RulesRuntime {
           entry.taskId === filter.taskId ||
           (entry.kind === "event" &&
             entry.event.subject === `task/${filter.taskId}`)) &&
-        (!filter.ruleId ||
-          (entry.kind !== "event" && entry.ruleId === filter.ruleId)) &&
+        (!filter.automationId ||
+          (entry.kind !== "event" && entry.ruleId === filter.automationId)) &&
         (!filter.file ||
           (entry.kind !== "event" && entry.file === filter.file)),
     );
@@ -452,28 +488,54 @@ export class RulesRuntime {
     );
   }
 
-  /** Every rules file as loaded, each rule with its activity over the window. */
-  async listRules(enabled: boolean): Promise<RulesListing> {
+  /**
+   * The Automations page's listing: every file as loaded (a tile per type
+   * with its stages' file and task count, General, the moved-aside legacy
+   * files), each automation with its activity over the window.
+   */
+  async listAutomations(
+    enabled: boolean,
+    tasks: readonly Task[],
+  ): Promise<AutomationsListing> {
     const now = this.deps.now();
-    const windowDays = RULE_ACTIVITY_WINDOW_DAYS;
-    await this.ensureManagedFiles();
+    const windowDays = AUTOMATION_ACTIVITY_WINDOW_DAYS;
+    await this.prepareFolder();
     const [files, entries] = await Promise.all([
-      this.loadRuleFiles([], true),
+      this.loadFiles([], true),
       this.deps.audit
-        .read(ruleActivitySince(now, windowDays))
+        .read(automationActivitySince(now, windowDays))
         .catch((): AuditEntry[] => []),
     ]);
-    const activity = foldRuleActivity(entries, now, windowDays);
+    const activity = foldAutomationActivity(entries, now, windowDays);
+    const withActivity = (automation: Automation): Automation => {
+      // Entries recorded before the rename name the old `rules.yaml`.
+      const summary =
+        activity.get(automationActivityKey(automation.file, automation.id)) ??
+        activity.get(automationActivityKey(LEGACY_RULES_FILE, automation.id));
+      return summary ? { ...automation, activity: summary } : automation;
+    };
+    const decorate = (file: AutomationFile): AutomationFile => ({
+      ...file,
+      automations: file.automations.map(withActivity),
+    });
+    const listing = buildAutomationsListing(
+      files,
+      tasks,
+      this.deps.automations.dir,
+    );
     return {
-      files: files.map((file) => ({
-        ...file,
-        rules: file.rules.map((rule) => {
-          const summary = activity.get(ruleActivityKey(rule.file, rule.id));
-          return summary ? { ...rule, activity: summary } : rule;
-        }),
+      types: listing.types.map((entry) => ({
+        ...entry,
+        file: decorate(entry.file),
       })),
+      general: decorate(listing.general),
+      legacy: listing.legacy,
+      ...(listing.broken && listing.broken.length > 0
+        ? { broken: listing.broken }
+        : {}),
       enabled,
       activityWindowDays: windowDays,
+      dir: listing.dir,
     };
   }
 
@@ -496,12 +558,10 @@ export class RulesRuntime {
           ? { settingsSchema: source.settingsSchema }
           : {}),
       })),
-      awaitingKinds: builtinAwaitingKinds.map((kind) => ({
-        id: kind.id,
-        label: kind.label,
-        description: kind.description,
-      })),
-      suggestedRules: defaultRulesYaml(),
+      stages: BUILTIN_STAGE_BEHAVIORS.map((behavior) => ({ ...behavior })),
+      suggestedRules: DEFAULT_AUTOMATION_FILES[
+        "types/development.yaml"
+      ] as string,
       loaded: true,
       problems: [],
     };
@@ -526,95 +586,157 @@ export class RulesRuntime {
   }
 
   /**
-   * Make sure the global `rules.yaml` exists (the onboarding wizard's
-   * GitHub step): written with the defaults when missing, never
-   * overwritten. Rejects when it could not be written.
+   * Make sure the shipped files exist (the onboarding wizard's GitHub step,
+   * "Restore defaults"): `general.yaml` and the built-in type files are
+   * written when missing, never overwritten. Resolves the files it created;
+   * rejects when a file could not be written.
    */
-  async ensureDefaults(): Promise<{ created: boolean }> {
-    await this.ensureManagedFiles();
-    const existed = await this.deps.rules.hasGlobalRules();
-    if (existed) return { created: false };
-    // Deleted since the last tick: write the defaults again.
-    this.defaultsEnsured = false;
+  async ensureDefaults(): Promise<{ created: string[] }> {
+    await this.prepareFolder();
     const warnings: string[] = [];
-    await this.ensureDefaultRules(warnings);
-    if (!(await this.deps.rules.hasGlobalRules())) {
-      throw new Error(
-        warnings[0] ?? "Could not write the default rules (rules.yaml).",
-      );
-    }
-    return { created: true };
+    const created = await this.writeMissingDefaults(warnings);
+    if (warnings.length > 0) throw new Error(warnings[0]);
+    this.defaultsEnsured = true;
+    return { created };
   }
 
   /**
-   * Rewrite the managed agent guide in the rules dir (`AGENTS.md` and a
-   * `CLAUDE.md` importing it) once per start, so an agent editing rules
-   * there has the language reference. Never touches rule files. Returns
-   * the problem (once) when it could not be written.
+   * One pass over the automations folder for every refresh tick (automations
+   * on or off): the one-time migration, the managed agent guide, the shipped
+   * defaults (once per start), then the files as loaded: the task types they
+   * define are handed to the manager. Returns the problems to surface (once).
    */
-  async ensureManagedFiles(): Promise<string[]> {
-    if (this.managedWritten) return [];
-    const warnings: string[] = [];
-    try {
-      await this.deps.rules.writeManaged(RULES_MANAGED_FILES);
-      this.managedWritten = true;
-    } catch (error) {
-      this.reportOnce(warnings, [
-        `Could not write the rules guide (AGENTS.md): ${describe(error)}`,
-      ]);
-    }
+  async syncFiles(): Promise<string[]> {
+    const warnings = await this.prepareFolder();
+    await this.ensureDefaultFiles(warnings);
+    await this.loadFiles(warnings);
     return warnings;
   }
 
   // --- internals --------------------------------------------------------
 
-  private async ensureDefaultRules(warnings: string[]): Promise<void> {
-    if (this.defaultsEnsured) return;
-    try {
-      if (!(await this.deps.rules.hasGlobalRules())) {
-        const legacy = (await this.deps.config.legacyMoverOrders?.()) ?? {
-          repositories: {},
-        };
-        const files: Record<string, string> = {
-          [GLOBAL_RULES_FILE]: defaultRulesYaml(legacy.global),
-        };
-        for (const [repositoryId, movers] of Object.entries(
-          legacy.repositories,
-        )) {
-          if (repositoryId.split("/").includes("..")) continue;
-          files[repositoryRulesFile(repositoryId)] = defaultRulesYaml(movers);
-        }
-        await this.deps.rules.writeDefaults(files);
+  /**
+   * The one-time folder migration (docs/automations.md A10), then the
+   * managed `AGENTS.md` / `CLAUDE.md` (once per start), so an agent editing
+   * automations has the language reference. Never touches automation files.
+   */
+  private async prepareFolder(): Promise<string[]> {
+    const warnings: string[] = [];
+    await this.migrateOnce(warnings);
+    if (!this.managedWritten) {
+      try {
+        await this.deps.automations.writeManaged(AUTOMATIONS_MANAGED_FILES);
+        this.managedWritten = true;
+      } catch (error) {
+        this.reportOnce(warnings, [
+          `Could not write the automations guide (AGENTS.md): ${describe(error)}`,
+        ]);
       }
-      this.defaultsEnsured = true;
+    }
+    return warnings;
+  }
+
+  /** `rules/` → `automations/` once; a no-op when `automations/` exists or there is no `rules/`. */
+  private async migrateOnce(warnings: string[]): Promise<void> {
+    if (this.migrated) return;
+    try {
+      const legacy = await this.deps.automations.readLegacyFolder();
+      if (legacy) {
+        const now = this.deps.now();
+        const date = now.toISOString().slice(0, 10).replace(/-/g, "");
+        const result = planRulesMigration(legacy, date);
+        const done = await this.deps.automations.migrateLegacyFolder(
+          result.plan,
+        );
+        if (done) {
+          this.deps.logger?.info(
+            "automations",
+            `rules folder migrated to automations (backup ${done.backup ?? "none"}; defaults ${result.defaultsReplaced ? "replaced" : "kept"}; edited ${result.editedDefaults.join(",") || "none"}; deleted ${result.deletedDefaults.join(",") || "none"})`,
+            { count: done.legacyRepos.length },
+          );
+          this.reportOnce(
+            warnings,
+            result.problems.map(
+              (problem) =>
+                `Rules migration kept this as written (fix it in automations/general.yaml): ${problem}`,
+            ),
+          );
+          if (done.legacyRepos.length > 0) {
+            await this.deps.notifyInbox?.(
+              legacyReposInboxText(done.legacyRepos),
+            );
+          }
+        }
+      }
+      this.migrated = true;
     } catch (error) {
       this.reportOnce(warnings, [
-        `Could not write the default rules: ${describe(error)}`,
+        `Could not migrate the rules folder to automations: ${describe(error)}`,
       ]);
     }
   }
 
-  private async loadRuleFiles(
+  private async ensureDefaultFiles(warnings: string[]): Promise<void> {
+    if (this.defaultsEnsured) return;
+    const before = warnings.length;
+    await this.writeMissingDefaults(warnings);
+    if (warnings.length === before) this.defaultsEnsured = true;
+  }
+
+  /** Write the shipped files that do not exist yet; resolves the ones created. */
+  private async writeMissingDefaults(warnings: string[]): Promise<string[]> {
+    try {
+      // Tied to the legacy `movers` config: a pre-rules config that turned
+      // movers off gets default files without their automations.
+      const legacy = (await this.deps.config.legacyMoverOrders?.()) ?? {
+        repositories: {},
+      };
+      const files = legacy.global
+        ? defaultAutomationFiles({
+            movers: legacy.global.filter(
+              (mover): mover is "github-review" | "deployment-pipeline" =>
+                mover === "github-review" || mover === "deployment-pipeline",
+            ),
+          })
+        : DEFAULT_AUTOMATION_FILES;
+      return await this.deps.automations.writeDefaults(files);
+    } catch (error) {
+      this.reportOnce(warnings, [
+        `Could not write the default automations: ${describe(error)}`,
+      ]);
+      return [];
+    }
+  }
+
+  /**
+   * Every file as parsed (cached by content), the task types they define
+   * handed to the manager when they changed.
+   */
+  private async loadFiles(
     warnings: string[],
     quiet = false,
-  ): Promise<RuleFile[]> {
-    let texts: RuleFileText[];
+  ): Promise<ParsedAutomationFile[]> {
+    await this.loadAddons();
+    let texts: AutomationFileText[];
     try {
-      texts = await this.deps.rules.readRuleFiles();
+      texts = await this.deps.automations.readFiles();
     } catch (error) {
       if (!quiet) {
-        this.reportOnce(warnings, [`Could not read rules: ${describe(error)}`]);
+        this.reportOnce(warnings, [
+          `Could not read automations: ${describe(error)}`,
+        ]);
       }
       return [];
     }
-    const files: RuleFile[] = [];
+    const behaviors = [...this.behaviorIds].sort().join(",");
+    const files: ParsedAutomationFile[] = [];
     for (const text of texts) {
-      const key = `${text.file}\u0000${text.path}\u0000${text.text}`;
+      const key = `${text.file}\u0000${text.path}\u0000${behaviors}\u0000${text.text}`;
       let parsed = this.parsedFiles.get(key);
       if (!parsed) {
-        parsed = parseRuleFile(text);
+        parsed = parseAutomationFile(text, { behaviorIds: this.behaviorIds });
         this.parsedFiles.set(key, parsed);
-        logRuleFileProblems(this.deps.logger, parsed);
+        logAutomationFileProblems(this.deps.logger, parsed);
         if (this.parsedFiles.size > 200) {
           const oldest = this.parsedFiles.keys().next().value;
           if (oldest !== undefined) this.parsedFiles.delete(oldest);
@@ -623,19 +745,32 @@ export class RulesRuntime {
       if (!quiet) {
         this.reportOnce(
           warnings,
-          parsed.problems.map((problem) => `Rules not loaded: ${problem}`),
+          parsed.problems.map(
+            (problem) => `Automations not loaded: ${problem}`,
+          ),
           key,
         );
       }
       files.push(parsed);
     }
+    this.publishTypes(files);
     return files;
+  }
+
+  /** Resolve the types the files define and hand them to the manager when they changed. */
+  private publishTypes(files: readonly ParsedAutomationFile[]): void {
+    this.types = resolveTaskTypes(files);
+    const serialized = JSON.stringify(this.types);
+    if (serialized === this.publishedTypes) return;
+    this.publishedTypes = serialized;
+    this.deps.onTaskTypes?.(this.types);
   }
 
   private loadAddons(): Promise<{
     sources: Source[];
     infos: AddonInfo[];
     problems: string[];
+    warnings: string[];
   }> {
     this.addonLoad ??= (async () => {
       const discovered = this.deps.addons
@@ -651,8 +786,14 @@ export class RulesRuntime {
       const validated = validateAddons(
         discovered,
         new Set(builtinSources.map((source) => source.id)),
-        new Set(builtinAwaitingKinds.map((kind) => kind.id)),
+        new Set(BUILTIN_STAGE_BEHAVIORS.map((behavior) => behavior.id)),
       );
+      this.behaviorIds = new Set([
+        ...BUILTIN_STAGE_BEHAVIORS.map((behavior) => behavior.id),
+        ...validated.infos
+          .filter((info) => info.loaded)
+          .flatMap((info) => info.stages.map((stage) => stage.id)),
+      ]);
       this.known = new Set([
         ...builtinSources.map((source) => source.id),
         ...validated.sources.map((source) => source.id),
@@ -668,7 +809,10 @@ export class RulesRuntime {
     quiet = false,
   ): Promise<{ all: Source[]; enabled: Set<string> }> {
     const addons = await this.loadAddons();
-    if (!quiet) this.reportOnce(warnings, addons.problems);
+    if (!quiet) {
+      this.reportOnce(warnings, addons.problems);
+      this.reportOnce(warnings, addons.warnings);
+    }
     const all = [...builtinSources, ...addons.sources];
     const enabled = new Set<string>();
     for (const source of all) {
@@ -752,14 +896,14 @@ export class RulesRuntime {
   }
 
   private evaluationContext(
-    files: readonly RuleFile[],
+    files: readonly AutomationFile[],
     tasksById: ReadonlyMap<string, Task>,
     states: ReadonlyMap<string, SourceState>,
     config: GlobalConfig,
     known: ReadonlySet<string>,
   ): EvaluationContext {
-    const repoView = (repositoryId: string): RuleRepoView =>
-      toRuleRepoView(
+    const repoView = (repositoryId: string): AutomationRepoView =>
+      toAutomationRepoView(
         repositoryId,
         config.repositories?.[repositoryId]?.deployment,
         known,
@@ -767,9 +911,9 @@ export class RulesRuntime {
     return {
       files,
       task: (taskId) => tasksById.get(taskId),
-      variables: (event, task): RuleVariables => {
+      variables: (event, task): AutomationVariables => {
         const subject = task ? `task/${task.id}` : event.subject;
-        const facts: RuleVariables["facts"] = {};
+        const facts: AutomationVariables["facts"] = {};
         for (const [sourceId, state] of states) {
           facts[sourceId] = subject
             ? (state.subjects[subject]?.facts ?? {})
@@ -777,20 +921,23 @@ export class RulesRuntime {
         }
         return {
           event,
-          task: task ? toRuleTaskView(task) : null,
+          task: task ? toAutomationTaskView(task) : null,
           facts,
           repo: task?.repositoryId ? repoView(task.repositoryId) : null,
         };
       },
-      stages: (repositoryId) =>
+      environments: (repositoryId) =>
         repositoryId
-          ? repoView(repositoryId).deployment.stages.map((stage) => ({
-              id: stage.id,
-              label: stage.label,
-              ...(stage.hook ? { hook: stage.hook } : {}),
-              options: stage.options,
-            }))
+          ? repoView(repositoryId).deployment.environments.map(
+              (environment) => ({
+                id: environment.id,
+                label: environment.label,
+                ...(environment.hook ? { hook: environment.hook } : {}),
+                options: environment.options,
+              }),
+            )
           : [],
+      type: (typeId) => this.types.find((type) => type.id === typeId),
       callJs: (reference, argument) => this.callJs(reference, argument),
     };
   }
@@ -800,7 +947,7 @@ export class RulesRuntime {
     if (!match?.[1] || !match[2]) {
       throw new Error(`Invalid JS reference: ${reference}`);
     }
-    const module = await this.deps.rules.importModule(match[1]);
+    const module = await this.deps.automations.importModule(match[1]);
     const fn = module[match[2]];
     if (typeof fn !== "function") {
       throw new Error(`${match[1]} does not export a function ${match[2]}`);
@@ -809,9 +956,9 @@ export class RulesRuntime {
   }
 
   private async execute(
-    action: PlannedRuleAction,
+    action: PlannedAutomationAction,
     tasksById: Map<string, Task>,
-    input: RulesTickInput,
+    input: AutomationsTickInput,
     warnings: string[],
   ): Promise<{
     outcome: AuditActionEntry["outcome"];
@@ -826,7 +973,7 @@ export class RulesRuntime {
       };
     }
     const provenance: ActionProvenance = {
-      ruleId: action.candidate.rule.id,
+      ruleId: action.candidate.automation.id,
       eventId: action.candidate.event.id,
       source: action.candidate.event.source,
       ...(action.candidate.taskId ? { taskId: action.candidate.taskId } : {}),
@@ -887,29 +1034,29 @@ export class RulesRuntime {
         : undefined;
       const detail = describe(error);
       warnings.push(
-        `Rule ${action.candidate.rule.id}${task ? ` (${task.title})` : ""}: ${action.action} failed: ${detail}`,
+        `Automation ${action.candidate.automation.id}${task ? ` (${task.title})` : ""}: ${action.action} failed: ${detail}`,
       );
       return { outcome: "failed", detail, reason: "action error" };
     }
   }
 
   private auditWarnings(
-    ruleWarnings: readonly RuleWarning[],
+    automationWarnings: readonly AutomationWarning[],
     time: string,
     audit: AuditEntry[],
     warnings: string[],
   ): void {
-    for (const warning of ruleWarnings) {
+    for (const warning of automationWarnings) {
       audit.push({
         kind: "warning",
         at: time,
         message: warning.message,
         ...(warning.taskId ? { taskId: warning.taskId } : {}),
-        ...(warning.rule
+        ...(warning.automation
           ? {
-              ruleId: warning.rule.id,
-              file: warning.rule.file,
-              line: warning.rule.line,
+              ruleId: warning.automation.id,
+              file: warning.automation.file,
+              line: warning.automation.line,
             }
           : {}),
         ...(warning.eventId ? { eventId: warning.eventId } : {}),
@@ -933,19 +1080,36 @@ export class RulesRuntime {
   }
 }
 
-/** One warning line per problem of a freshly parsed rules file, with its file and rule id. */
-function logRuleFileProblems(
+/** The file the audit log named before the rename (activity of old entries folds under it). */
+const LEGACY_RULES_FILE = "rules.yaml";
+
+/** One warning line per problem of a freshly parsed automations file, with its file and automation id. */
+function logAutomationFileProblems(
   logger: CoreLogger | undefined,
-  parsed: RuleFile,
+  parsed: AutomationFile,
 ): void {
   if (!logger) return;
   for (const problem of parsed.problems) {
-    const ruleId = /rule "([^"]+)"/.exec(problem)?.[1];
-    logger.warn("rules", `rules not loaded: ${problem}`, {
+    const automationId = /automation "([^"]+)"/.exec(problem)?.[1];
+    logger.warn("automations", `automations not loaded: ${problem}`, {
       file: parsed.path,
-      ...(ruleId ? { ruleId } : {}),
+      ...(automationId ? { automationId } : {}),
     });
   }
+}
+
+/** Where a move started (the audit's "In review → In progress"), with the legacy pair for older readers. */
+function movedFrom(task: Task): NonNullable<AuditActionEntry["from"]> {
+  const phase = taskPhaseOf(task);
+  const stage = taskStageOf(task);
+  return {
+    phase,
+    stage,
+    state: legacyStateOf(phase),
+    ...(phase === "waiting"
+      ? { awaitingKind: legacyAwaitingKindOf(stage) }
+      : {}),
+  };
 }
 
 function isDue(source: Source, state: SourceState, now: Date): boolean {
@@ -959,7 +1123,7 @@ function pendingKey(ruleId: string, taskId: string): string {
 }
 
 function actionEntry(
-  action: PlannedRuleAction,
+  action: PlannedAutomationAction,
   result: {
     outcome: AuditActionEntry["outcome"];
     detail?: string;
@@ -972,11 +1136,11 @@ function actionEntry(
     kind: "action",
     at: time,
     ...(action.candidate.taskId ? { taskId: action.candidate.taskId } : {}),
-    ruleId: action.candidate.rule.id,
-    ...(action.candidate.rule.label
-      ? { ruleLabel: action.candidate.rule.label }
+    ruleId: action.candidate.automation.id,
+    ...(action.candidate.automation.label
+      ? { ruleLabel: action.candidate.automation.label }
       : {}),
-    file: action.candidate.rule.file,
+    file: action.candidate.automation.file,
     line: action.line,
     eventId: action.candidate.event.id,
     eventType: action.candidate.event.type,

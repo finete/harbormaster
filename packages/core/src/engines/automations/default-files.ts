@@ -1,0 +1,435 @@
+// Engine: the shipped automations files (docs/automations.md A2, A9): the
+// three built-in type files (`types/development.yaml`, `types/review.yaml`,
+// `types/chat.yaml`: each a type definition plus its automations) and
+// `general.yaml`. They are written when missing and never overwritten (C11:
+// built-in types are editable defaults). The automations are translated 1:1
+// from the pre-rename defaults (engines/automations/legacy-defaults.ts; the
+// parity test in tests/automations-parity.test.ts replays recorded PR states
+// through the retired movers and through these files), plus the new "PR
+// approved" automation.
+//
+// Conditions read `facts`, not `event.data`, and listen to the board's own
+// `harbormaster.task.*` events too, so an automation re-evaluates when a task
+// enters the stage it cares about (the movers were level-triggered: they
+// looked at every task on every tick).
+
+import type { TaskTypeDefinition } from "../../contracts/stages.js";
+import {
+  GENERAL_AUTOMATIONS_FILE,
+  parseAutomationFile,
+  typeFileName,
+} from "./automation-files.js";
+
+/** The retired mover a default automation replaced (a pre-rules config could turn movers off). */
+export type DefaultMover = "github-review" | "deployment-pipeline";
+
+/** Where a default automation lives. */
+export type DefaultScope = "development" | "review" | "general";
+
+/** One shipped automation block (indented YAML list entry). */
+export interface DefaultAutomationBlock {
+  /** The automation id (the pre-rename rule id, kept). */
+  id: string;
+  scope: DefaultScope;
+  mover: DefaultMover;
+  /** Comment + list entry, indented two spaces, ending in a newline. */
+  yaml: string;
+}
+
+const COMMON_HEADER = `# Docs: docs/automations.md. Schema: packages/core/schemas/automations.schema.json
+# Language reference (for you and your agents): AGENTS.md in this folder.
+#
+# Automations run in order; per refresh tick a task makes at most one move
+# (the first matching automation wins), every matching inbox / createTask /
+# message action runs. A type's own automations run first, then General's.
+#
+# Every automation needs a \`label\`: its name on the Automations page and the
+# short tag the task's audit line and History show for its actions.
+#
+# CEL variables: event, task (phase, type, stage, stageInputs, environment,
+# outcome, pr, ...), facts (facts.github, facts["version-endpoint"],
+# facts.harbormaster), repo. JS escape hatch: if: js:./checks.mjs#fn
+`;
+
+const TYPE_HEADER = (
+  label: string,
+  extra: string,
+) => `# Harbormaster task type: ${label}. ${extra}
+# Edit it freely: "Restore defaults" on the Automations page only writes back
+# a built-in type file that is missing; it never overwrites.
+${COMMON_HEADER}`;
+
+export const DEFAULT_GENERAL_HEADER = `# Harbormaster automations that belong to no type (General).
+${COMMON_HEADER}`;
+
+const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
+  {
+    id: "pr-merged-enter-deploy",
+    scope: "development",
+    mover: "deployment-pipeline",
+    yaml: `  # A merged PR enters the Deploying stage, at the first deploy environment
+  # (or the environment-less "Production deploy" wait when the repository
+  # has no pipeline).
+  - id: pr-merged-enter-deploy
+    label: PR merged
+    on: [github.pr.*, harbormaster.task.*]
+    if: >-
+      task.pr != null && task.pr.role == "author" &&
+      "state" in facts.github && facts.github.state == "merged" &&
+      (task.phase == "in-progress" || task.stage == "in-review" || task.stage == "approved")
+    do:
+      - action: move
+        with: { to: deploying }
+`,
+  },
+  {
+    id: "review-changes-requested",
+    scope: "development",
+    mover: "github-review",
+    yaml: `  # Changes requested (or human feedback) on the current head, or the PR
+  # went back to draft: the work returns to In progress.
+  - id: review-changes-requested
+    label: Needs changes
+    on: [github.pr.*, harbormaster.task.*]
+    if: >-
+      (task.stage == "in-review" || task.stage == "approved") &&
+      task.pr != null && task.pr.role == "author" &&
+      "state" in facts.github && facts.github.state != "merged" &&
+      (facts.github.state == "draft" ||
+       (facts.github.reviewDecision == "changes_requested" && facts.github.changesRequestedOnHead != false) ||
+       facts.github.humanFeedbackOnHead == true)
+    do:
+      - action: move
+        with: { to: in-progress }
+`,
+  },
+  {
+    id: "review-requested-enter-review",
+    scope: "development",
+    mover: "github-review",
+    yaml: `  # A requested or submitted review moves In progress tasks into In review
+  # (unless that review asked for changes on the current head).
+  - id: review-requested-enter-review
+    label: Review requested
+    on: [github.pr.*, harbormaster.task.*]
+    if: >-
+      task.phase == "in-progress" && task.pr != null && task.pr.role == "author" &&
+      "state" in facts.github &&
+      facts.github.state != "merged" && facts.github.state != "draft" &&
+      !(facts.github.reviewDecision == "changes_requested" && facts.github.changesRequestedOnHead != false) &&
+      facts.github.humanFeedbackOnHead != true &&
+      (facts.github.reviewRequested == true || facts.github.reviewSubmitted == true)
+    do:
+      - action: move
+        with: { to: in-review }
+`,
+  },
+  {
+    id: "pr-approved",
+    scope: "development",
+    mover: "github-review",
+    yaml: `  # The PR was approved: the task is Approved until it is merged.
+  - id: pr-approved
+    label: PR approved
+    on: [github.pr.*, harbormaster.task.*]
+    if: >-
+      (task.stage == "in-progress" || task.stage == "in-review") &&
+      task.pr != null && task.pr.role == "author" &&
+      "state" in facts.github &&
+      facts.github.state != "merged" && facts.github.state != "draft" &&
+      facts.github.reviewDecision == "approved"
+    do:
+      - action: move
+        with: { to: approved }
+`,
+  },
+  {
+    id: "deploy-adopt-first-stage",
+    scope: "development",
+    mover: "deployment-pipeline",
+    yaml: `  # An environment-less production wait in a repository that has since
+  # gained a pipeline adopts its first environment.
+  - id: deploy-adopt-first-stage
+    label: Pipeline added
+    on: [harbormaster.task.*]
+    if: >-
+      task.stage == "deploying" &&
+      (task.environment == null || task.environment.id == "__production") &&
+      repo != null && size(repo.deployment.environments) > 0
+    do:
+      - action: move
+        with: { to: deploying }
+`,
+  },
+  {
+    id: "deploy-advance-stage",
+    scope: "development",
+    mover: "deployment-pipeline",
+    yaml: `  # The version endpoint shows the merge commit deployed: enter the next
+  # environment (scanning past consecutive hooked environments that already
+  # have it).
+  - id: deploy-advance-stage
+    label: Stage deployed
+    on: [version-endpoint.deployment.*]
+    if: >-
+      task.stage == "deploying" && task.environment != null &&
+      facts["version-endpoint"].?stageId.orValue("") == task.environment.id &&
+      facts["version-endpoint"].?next.orValue(null) != null
+    do:
+      - action: move
+        with:
+          to: deploying
+          environment: '\${facts["version-endpoint"].next}'
+`,
+  },
+  {
+    id: "deploy-land",
+    scope: "development",
+    mover: "deployment-pipeline",
+    yaml: `  # Deployed past the last environment: land the task. Never force-deletes: a
+  # dirty worktree or a live pane keeps it in Deploying with a
+  # "deployed and ready to land" warning until you mark it Done.
+  - id: deploy-land
+    label: Fully deployed
+    on: [version-endpoint.deployment.*]
+    if: >-
+      task.stage == "deploying" && task.environment != null &&
+      facts["version-endpoint"].?stageId.orValue("") == task.environment.id &&
+      facts["version-endpoint"].?land.orValue(false) == true
+    do:
+      - action: move
+        with: { to: done }
+`,
+  },
+  {
+    id: "reviewer-author-activity",
+    scope: "review",
+    mover: "github-review",
+    yaml: `  # The author pushed or replied: back to Reviewing.
+  - id: reviewer-author-activity
+    label: Author activity
+    on: github.pr.lastAuthorActivityAtChanged
+    if: task.pr != null && task.pr.role == "reviewer" && task.stage == "waiting-on-author"
+    do: [{ action: move, with: { to: reviewing } }]
+`,
+  },
+  {
+    id: "reviewer-pr-closed",
+    scope: "review",
+    mover: "github-review",
+    yaml: `  # The PR closed (or merged): the review is over.
+  - id: reviewer-pr-closed
+    label: PR closed
+    on: github.pr.closedChanged
+    if: task.pr != null && task.pr.role == "reviewer" && event.data.to == true
+    do: [{ action: move, with: { to: done } }]
+`,
+  },
+  {
+    id: "review-requested-inbox",
+    scope: "general",
+    mover: "github-review",
+    yaml: `  # Someone asked you for a review (needs config sources.github.settings
+  # .watchReviewRequests: true): an inbox item that can open a Review task.
+  - id: review-requested-inbox
+    label: Review request
+    on: github.reviewRequest.appeared
+    do:
+      - action: inbox
+        with:
+          title: 'Review requested: \${event.data.title}'
+          body: '\${event.data.repository}#\${event.data.number} by \${event.data.author}'
+          buttons:
+            - label: Create review task
+              action: createTask
+              with:
+                title: 'Review: \${event.data.title}'
+                pr: '\${event.data.url}'
+                role: reviewer
+                type: review
+                start: true
+            - { label: Dismiss, action: dismiss }
+`,
+  },
+];
+
+/** Every shipped automation block (the "PR approved" one is new; the rest are 1:1 from the old defaults). */
+export function defaultAutomationBlocks(): readonly DefaultAutomationBlock[] {
+  return AUTOMATION_BLOCKS;
+}
+
+const TYPE_DEFINITIONS: Readonly<Record<string, string>> = {
+  development: `id: development
+label: Development
+description: Build a change on its own branch and worktree, through review and deploy.
+icon: GitBranch
+folder: worktree
+needs: branch
+
+stages:
+  - { id: backlog, label: Backlog, phase: backlog }
+  - { id: in-progress, label: In progress, phase: in-progress }
+  - id: in-review
+    label: In review
+    phase: waiting
+    behavior: review
+    description: Waiting on a pull-request review
+  - id: waiting-on-reply
+    label: Waiting on reply
+    phase: waiting
+    behavior: slack
+    description: Waiting on a reply in a Slack thread
+  - id: approved
+    label: Approved
+    phase: waiting
+    description: Approved; waiting to be merged
+  - id: deploying
+    label: Deploying
+    phase: waiting
+    behavior: deploy
+    description: Merged; waiting for the change to roll out
+  - { id: done, label: Done, phase: done }
+`,
+  review: `id: review
+label: Review
+description: Review someone else's pull request in its own checkout.
+icon: GitPullRequest
+folder: pr-checkout
+needs: pull-request
+
+stages:
+  - { id: backlog, label: Backlog, phase: backlog }
+  - { id: reviewing, label: Reviewing, phase: in-progress }
+  - id: waiting-on-author
+    label: Waiting on author
+    phase: waiting
+    behavior: author-response
+    description: Reviewed; waiting on the PR author to push or reply
+  - { id: done, label: Done, phase: done }
+`,
+  chat: `id: chat
+label: Chat
+description: Talk with an agent in place, no branch needed.
+icon: MessageSquare
+folder: in-place
+needs: nothing
+
+stages:
+  - { id: backlog, label: Backlog, phase: backlog }
+  - { id: in-progress, label: In progress, phase: in-progress }
+  - id: waiting-on-reply
+    label: Waiting on reply
+    phase: waiting
+    behavior: slack
+    description: Waiting on a reply in a Slack thread
+  - { id: done, label: Done, phase: done }
+`,
+};
+
+const TYPE_HEADERS: Readonly<Record<string, string>> = {
+  development: TYPE_HEADER(
+    "Development",
+    "Its stages, and the automations that move its tasks.",
+  ),
+  review: TYPE_HEADER(
+    "Review",
+    "Its stages, and the automations that move its tasks.",
+  ),
+  chat: TYPE_HEADER(
+    "Chat",
+    "Its stages, and the automations that move its tasks.",
+  ),
+};
+
+/** Options for assembling a shipped file. */
+export interface DefaultFileOptions {
+  /** Retired movers whose automations are kept (default: all; `[]` = none). */
+  movers?: readonly DefaultMover[];
+  /** Automation ids to leave out (ids the user deleted or edited before the migration). */
+  exclude?: ReadonlySet<string>;
+}
+
+function selectBlocks(
+  scope: DefaultScope,
+  options: DefaultFileOptions,
+): DefaultAutomationBlock[] {
+  return AUTOMATION_BLOCKS.filter(
+    (block) =>
+      block.scope === scope &&
+      (!options.movers || options.movers.includes(block.mover)) &&
+      !options.exclude?.has(block.id),
+  );
+}
+
+/** The ids of the three built-in types. */
+export const BUILTIN_TYPE_FILE_IDS = ["development", "review", "chat"] as const;
+
+/** Text of a built-in type file (`undefined` for an id that is not built in). */
+export function defaultTypeYaml(
+  typeId: string,
+  options: DefaultFileOptions = {},
+): string | undefined {
+  const definition = TYPE_DEFINITIONS[typeId];
+  const header = TYPE_HEADERS[typeId];
+  if (!definition || !header) return undefined;
+  const blocks =
+    typeId === "development" || typeId === "review"
+      ? selectBlocks(typeId, options)
+      : [];
+  return `${header}\n${definition}\nautomations:${
+    blocks.length === 0 ? " []\n" : `\n${blocks.map((b) => b.yaml).join("\n")}`
+  }`;
+}
+
+/** Text of the shipped `general.yaml`. */
+export function defaultGeneralYaml(options: DefaultFileOptions = {}): string {
+  const blocks = selectBlocks("general", options);
+  return `${DEFAULT_GENERAL_HEADER}\nautomations:${
+    blocks.length === 0 ? " []\n" : `\n${blocks.map((b) => b.yaml).join("\n")}`
+  }`;
+}
+
+/** Every shipped file (automations-dir-relative path → text), as written on a fresh install. */
+export function defaultAutomationFiles(
+  options: DefaultFileOptions = {},
+): Record<string, string> {
+  const files: Record<string, string> = {
+    [GENERAL_AUTOMATIONS_FILE]: defaultGeneralYaml(options),
+  };
+  for (const id of BUILTIN_TYPE_FILE_IDS) {
+    files[typeFileName(id)] = defaultTypeYaml(id, options) as string;
+  }
+  return files;
+}
+
+/** The shipped files as written on a fresh install. */
+export const DEFAULT_AUTOMATION_FILES: Readonly<Record<string, string>> =
+  defaultAutomationFiles();
+
+let builtinDefinitions: TaskTypeDefinition[] | undefined;
+
+/**
+ * The built-in types' shipped definitions, parsed from the shipped files:
+ * the fallback when a built-in type file fails to load (A2: a broken file
+ * never takes the type away).
+ */
+export function shippedTypeDefinitions(): readonly TaskTypeDefinition[] {
+  if (!builtinDefinitions) {
+    builtinDefinitions = BUILTIN_TYPE_FILE_IDS.map((id) => {
+      const file = typeFileName(id);
+      const parsed = parseAutomationFile({
+        file,
+        path: file,
+        scope: { kind: "type", typeId: id },
+        text: defaultTypeYaml(id) as string,
+      });
+      if (!parsed.definition) {
+        throw new Error(
+          `the shipped ${file} does not parse: ${parsed.problems.join("; ")}`,
+        );
+      }
+      return parsed.definition;
+    });
+  }
+  return builtinDefinitions;
+}
