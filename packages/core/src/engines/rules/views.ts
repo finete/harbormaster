@@ -7,9 +7,11 @@ import type {
   Task,
 } from "../../contracts/model.js";
 import type { RuleRepoView, RuleTaskView } from "../../contracts/rules.js";
+import { legacyFieldsFor } from "../../utilities/legacy-task-state.js";
 
 /** A task as rules see it: absent fields are `null` so CEL never trips on a missing key. */
 export function toRuleTaskView(task: Task): RuleTaskView {
+  const legacy = legacyFieldsFor(task);
   const pr = task.pr
     ? {
         reviewDecision: null,
@@ -28,9 +30,11 @@ export function toRuleTaskView(task: Task): RuleTaskView {
     id: task.id,
     title: task.title,
     kind: task.kind,
-    state: task.state,
-    awaiting: task.awaiting
-      ? ({ ...task.awaiting } as RuleTaskView["awaiting"])
+    // Interim adapter (child A): the rules engine still speaks the legacy
+    // state / awaiting vocabulary; child B's automations engine replaces it.
+    state: legacy.state,
+    awaiting: legacy.awaiting
+      ? ({ ...legacy.awaiting } as RuleTaskView["awaiting"])
       : null,
     branch: task.branch ?? null,
     repository: task.repositoryId ?? null,

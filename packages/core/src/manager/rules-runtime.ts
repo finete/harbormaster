@@ -44,7 +44,6 @@ import type {
   SourceStateAccess,
 } from "../contracts/rules.js";
 import type { ConfigAccess } from "../contracts/services.js";
-import { builtinAwaitingKinds } from "../engines/awaiting-kinds.js";
 import {
   foldRuleActivity,
   RULE_ACTIVITY_WINDOW_DAYS,
@@ -83,7 +82,9 @@ import {
   BUILTIN_ADDON_NAME,
   builtinSources,
 } from "../engines/sources/index.js";
+import { builtinStageBehaviors } from "../engines/stage-behaviors.js";
 import { UuidGenerator } from "../utilities/defaults.js";
+import { legacyFieldsFor } from "../utilities/legacy-task-state.js";
 
 /** What executing one action did. */
 export interface ActionResult {
@@ -304,11 +305,13 @@ export class RulesRuntime {
         action.action === "move" && action.candidate.taskId
           ? tasksById.get(action.candidate.taskId)
           : undefined;
-      const from: AuditActionEntry["from"] = before
+      // Interim adapter (child A): the audit keeps its legacy words.
+      const beforeLegacy = before ? legacyFieldsFor(before) : undefined;
+      const from: AuditActionEntry["from"] = beforeLegacy
         ? {
-            state: before.state,
-            ...(before.state === "awaiting" && before.awaiting
-              ? { awaitingKind: before.awaiting.kind }
+            state: beforeLegacy.state,
+            ...(beforeLegacy.state === "awaiting" && beforeLegacy.awaiting
+              ? { awaitingKind: beforeLegacy.awaiting.kind }
               : {}),
           }
         : undefined;
@@ -496,7 +499,7 @@ export class RulesRuntime {
           ? { settingsSchema: source.settingsSchema }
           : {}),
       })),
-      awaitingKinds: builtinAwaitingKinds.map((kind) => ({
+      awaitingKinds: builtinStageBehaviors.map((kind) => ({
         id: kind.id,
         label: kind.label,
         description: kind.description,
@@ -651,7 +654,7 @@ export class RulesRuntime {
       const validated = validateAddons(
         discovered,
         new Set(builtinSources.map((source) => source.id)),
-        new Set(builtinAwaitingKinds.map((kind) => kind.id)),
+        new Set(builtinStageBehaviors.map((kind) => kind.id)),
       );
       this.known = new Set([
         ...builtinSources.map((source) => source.id),

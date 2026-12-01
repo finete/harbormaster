@@ -23,12 +23,13 @@ import type {
   RuleVariables,
 } from "../../contracts/rules.js";
 import {
-  findAwaitingKind,
-  normalizeAwaitingInputs,
-} from "../awaiting-kinds.js";
+  legacyFieldsFor,
+  phaseOfLegacyState,
+} from "../../utilities/legacy-task-state.js";
 import { PRODUCTION_STAGE } from "../deployment.js";
+import { findStageBehavior, normalizeStageInputs } from "../stage-behaviors.js";
 import {
-  assertMayReturnToWorking,
+  assertMayReturnToInProgress,
   isAllowedTransition,
 } from "../task-transitions.js";
 import { evaluateCondition, renderTemplate } from "./cel.js";
@@ -366,7 +367,7 @@ export function resolveMove(
       return { state: "done", enter };
     case "awaiting": {
       const kindId = (input.kind ?? "review") as AwaitingKindId;
-      const kind = findAwaitingKind(kindId);
+      const kind = findStageBehavior(kindId);
       if (!kind) throw new Error(`Unknown awaiting kind: ${kindId}`);
       const rawInputs = Object.fromEntries(
         Object.entries(input.input ?? {}).map(([key, value]) => [
@@ -374,8 +375,24 @@ export function resolveMove(
           String(value),
         ]),
       );
-      const inputs = normalizeAwaitingInputs(kind, rawInputs);
-      let awaiting = kind.awaitingFor(task, inputs, { stages });
+      const inputs = normalizeStageInputs(kind, rawInputs);
+      // Interim adapter (child A): the legacy awaiting record for the move.
+      const record = kind.recordFor(task, inputs, { environments: stages });
+      let awaiting: AwaitingKind =
+        kindId === "slack"
+          ? {
+              kind: "slack",
+              ...(record.stageInputs?.permalink
+                ? { permalink: record.stageInputs.permalink }
+                : {}),
+            }
+          : kindId === "deploy" && record.environment
+            ? {
+                kind: "deploy",
+                stageId: record.environment.id,
+                stageLabel: record.environment.label,
+              }
+            : ({ kind: kindId } as AwaitingKind);
       if (kindId === "deploy" && rawInputs.stage) {
         const stage =
           rawInputs.stage === PRODUCTION_STAGE.id
@@ -410,21 +427,28 @@ export function moveRefusal(
   task: Task,
   move: ResolvedMove,
 ): MoveRefusal | undefined {
-  if (!isAllowedTransition(task.state, move.state)) {
+  // Interim adapter (child A): the rules engine speaks legacy states.
+  const legacy = legacyFieldsFor(task);
+  const toPhase = phaseOfLegacyState(move.state) ?? task.phase;
+  if (!isAllowedTransition(task.phase, toPhase)) {
     return {
-      detail: `illegal move from ${task.state} to ${move.state}`,
+      detail: `illegal move from ${legacy.state} to ${move.state}`,
       reason: "move not allowed",
     };
   }
   try {
-    assertMayReturnToWorking(task.state, task.awaiting, move.state);
+    assertMayReturnToInProgress(
+      task.phase,
+      task.environment !== undefined,
+      toPhase,
+    );
   } catch (error) {
     return { detail: describe(error), reason: "move not allowed" };
   }
   if (
-    task.state === move.state &&
+    task.phase === toPhase &&
     (move.state !== "awaiting" ||
-      JSON.stringify(task.awaiting) === JSON.stringify(move.awaiting))
+      JSON.stringify(legacy.awaiting) === JSON.stringify(move.awaiting))
   ) {
     return {
       detail: `already ${describeState(move)}`,
