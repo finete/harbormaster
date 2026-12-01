@@ -1,0 +1,16 @@
+{
+  "note": "herdr pane close: a Pi pane of a two-pane workspace, then the last pane of a workspace",
+  "closedPane": "w3:p1",
+  "savedBefore": true,
+  "savedAfter": false,
+  "workspaceKept": true,
+  "processesAfterClose": {
+    "alive": [],
+    "afterMs": 9
+  },
+  "closeAgain": {
+    "status": 1,
+    "stderr": "{\"error\":{\"code\":\"pane_not_found\",\"message\":\"pane w3:p1 not found\"},\"id\":\"cli:pane:close\"}\n"
+  },
+  "lastPaneClosedWorkspace": true
+}

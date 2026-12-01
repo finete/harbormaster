@@ -1357,26 +1357,24 @@ describe("Move here (R3)", () => {
     expect((await working.move()).skipped[0]?.reason).toBe("cannot-move");
     expect(working.h.state.closed).toEqual([]);
 
-    // the pane turned busy since the listing
-    const busy = await moveHarness();
-    busy.h.state.pane = paneState({ agentStatus: "working" });
-    expect((await busy.move()).skipped[0]?.reason).toBe("cannot-move");
-    expect(busy.h.state.closed).toEqual([]);
-
-    // blocked (an approval UI)
-    const blocked = await moveHarness();
-    blocked.h.state.pane = paneState({ agentStatus: "blocked" });
-    expect((await blocked.move()).skipped[0]?.reason).toBe("cannot-move");
-
-    // the pane is gone / now holds another session
-    const gone = await moveHarness();
-    gone.h.state.pane = undefined;
-    expect((await gone.move()).skipped[0]?.reason).toBe("cannot-move");
-    const other = await moveHarness();
-    other.h.state.pane = paneState({
-      session: { agent: "claude", harness: "claude-code", sessionId: "other" },
-    });
-    expect((await other.move()).skipped[0]?.reason).toBe("cannot-move");
+    // the pane changed since the listing: busy, an approval UI, gone, another session
+    for (const pane of [
+      paneState({ agentStatus: "working" }),
+      paneState({ agentStatus: "blocked" }),
+      undefined,
+      paneState({
+        session: {
+          agent: "claude",
+          harness: "claude-code",
+          sessionId: "other",
+        },
+      }),
+    ]) {
+      const changed = await moveHarness();
+      changed.h.state.pane = pane;
+      expect((await changed.move()).skipped[0]?.reason).toBe("cannot-move");
+      expect(changed.h.state.closed).toEqual([]);
+    }
 
     // another process holds it too
     const foreign = await moveHarness("idle", {

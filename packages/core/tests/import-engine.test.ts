@@ -724,158 +724,88 @@ describe("herdr marks (R2)", () => {
       only(groups).sessions.map((s) => [s.sessionId, s.running?.where ?? null]),
     );
 
-  it("a pane naming a session marks exactly it, even from another folder", () => {
-    expect(
-      marked(
-        run({
-          sessions: two,
-          orchestrations: [
-            record(
-              [
-                pane({
-                  session: { agent: "pi", harness: "pi", sessionId: "b" },
-                }),
-              ],
-              { cwd: "/code/somewhere-else" },
-            ),
-          ],
+  const b = { agent: "pi", harness: "pi", sessionId: "b" };
+  const saved = pane({ live: false, agentStatus: undefined, session: b });
+  const legacy = (refs: ImportOrchestratorRecord["sessions"]) =>
+    ({
+      source: "herdr",
+      orchestratorSession: "default",
+      cwd: "/code/app-wt",
+      sessions: refs,
+      running: true,
+    }) satisfies ImportOrchestratorRecord;
+  const none = { a: null, b: null, c: null };
+  // Sessions a, b (Pi) and c (Claude Code) in /code/app-wt.
+  it.each<[string, ImportOrchestratorRecord[], Record<string, string | null>]>([
+    [
+      "a pane naming a session marks exactly it, even from another folder",
+      [record([pane({ session: b })], { cwd: "/code/somewhere-else" })],
+      { a: null, b: "herdr", c: null },
+    ],
+    [
+      "a pane naming a session leaves its harness's other sessions free",
+      [record([pane({ session: b })])],
+      { a: null, b: "herdr", c: null },
+    ],
+    [
+      "a saved pane without a session marks no folder",
+      [
+        record([pane({ live: false, agentStatus: undefined })], {
+          serverRunning: false,
+          running: false,
         }),
-      ),
-    ).toEqual({ a: null, b: "herdr", c: null });
+      ],
+      none,
+    ],
+    [
+      "a pane with a harness but no session marks that harness in its folder",
+      [record([pane({})])],
+      { a: "herdr", b: "herdr", c: null },
+    ],
+    [
+      "... and nothing in another folder",
+      [record([pane({})], { cwd: "/code/other" })],
+      none,
+    ],
+    [
+      "a pane with no harness marks nothing",
+      [record([pane({ agent: undefined, harness: undefined })])],
+      none,
+    ],
+    ...([false, true, undefined] as const).map(
+      (serverRunning) =>
+        [
+          `a saved pane marks its session as saved (serverRunning ${serverRunning})`,
+          [record([saved], { serverRunning, running: false })],
+          { a: null, b: "saved", c: null },
+        ] as [
+          string,
+          ImportOrchestratorRecord[],
+          Record<string, string | null>,
+        ],
+    ),
+    [
+      "a record without panes: an exact ref",
+      [legacy([{ agent: "pi", harness: "pi", sessionId: "a" }])],
+      { a: "herdr", b: null, c: null },
+    ],
+    [
+      "a record without panes and refs: no 'every session' fallback",
+      [legacy([])],
+      none,
+    ],
+  ])("%s", (_name, orchestrations, expected) => {
+    expect(marked(run({ sessions: two, orchestrations }))).toEqual(expected);
   });
 
-  it("a pane naming a session in its own folder leaves the harness's other sessions free; a saved or live-less pane marks no folder", () => {
-    expect(
-      marked(
-        run({
-          sessions: two,
-          orchestrations: [
-            record([
-              pane({ session: { agent: "pi", harness: "pi", sessionId: "b" } }),
-            ]),
-          ],
-        }),
-      ),
-    ).toEqual({ a: null, b: "herdr", c: null });
-    expect(
-      marked(
-        run({
-          sessions: two,
-          orchestrations: [
-            record([pane({ live: false, agentStatus: undefined })], {
-              serverRunning: false,
-              running: false,
-            }),
-          ],
-        }),
-      ),
-    ).toEqual({ a: null, b: null, c: null });
-  });
-
-  it("a pane with a harness but no session marks that harness in its own folder only", () => {
-    const orchestrations = [record([pane({})])];
-    expect(marked(run({ sessions: two, orchestrations }))).toEqual({
-      a: "herdr",
-      b: "herdr",
-      c: null,
-    });
-    // another folder: nothing
-    expect(
-      marked(
-        run({
-          sessions: two,
-          orchestrations: [record([pane({})], { cwd: "/code/other" })],
-        }),
-      ),
-    ).toEqual({ a: null, b: null, c: null });
-  });
-
-  it("a pane with no harness marks nothing", () => {
-    expect(
-      marked(
-        run({
-          sessions: two,
-          orchestrations: [
-            record([pane({ agent: undefined, harness: undefined })]),
-          ],
-        }),
-      ),
-    ).toEqual({ a: null, b: null, c: null });
-  });
-
-  it("a saved pane marks its session as saved whatever the server state (unknown, running or stopped)", () => {
-    const saved = pane({
-      live: false,
-      agentStatus: undefined,
-      session: { agent: "pi", harness: "pi", sessionId: "b" },
-    });
-    expect(
-      marked(
-        run({
-          sessions: two,
-          orchestrations: [
-            record([saved], { serverRunning: false, running: false }),
-          ],
-        }),
-      ),
-    ).toEqual({ a: null, b: "saved", c: null });
-    expect(
-      marked(
-        run({
-          sessions: two,
-          orchestrations: [
-            record([saved], { serverRunning: true, running: false }),
-          ],
-        }),
-      ),
-    ).toEqual({ a: null, b: "saved", c: null });
-    expect(
-      marked(
-        run({
-          sessions: two,
-          orchestrations: [
-            record([saved], { serverRunning: undefined, running: false }),
-          ],
-        }),
-      ),
-    ).toEqual({ a: null, b: "saved", c: null });
+  it("a saved pane's message says herdr resumes it", () => {
     const row = only(
       run({
         sessions: two,
-        orchestrations: [
-          record([saved], { serverRunning: false, running: false }),
-        ],
+        orchestrations: [record([saved], { serverRunning: false })],
       }),
     ).sessions.find((s) => s.sessionId === "b");
     expect(row?.running?.message).toContain("Saved in herdr");
-  });
-
-  it("a record without panes: exact refs, plus the same-harness same-folder rule for a bare agent; no 'every session' fallback", () => {
-    const legacy = (refs: ImportOrchestratorRecord["sessions"]) =>
-      ({
-        source: "herdr",
-        orchestratorSession: "default",
-        cwd: "/code/app-wt",
-        sessions: refs,
-        running: true,
-      }) satisfies ImportOrchestratorRecord;
-    expect(
-      marked(
-        run({
-          sessions: two,
-          orchestrations: [
-            legacy([{ agent: "pi", harness: "pi", sessionId: "a" }]),
-          ],
-        }),
-      ),
-    ).toEqual({ a: "herdr", b: null, c: null });
-    expect(
-      marked(run({ sessions: two, orchestrations: [legacy([])] })),
-    ).toEqual({
-      a: null,
-      b: null,
-      c: null,
-    });
   });
 
   it("processes: any harness' session id marks exactly that session anywhere; app-server is `app`; no id stays folder-level", () => {
@@ -885,17 +815,14 @@ describe("herdr marks (R2)", () => {
       cwd: "/somewhere",
       ...over,
     });
+    const codex = [
+      session({ harness: "codex", sessionId: "x" }),
+      session({ harness: "codex", sessionId: "y", lastActiveAt: daysAgo(2) }),
+    ];
     expect(
       marked(
         run({
-          sessions: [
-            session({ harness: "codex", sessionId: "x" }),
-            session({
-              harness: "codex",
-              sessionId: "y",
-              lastActiveAt: daysAgo(2),
-            }),
-          ],
+          sessions: codex,
           running: [
             proc({ harness: "codex", sessionId: "y", host: "app-server" }),
           ],
@@ -903,12 +830,7 @@ describe("herdr marks (R2)", () => {
       ),
     ).toEqual({ x: null, y: "app" });
     expect(
-      marked(
-        run({
-          sessions: two,
-          running: [proc({ cwd: "/code/app-wt" })],
-        }),
-      ),
+      marked(run({ sessions: two, running: [proc({ cwd: "/code/app-wt" })] })),
     ).toEqual({ a: "terminal", b: "terminal", c: null });
   });
 

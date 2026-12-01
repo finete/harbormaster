@@ -29,21 +29,20 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import {
+  FIXTURES,
+  flags,
+  sleep,
+  waitFor,
+  writeFixtures,
+} from "./recording-common.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const args = process.argv.slice(2);
-const flag = (name) => {
-  const at = args.indexOf(name);
-  return at >= 0 ? args[at + 1] : undefined;
-};
-const CODEX = flag("--codex") ?? "codex";
-const KEEP_TEMP = args.includes("--keep-temp");
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const flag = flags();
+const CODEX = flag.value("--codex") ?? "codex";
+const KEEP_TEMP = flag.has("--keep-temp");
 
 const temp = realpathSync(mkdtempSync(join("/tmp", "hm-cxlock-")));
 const home = join(temp, "home");
@@ -62,18 +61,7 @@ try {
     spawnSync(CODEX, ["--version"], { encoding: "utf8" }).stdout,
   )?.[1];
   if (!version) throw new Error("cannot read `codex --version`");
-  const out =
-    flag("--out") ??
-    join(
-      ROOT,
-      "packages",
-      "core",
-      "tests",
-      "fixtures",
-      "import",
-      "codex-locks",
-      version,
-    );
+  const out = flag.value("--out") ?? join(FIXTURES, "codex-locks", version);
 
   const port = 20_000 + Math.floor(Math.random() * 20_000);
   server = spawn(CODEX, ["app-server", "--listen", `ws://127.0.0.1:${port}`], {
@@ -81,22 +69,13 @@ try {
     cwd,
     stdio: "ignore",
   });
-  const socket = await (async () => {
-    const deadline = Date.now() + 30_000;
-    for (;;) {
-      try {
-        const ws = new WebSocket(`ws://127.0.0.1:${port}`);
-        await new Promise((resolve, reject) => {
-          ws.onopen = resolve;
-          ws.onerror = reject;
-        });
-        return ws;
-      } catch {
-        if (Date.now() > deadline) throw new Error("app-server did not listen");
-        await sleep(300);
-      }
-    }
-  })();
+  const socket = await waitFor("the app-server to listen", async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    return new Promise((resolve) => {
+      ws.onopen = () => resolve(ws);
+      ws.onerror = () => resolve(undefined);
+    });
+  });
   const pending = new Map();
   socket.onmessage = (event) => {
     const message = JSON.parse(String(event.data));
@@ -171,43 +150,29 @@ try {
   });
   socket.close();
 
-  const scrub = (text) =>
-    text.split(home).join("__CODEX_HOME__").split(cwd).join("__CWD__");
-  rmSync(out, { recursive: true, force: true });
-  mkdirSync(out, { recursive: true });
-  const put = (name, text) => {
-    const scrubbed = scrub(text);
-    if (
-      scrubbed.includes("/tmp/hm-cxlock") ||
-      scrubbed.includes("/private/tmp")
-    ) {
-      throw new Error(`${name}: an absolute path survived scrubbing`);
-    }
-    writeFileSync(
-      join(out, name),
-      scrubbed.endsWith("\n") ? scrubbed : `${scrubbed}\n`,
-    );
+  const meta = {
+    codex: version,
+    threadId,
+    holderPid,
+    deadPid,
+    recordedAt: new Date().toISOString(),
+    note: "codex app-server --listen ws:// in a temp CODEX_HOME; thread/start over its WebSocket; paths rewritten to __CODEX_HOME__ / __CWD__",
   };
-  put("lsof-before.txt", before);
-  put("lsof-held.txt", held);
-  put("ps-held.txt", ps);
-  put("lsof-cwd.txt", cwdScan);
-  put("ps-alive.txt", `${alive.stdout}# exit ${alive.status}\n`);
-  put("ps-alive-none.txt", `${none.stdout}# exit ${none.status}\n`);
-  put(
-    "meta.json",
-    `${JSON.stringify(
-      {
-        codex: version,
-        threadId,
-        holderPid,
-        deadPid,
-        recordedAt: new Date().toISOString(),
-        note: "codex app-server --listen ws:// in a temp CODEX_HOME; thread/start over its WebSocket; paths rewritten to __CODEX_HOME__ / __CWD__",
-      },
-      null,
-      2,
-    )}\n`,
+  writeFixtures(
+    out,
+    {
+      "lsof-before.txt": before,
+      "lsof-held.txt": held,
+      "ps-held.txt": ps,
+      "lsof-cwd.txt": cwdScan,
+      "ps-alive.txt": `${alive.stdout}# exit ${alive.status}\n`,
+      "ps-alive-none.txt": `${none.stdout}# exit ${none.status}\n`,
+      "meta.json": `${JSON.stringify(meta, null, 2)}\n`,
+    },
+    [
+      [home, "__CODEX_HOME__"],
+      [cwd, "__CWD__"],
+    ],
   );
   console.log(`recorded codex ${version} lock fixtures in ${out}`);
 } catch (error) {

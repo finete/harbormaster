@@ -537,38 +537,32 @@ esac
   });
 });
 
-describe("herdr restart (F15, recorded)", () => {
+describe("herdr pane close and restart (F14, F15, recorded)", () => {
   it("herdr resumed every saved agent pane on the same session after the server started again", () => {
     const result = JSON.parse(recorded("restart/result.json")) as {
       before: { pane_id: string; session: string }[];
-      after: { pane_id: string; session: string }[];
+      savedWhileStopped: string[];
       resumedSameSession: { resumed: boolean }[];
     };
     expect(result.before.length).toBeGreaterThanOrEqual(2);
     expect(result.resumedSameSession.every((r) => r.resumed)).toBe(true);
-    // and the saved file (the stopped session) still lists those sessions: that is what Move here must not leave behind
-    const saved = recorded("restart/session-stopped.json");
-    for (const pane of result.before) expect(saved).toContain(pane.session);
+    // the stopped session's saved state still named those sessions: what Move here must not leave behind
+    for (const pane of result.before) {
+      expect(result.savedWhileStopped).toContain(pane.session);
+    }
   });
 
-  it("closing a pane removes it from the saved state (session.json) and kills its processes at once", () => {
-    const meta = JSON.parse(recorded("meta.json")) as {
-      piDuo?: unknown;
-      panes: { piDuo: string };
-      duoPidsAfterClose: { alive: number[] };
-    };
-    expect(meta.duoPidsAfterClose.alive).toEqual([]);
-    const before = recorded("cfg/herdr/sessions/panes/session.json");
-    const after = recorded("cfg-after-close/herdr/sessions/panes/session.json");
-    expect(before).toContain('"agent_name": "pi-w3-p1"');
-    expect(after).not.toContain('"agent_name": "pi-w3-p1"');
-    // the workspace stays (it had a second pane)
-    expect(after).toContain('"custom_name": "Pi duo"');
-    // closing a workspace's last pane closes the workspace
-    const last = JSON.parse(recorded("api-snapshot-after-last-close.json"));
-    expect(
-      last.result.snapshot.workspaces.map((w: { label?: string }) => w.label),
-    ).not.toContain("Pi solo");
+  it("closing a pane removes it from the saved state and its processes exit at once; a last pane closes its workspace", () => {
+    const close = JSON.parse(recorded("close/result.json"));
+    expect(close).toMatchObject({
+      savedBefore: true,
+      savedAfter: false,
+      workspaceKept: true,
+      processesAfterClose: { alive: [] },
+      closeAgain: { status: 1 },
+      lastPaneClosedWorkspace: true,
+    });
+    expect(close.closeAgain.stderr).toContain("pane_not_found");
   });
 });
 

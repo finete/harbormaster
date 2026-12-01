@@ -41,7 +41,6 @@
 //
 //   node scripts/record-herdr-fixtures.mjs [--herdr <path>] [--out <dir>] [--keep-temp]
 
-import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -51,88 +50,32 @@ import {
   realpathSync,
   rmdirSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
-import { homedir, hostname, userInfo } from "node:os";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import {
+  claudeGuard,
+  FIXTURES,
+  flags,
+  git,
+  herdrCli,
+  makeRepo,
+  sleep,
+  waitFor,
+  writeFixtures,
+} from "./recording-common.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const args = process.argv.slice(2);
-const flag = (name) => {
-  const at = args.indexOf(name);
-  return at >= 0 ? args[at + 1] : undefined;
-};
-const HERDR = flag("--herdr") ?? "herdr";
-const KEEP_TEMP = args.includes("--keep-temp");
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const flag = flags();
+const KEEP_TEMP = flag.has("--keep-temp");
 
 // Under /tmp, not os.tmpdir(): herdr's unix socket path (sessions/<name>/herdr.sock)
 // must stay under the ~104 byte sun_path limit.
 const temp = realpathSync(mkdtempSync(join("/tmp", "hm-herdr-")));
 const cfg = join(temp, "cfg");
 mkdirSync(cfg, { recursive: true });
-const env = { ...process.env, XDG_CONFIG_HOME: cfg };
-for (const name of Object.keys(env)) {
-  if (name.startsWith("HERDR_")) delete env[name];
-}
-
-function herdr(argv, { json = true, allowFail = false } = {}) {
-  const result = spawnSync(HERDR, argv, { env, encoding: "utf8" });
-  if (result.status !== 0 && !allowFail) {
-    throw new Error(
-      `herdr ${argv.join(" ")} failed: ${result.stderr || result.stdout}`,
-    );
-  }
-  if (!json) return result.stdout;
-  try {
-    return JSON.parse(result.stdout);
-  } catch {
-    if (allowFail) return undefined;
-    throw new Error(`herdr ${argv.join(" ")}: not JSON: ${result.stdout}`);
-  }
-}
-
-function git(argv, cwd) {
-  const result = spawnSync("git", argv, {
-    cwd,
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "t",
-      GIT_AUTHOR_EMAIL: "t@example.com",
-      GIT_COMMITTER_NAME: "t",
-      GIT_COMMITTER_EMAIL: "t@example.com",
-    },
-  });
-  if (result.status !== 0)
-    throw new Error(`git ${argv.join(" ")}: ${result.stderr}`);
-}
-
-const servers = [];
-function startServer(session) {
-  const argv =
-    session === "default" ? ["server"] : ["--session", session, "server"];
-  const child = spawn(HERDR, argv, { env, stdio: "ignore" });
-  servers.push({ session, child });
-}
-function stopServer(session) {
-  const argv =
-    session === "default"
-      ? ["server", "stop"]
-      : ["--session", session, "server", "stop"];
-  herdr(argv, { json: false, allowFail: true });
-}
-async function waitFor(what, check, timeoutMs = 30_000) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await sleep(250);
-  }
-}
+const herdrRun = herdrCli(flag.value("--herdr") ?? "herdr", cfg);
+const herdr = herdrRun.cli;
+const claude = claudeGuard(herdr);
 
 function listPaneSessions(file) {
   try {
@@ -210,69 +153,34 @@ async function startAgent(kind, session, pane, prompts) {
   }
 }
 
-/** Claude's project dir name for a cwd (`/` and `.` become `-`). */
-const claudeSlug = (cwd) => cwd.replace(/[^A-Za-z0-9]/g, "-");
-
 const piSessionFiles = new Set();
 let installedPiIntegration = false;
-let installedClaudeIntegration = false;
-const claudeSettings = join(
-  process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
-  "settings.json",
-);
-const claudeSettingsBefore = existsSync(claudeSettings)
-  ? readFileSync(claudeSettings)
-  : undefined;
-/** Pi's and Claude's store dirs for every folder under the temp root (swept in `finally`, success or not). */
-function sweepAgentStores() {
-  const piSessions = join(
+/** Pi's store dirs for every folder under the temp root (swept in `finally`, success or not; Claude's by `claude.restore`). */
+function sweepPiStore() {
+  const root = join(
     process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"),
     "sessions",
   );
-  const claudeProjects = join(dirname(claudeSettings), "projects");
-  const piPrefix = `--${temp.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}-`;
-  const claudePrefix = `${claudeSlug(temp)}-`;
-  for (const [root, prefix] of [
-    [piSessions, piPrefix],
-    [claudeProjects, claudePrefix],
-  ]) {
-    let names = [];
-    try {
-      names = readdirSync(root);
-    } catch {}
-    for (const name of names) {
-      if (name.startsWith(prefix)) {
-        rmSync(join(root, name), { recursive: true, force: true });
-      }
+  const prefix = `--${temp.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}-`;
+  let names = [];
+  try {
+    names = readdirSync(root);
+  } catch {}
+  for (const name of names) {
+    if (name.startsWith(prefix)) {
+      rmSync(join(root, name), { recursive: true, force: true });
     }
   }
 }
 let failure;
 
 try {
-  const version = /(\d+\.\d+\.\d+\S*)/.exec(
-    spawnSync(HERDR, ["--version"], { encoding: "utf8" }).stdout,
-  )?.[1];
-  if (!version) throw new Error("cannot read `herdr --version`");
-  const out =
-    flag("--out") ??
-    join(
-      ROOT,
-      "packages",
-      "core",
-      "tests",
-      "fixtures",
-      "import",
-      "herdr",
-      version,
-    );
+  const version = herdrRun.version();
+  const out = flag.value("--out") ?? join(FIXTURES, "herdr", version);
 
   // The temp project: a repo, a linked worktree for the default session, one
   // for the named session, and a plain folder.
-  const repo = join(temp, "billing-service");
-  mkdirSync(repo);
-  git(["init", "-q", "-b", "main"], repo);
-  git(["commit", "-q", "--allow-empty", "-m", "init"], repo);
+  const repo = makeRepo(join(temp, "billing-service"));
   const worktree = join(temp, "worktrees", "billing-rework");
   const scratchTree = join(temp, "worktrees", "scratch-notes");
   const claudeTree = join(temp, "worktrees", "claude-review");
@@ -283,82 +191,50 @@ try {
   const plain = join(temp, "plain-folder");
   mkdirSync(plain);
 
-  const status = herdr(["integration", "status"], { json: false });
-  if (/^pi: not installed/m.test(status)) {
+  if (
+    /^pi: not installed/m.test(
+      herdr(["integration", "status"], { json: false }),
+    )
+  ) {
     herdr(["integration", "install", "pi"], { json: false });
     installedPiIntegration = true;
   }
-  if (/^claude: not installed/m.test(status)) {
-    herdr(["integration", "install", "claude"], { json: false });
-    installedClaudeIntegration = true;
-  }
+  claude.install();
 
-  startServer("default");
-  await waitFor("the default server", () =>
-    herdr(["workspace", "list"], { allowFail: true }),
-  );
-  startServer("scratch");
-  await waitFor("the scratch server", () =>
-    herdr(["--session", "scratch", "workspace", "list"], { allowFail: true }),
-  );
+  await herdrRun.startServer("default");
+  await herdrRun.startServer("scratch");
+
+  const three = [
+    "Reply with exactly the word OK.",
+    "Reply with exactly the word TWO.",
+    "Reply with exactly the word THREE.",
+  ];
+  const workspace = (prefix, cwd, label) =>
+    herdr([
+      ...prefix,
+      ...["workspace", "create", "--cwd", cwd],
+      ...(label ? ["--label", label] : []),
+      "--no-focus",
+    ]).result;
 
   // Default session.
-  const billing = herdr([
-    "workspace",
-    "create",
-    "--cwd",
-    worktree,
-    "--label",
-    "Billing rework",
-    "--no-focus",
-  ]).result;
-  await startAgent("pi", "default", billing.root_pane.pane_id, [
-    "Reply with exactly the word OK.",
-    "Reply with exactly the word TWO.",
-    "Reply with exactly the word THREE.",
-  ]);
+  const billing = workspace([], worktree, "Billing rework");
+  await startAgent("pi", "default", billing.root_pane.pane_id, three);
   herdr([
-    "tab",
-    "create",
-    "--workspace",
-    billing.workspace.workspace_id,
-    "--cwd",
-    repo,
-    "--label",
-    "tests",
-    "--no-focus",
+    ...["tab", "create", "--workspace", billing.workspace.workspace_id],
+    ...["--cwd", repo, "--label", "tests", "--no-focus"],
   ]);
-  herdr(["workspace", "create", "--cwd", plain, "--no-focus"]);
-  const review = herdr([
-    "workspace",
-    "create",
-    "--cwd",
-    claudeTree,
-    "--label",
-    "Claude review",
-    "--no-focus",
-  ]).result;
-  await startAgent("claude", "default", review.root_pane.pane_id, [
-    "Reply with exactly the word OK.",
-    "Reply with exactly the word TWO.",
-    "Reply with exactly the word THREE.",
-  ]);
+  workspace([], plain);
+  const review = workspace([], claudeTree, "Claude review");
+  await startAgent("claude", "default", review.root_pane.pane_id, three);
 
   // Named session.
-  const notes = herdr([
-    "--session",
-    "scratch",
-    "workspace",
-    "create",
-    "--cwd",
+  const notes = workspace(
+    ["--session", "scratch"],
     scratchTree,
-    "--label",
     "Scratch notes",
-    "--no-focus",
-  ]).result;
-  await startAgent("pi", "scratch", notes.root_pane.pane_id, [
-    "Reply with exactly the word OK.",
-  ]);
+  );
+  await startAgent("pi", "scratch", notes.root_pane.pane_id, three.slice(0, 1));
 
   // Wait until herdr has persisted the agent sessions.
   const defaultFile = join(cfg, "herdr", "session.json");
@@ -382,102 +258,51 @@ try {
     }
   }
 
-  const liveDefault = herdr(["api", "snapshot"], { json: false });
-  const liveScratch = herdr(["--session", "scratch", "api", "snapshot"], {
-    json: false,
-  });
-  const listRunning = herdr(["session", "list", "--json"], { json: false });
-
-  stopServer("scratch");
+  const files = {
+    "api-snapshot-default.json": herdr(["api", "snapshot"], { json: false }),
+    "api-snapshot-scratch.json": herdr(
+      ["--session", "scratch", "api", "snapshot"],
+      { json: false },
+    ),
+    "session-list.json": herdr(["session", "list", "--json"], { json: false }),
+  };
+  herdrRun.stopServer("scratch");
   await waitFor("the scratch server to stop", () => {
     const list = herdr(["session", "list", "--json"]);
     return list.sessions.find((s) => s.name === "scratch")?.running === false;
   });
-  const listStopped = herdr(["session", "list", "--json"], { json: false });
-  const defaultText = readFileSync(defaultFile, "utf8");
-  const scratchText = readFileSync(scratchFile, "utf8");
-
-  const scrub = (text) =>
-    text
-      .split(temp)
-      .join("__ROOT__")
-      .split(realpathSync(homedir()))
-      .join("__HOME__")
-      // Terminal titles of shell panes read `user@host:<cwd>`.
-      .split(`${userInfo().username}@${hostname().split(".")[0]}`)
-      .join("user@host");
-
-  rmSync(out, { recursive: true, force: true });
-  const put = (name, text) => {
-    const path = join(out, name);
-    mkdirSync(dirname(path), { recursive: true });
-    const scrubbed = scrub(text);
-    if (
-      scrubbed.includes(homedir()) ||
-      scrubbed.includes("/private/tmp") ||
-      scrubbed.includes(userInfo().username)
-    ) {
-      throw new Error(`${name}: an absolute path survived scrubbing`);
-    }
-    writeFileSync(path, scrubbed.endsWith("\n") ? scrubbed : `${scrubbed}\n`);
-  };
-  put("cfg/herdr/session.json", defaultText);
-  put("cfg/herdr/sessions/scratch/session.json", scratchText);
-  put("session-list.json", listRunning);
-  put("session-list-scratch-stopped.json", listStopped);
-  put("api-snapshot-default.json", liveDefault);
-  put("api-snapshot-scratch.json", liveScratch);
-  put(
-    "meta.json",
-    `${JSON.stringify(
-      {
-        herdr: version,
-        recordedAt: new Date().toISOString(),
-        agents: ["pi", "claude"],
-        note: "temp XDG_CONFIG_HOME; absolute paths rewritten to __ROOT__ / __HOME__",
-      },
-      null,
-      2,
-    )}\n`,
+  files["session-list-scratch-stopped.json"] = herdr(
+    ["session", "list", "--json"],
+    { json: false },
   );
-  // Same formatting as every other JSON in the repo (biome), content unchanged.
-  spawnSync("npx", ["biome", "format", "--write", out], {
-    cwd: ROOT,
-    stdio: "ignore",
-  });
+  files["cfg/herdr/session.json"] = readFileSync(defaultFile, "utf8");
+  files["cfg/herdr/sessions/scratch/session.json"] = readFileSync(
+    scratchFile,
+    "utf8",
+  );
+  files["meta.json"] = `${JSON.stringify(
+    {
+      herdr: version,
+      recordedAt: new Date().toISOString(),
+      agents: ["pi", "claude"],
+      note: "temp XDG_CONFIG_HOME; absolute paths rewritten to __ROOT__ / __HOME__",
+    },
+    null,
+    2,
+  )}\n`;
+  // `panes/` belongs to record-herdr-panes.mjs.
+  writeFixtures(out, files, [[temp, "__ROOT__"]], ["panes"]);
   console.log(`recorded herdr ${version} fixtures in ${out}`);
 } catch (error) {
   failure = error;
 } finally {
-  stopServer("scratch");
-  stopServer("default");
-  await sleep(1500);
-  for (const { child } of servers) {
-    if (child.exitCode === null) child.kill("SIGKILL");
-  }
+  await herdrRun.stopAll(["scratch", "default"]);
   if (installedPiIntegration) {
     herdr(["integration", "uninstall", "pi"], { json: false, allowFail: true });
   }
-  if (installedClaudeIntegration) {
-    herdr(["integration", "uninstall", "claude"], {
-      json: false,
-      allowFail: true,
-    });
-  }
   // The user's Claude settings come back exactly as they were.
-  if (claudeSettingsBefore !== undefined) {
-    const after = existsSync(claudeSettings)
-      ? readFileSync(claudeSettings)
-      : undefined;
-    if (!after?.equals(claudeSettingsBefore)) {
-      writeFileSync(claudeSettings, claudeSettingsBefore);
-      console.log(`restored ${claudeSettings} from the pre-install copy`);
-    }
-    if (!readFileSync(claudeSettings).equals(claudeSettingsBefore)) {
-      failure ??= new Error(`${claudeSettings} differs from before the run`);
-    }
-  }
-  sweepAgentStores();
+  failure ??= claude.restore(temp);
+  sweepPiStore();
   for (const file of piSessionFiles) {
     rmSync(file, { force: true });
     const dir = dirname(file);

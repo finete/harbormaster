@@ -131,8 +131,11 @@ optional): `ImportSessionRecord.agentReplies`; `ImportOrchestratorRecord`
 - herdr panes are recorded by `scripts/record-herdr-panes.mjs`
   (`tests/fixtures/import/herdr/0.9.5/panes/`: Pi, Claude Code and Codex
   panes idle/done/working, panes without the integration, process-info,
-  pane close, the restart of F15); Codex locks by
+  pane close, the restart of F15; snapshots cut to the fields the reader
+  reads by `compactSnapshot`, close and restart outcomes summarized by the
+  recorder in `close/result.json` / `restart/result.json`); Codex locks by
   `scripts/record-codex-locks.mjs` (`tests/fixtures/import/codex-locks/`).
+  The three recorders share `scripts/recording-common.mjs`.
 - The e2e (`e2e/resume.spec.ts`) plugs a fake pane control through
   `HARBORMASTER_IMPORT_PANES_FILE` (our wiring only); the close-and-wait
   sequence is covered by the manager tests, the real herdr behavior by the
