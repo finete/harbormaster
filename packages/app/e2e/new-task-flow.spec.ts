@@ -589,7 +589,7 @@ test("parking a repo task lands in Backlog and creates no branch or worktree", a
   ).toBe("main");
 });
 
-test("the composer layout at 1200px: the prompt box footer holds only the mode switch and Start, the Where / How chips show full values, Options toggles bypass and sets a parent in its label, and Attach a PR\u2026 reveals the PR field", async () => {
+test("the composer layout at 1200px: the prompt box footer holds only the type switch and Start, the Where / How chips show full values, Options toggles bypass and sets a parent in its label, and Attach a PR\u2026 reveals the PR field", async () => {
   const originalSize = await app.evaluate(
     ({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]?.getSize() ?? [1280, 800],

@@ -1,5 +1,6 @@
 import { ChevronDown, Download } from "lucide-react";
 import type { JSX } from "react";
+import { useRef } from "react";
 import { openImportDialog } from "../lib/import-dialog";
 import { modKeyLabel } from "../lib/platform";
 import { typeHint, useTaskTypes } from "../lib/task-types";
@@ -30,6 +31,11 @@ export function NewTaskMenu({
   onNewTask: (typeId?: string) => void;
 }): JSX.Element {
   const types = useTaskTypes();
+  // A type pick opens the composer only once the menu is gone: Radix traps
+  // focus inside it and hands focus back to the trigger on close, either of
+  // which would swallow the composer's own focus (its prompt, or a Review
+  // draft's PR field).
+  const picked = useRef<string | null>(null);
   return (
     <SplitButton variant="default" size="sm">
       <SplitButtonMain
@@ -53,13 +59,22 @@ export function NewTaskMenu({
           align="end"
           className="min-w-[16rem]"
           data-testid="board-new-menu"
+          onCloseAutoFocus={(event) => {
+            const typeId = picked.current;
+            if (typeId === null) return;
+            picked.current = null;
+            event.preventDefault();
+            onNewTask(typeId);
+          }}
         >
           {types.map((type) => (
             <DropdownMenuItem
               key={type.id}
               data-testid={`board-new-type-${type.id}`}
               title={typeHint(type)}
-              onSelect={() => onNewTask(type.id)}
+              onSelect={() => {
+                picked.current = type.id;
+              }}
             >
               <TypeIcon type={type} className="size-4" />
               <span className="flex min-w-0 flex-col">

@@ -205,8 +205,14 @@ export function NewTaskComposer({
     loadModels();
   }, [loadModels]);
 
+  // A Review-type draft with no PR yet starts at its PR field (as switching
+  // to Review does); anything else at the prompt.
   // biome-ignore lint/correctness/useExhaustiveDependencies: focusSignal is the trigger
   useEffect(() => {
+    if (isReviewType(draft.type, types) && !draft.prUrl.trim()) {
+      prRef.current?.focus();
+      return;
+    }
     promptRef.current?.focus();
   }, [focusSignal]);
 
