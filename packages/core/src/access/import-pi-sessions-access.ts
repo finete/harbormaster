@@ -29,6 +29,9 @@ export interface PiSessionsReaderOptions extends ImportReaderOptions {
   agentDir?: string;
 }
 
+/** `"message":{"role":"assistant"` near the start of a Pi message line. */
+const ASSISTANT_START = /"message":\{"role":"assistant"/;
+
 export class PiSessionsReader implements ImportSourceReader {
   readonly id = "pi" as const;
   readonly label = "Pi";
@@ -101,15 +104,16 @@ async function parsePiSession(
           const name = JSON.parse(line)?.name;
           if (typeof name === "string") title = name.trim() || undefined;
         } catch {}
-      } else if (
-        line.includes('"type":"message"') &&
-        (line.includes('"role":"user"') || line.includes('"role":"assistant"'))
-      ) {
-        try {
-          const role = JSON.parse(line)?.message?.role;
-          if (role === "user") userPrompts += 1;
-          else if (role === "assistant") agentReplies += 1;
-        } catch {}
+      } else if (line.startsWith('{"type":"message"')) {
+        // Pi writes the role within the line's first ~150 characters; an
+        // assistant line (the biggest ones) is counted from its start,
+        // never parsed. Text that merely quotes one is escaped inside a string.
+        if (ASSISTANT_START.test(line.slice(0, 300))) agentReplies += 1;
+        else if (line.includes('"role":"user"')) {
+          try {
+            if (JSON.parse(line)?.message?.role === "user") userPrompts += 1;
+          } catch {}
+        }
       }
       return true;
     });

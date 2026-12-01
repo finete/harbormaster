@@ -166,9 +166,12 @@ function parseSnapshot(
         addRef(record.sessions, ref);
         const agent = ref?.agent ?? str(pane.managed_agent_kind);
         const number = numbers[key];
-        if (agent && workspaceId && typeof number === "number") {
+        if (agent) {
+          // Without a public number or workspace id the id is a best guess
+          // (`w?:p<key>`): closing it fails safe (pane_not_found), but the
+          // pane still marks its session (herdr restores it on start, F15).
           const saved: ImportOrchestratorPane = {
-            paneId: `${workspaceId}:p${number}`,
+            paneId: `${workspaceId ?? "w?"}:p${typeof number === "number" ? number : key}`,
             agent,
             ...(HARNESS_BY_HERDR_AGENT[agent]
               ? { harness: HARNESS_BY_HERDR_AGENT[agent] }
@@ -372,6 +375,11 @@ export class ImportHerdrAccess
     const panes = await this.snapshotPanes(sessionName);
     if (!panes) return;
     for (const record of records) record.panes = [];
+    const perWorkspace = new Map<string | undefined, number>();
+    for (const pane of panes) {
+      const id = str(pane.workspace_id);
+      perWorkspace.set(id, (perWorkspace.get(id) ?? 0) + 1);
+    }
     for (const pane of panes) {
       const agent = str(pane.agent);
       const paneId = str(pane.pane_id);
@@ -413,6 +421,7 @@ export class ImportHerdrAccess
           ...(ref ? { session: ref } : {}),
           live: true,
           agentStatus: paneStatus(pane.agent_status),
+          lastInWorkspace: perWorkspace.get(workspaceId) === 1,
         },
       ];
     }

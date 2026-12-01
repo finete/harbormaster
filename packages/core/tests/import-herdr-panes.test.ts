@@ -184,6 +184,7 @@ describe("ImportHerdrAccess: live panes (recorded)", () => {
         }),
         live: true,
         agentStatus: "idle",
+        lastInWorkspace: true,
       },
     ]);
     const claude = folder(orchestrations, "panes", "claude-work");
@@ -211,6 +212,8 @@ describe("ImportHerdrAccess: live panes (recorded)", () => {
         }),
       }),
     ]);
+    // the Pi pane shares its workspace with a shell pane: closing it keeps the workspace
+    expect(duo.panes?.[0]?.lastInWorkspace).toBe(false);
     // each ref belongs to its pane's record only
     expect(codex.sessions).toHaveLength(1);
     expect(duo.sessions).toHaveLength(1);
@@ -243,6 +246,7 @@ describe("ImportHerdrAccess: live panes (recorded)", () => {
         harness: "pi",
         live: true,
         agentStatus: "idle",
+        lastInWorkspace: true,
       },
     ]);
     const codex = folder(orchestrations, "plain", "plain-codex");
@@ -339,6 +343,38 @@ describe("ImportHerdrAccess: saved panes of a stopped server (recorded)", () => 
     expect(plain.panes).toEqual([
       { paneId: "w1:p1", agent: "pi", harness: "pi", live: false },
     ]);
+  });
+
+  it("a saved pane without a public number or workspace id is still listed (fallback id), so its session stays marked (altered copy of the recorded session.json)", async () => {
+    const file = join(
+      temp,
+      "cfg",
+      "herdr",
+      "sessions",
+      "panes",
+      "session.json",
+    );
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    const [codexWs, claudeWs] = saved.workspaces;
+    delete codexWs.public_pane_numbers["1"];
+    delete claudeWs.id;
+    writeFileSync(file, JSON.stringify(saved));
+    const { orchestrations } = await stopped().read(READ);
+    const codex = folder(orchestrations, "panes", "codex-work");
+    expect(codex.panes).toEqual([
+      expect.objectContaining({
+        paneId: "w1:p1",
+        live: false,
+        session: expect.objectContaining({ sessionId: expect.any(String) }),
+      }),
+    ]);
+    const claude = folder(orchestrations, "panes", "claude-work");
+    expect(claude.panes?.[0]).toMatchObject({
+      paneId: "w?:p1",
+      live: false,
+      harness: "claude-code",
+    });
+    expect(claude.sessions).toHaveLength(1);
   });
 
   it("reads the unknown-server case as serverRunning absent (herdr cannot answer)", async () => {
