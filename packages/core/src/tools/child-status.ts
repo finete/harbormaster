@@ -5,31 +5,20 @@
 // presence through the command API and hands plain values in.
 
 import type { PresenceStatus } from "../contracts/harness.js";
+import type { Task, TaskPullRequest } from "../contracts/model.js";
 import type {
-  AwaitingKind,
-  AwaitingKindId,
-  Task,
-  TaskPullRequest,
-  TaskState,
-} from "../contracts/model.js";
+  TaskOutcome,
+  TaskPhase,
+  TaskTypeDefinition,
+} from "../contracts/stages.js";
+import {
+  describePlacement,
+  formatPlacement,
+  placementDetails,
+  type TaskPlacement,
+} from "./task-placement.js";
 
-/** Board column labels as agents read them. */
-export const TASK_STATE_LABELS: Record<TaskState, string> = {
-  backlog: "Backlog",
-  working: "Working",
-  awaiting: "Awaiting",
-  done: "Done",
-};
-
-/** Short label for why an `awaiting` task is blocked; deploy stages use their own configured label. */
-export function awaitingReasonLabel(awaiting: AwaitingKind): string {
-  if (awaiting.kind === "review") return "review";
-  if (awaiting.kind === "slack") return "slack";
-  if (awaiting.kind === "author-response") return "author response";
-  return awaiting.stageLabel;
-}
-
-/** A child's run state, derived from `task.launch` and its harness presence — independent of board column. */
+/** A child's run state, derived from `task.launch` and its harness presence — independent of stage and phase. */
 export type ChildRunState =
   | "queued"
   | "interrupted"
@@ -109,8 +98,19 @@ export function deriveWaitingOnUser(
 export interface ChildStatusEntry {
   id: string;
   title: string;
-  state: TaskState;
-  awaiting?: { kind: AwaitingKindId; label: string };
+  /** The task's type id. */
+  type: string;
+  /** The stage's label ("In review"). */
+  stage: string;
+  stageId: string;
+  /** backlog | in-progress | waiting | done. */
+  phase: TaskPhase;
+  /** Deploy environment label while in a deploy stage. */
+  environment?: string;
+  /** How a Done task ended (`completed` | `dropped`); absent until Done. */
+  ending?: TaskOutcome;
+  /** Label of the type, for the text line. */
+  typeLabel: string;
   pr?: { number: number; state: TaskPullRequest["state"]; url?: string };
   runState: ChildRunState;
   outcome?: ChildOutcome;
@@ -124,21 +124,16 @@ export function buildChildStatusEntry(
   task: Task,
   presence: PresenceStatus,
   activeBelow = 0,
+  types: readonly TaskTypeDefinition[] = [],
 ): ChildStatusEntry {
+  const placement = describePlacement(task, types);
   const outcome = deriveChildOutcome(presence);
   const waitingOnUser = deriveWaitingOnUser(presence);
   return {
     id: task.id,
     title: task.title,
-    state: task.state,
-    ...(task.state === "awaiting" && task.awaiting
-      ? {
-          awaiting: {
-            kind: task.awaiting.kind,
-            label: awaitingReasonLabel(task.awaiting),
-          },
-        }
-      : {}),
+    typeLabel: placement.typeLabel,
+    ...placementDetails(placement),
     ...(task.pr
       ? {
           pr: {
@@ -157,18 +152,15 @@ export function buildChildStatusEntry(
 
 /** How many of `descendants` (every task below a child, any depth) are not Done. */
 export function countActiveTasks(
-  descendants: readonly Pick<Task, "state">[],
+  descendants: readonly Pick<Task, "phase">[],
 ): number {
-  return descendants.filter((task) => task.state !== "done").length;
+  return descendants.filter((task) => task.phase !== "done").length;
 }
 
-/** One child line: `"<title>" (<id>) · <column[ (awaiting <label>)]> · <run state>[ · PR #n <state> <url>][ · outcome: <status>[ — <note>]][ · N tasks below not done yet][ · waiting on the user: <question>]`. */
+/** One child line: `"<title>" (<id>) · <Type> · <stage> (<Phase>)[ (dropped)] · <run state>[ · PR #n <state> <url>][ · outcome: <status>[ — <note>]][ · N tasks below not done yet][ · waiting on the user: <question>]`. */
 export function formatChildStatusLine(entry: ChildStatusEntry): string {
   const parts: string[] = [`"${entry.title}" (${entry.id})`];
-  const column = entry.awaiting
-    ? `${TASK_STATE_LABELS[entry.state]} (awaiting ${entry.awaiting.label})`
-    : TASK_STATE_LABELS[entry.state];
-  parts.push(column);
+  parts.push(formatPlacement(placementOf(entry)));
   parts.push(entry.runState);
   if (entry.pr) {
     parts.push(
@@ -189,6 +181,18 @@ export function formatChildStatusLine(entry: ChildStatusEntry): string {
     parts.push(`waiting on the user: ${entry.waitingOnUser.question}`);
   }
   return parts.join(" · ");
+}
+
+function placementOf(entry: ChildStatusEntry): TaskPlacement {
+  return {
+    type: entry.type,
+    typeLabel: entry.typeLabel,
+    stageId: entry.stageId,
+    stage: entry.stage,
+    phase: entry.phase,
+    ...(entry.environment ? { environment: entry.environment } : {}),
+    ...(entry.ending ? { ending: entry.ending } : {}),
+  };
 }
 
 /** Plain readable text for every child, one per line; `"No child tasks."` when there are none. */
