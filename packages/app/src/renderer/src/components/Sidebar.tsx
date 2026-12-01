@@ -28,12 +28,12 @@ import {
   Gauge,
   Inbox,
   LayoutGrid,
-  ListChecks,
   PanelLeftClose,
   Pencil,
   Pin,
   Plus,
   Search,
+  Workflow,
   X,
 } from "lucide-react";
 import type {
@@ -55,9 +55,9 @@ import {
 import { useMaxNestingDepth } from "../lib/config-values";
 import { defaultOpenInApp } from "../lib/open-in";
 import {
+  automationsShortcutLabel,
   boardShortcutLabel,
   modKeyLabel,
-  rulesShortcutLabel,
   sidebarShortcutLabel,
 } from "../lib/platform";
 import { repoColorClass } from "../lib/repo-color";
@@ -396,8 +396,8 @@ export function Sidebar({
   onOpenInbox,
   inboxCount,
   inboxActive,
-  onOpenRules,
-  rulesActive,
+  onOpenAutomations,
+  automationsActive,
   onOpenCosts,
   costsActive,
   onNewTask,
@@ -428,10 +428,10 @@ export function Sidebar({
   inboxCount: number;
   /** The inbox view is showing. */
   inboxActive: boolean;
-  /** Toggle the Rules page (App owns it; same as Cmd/Ctrl+Shift+R). */
-  onOpenRules: () => void;
-  /** The Rules page is showing. */
-  rulesActive: boolean;
+  /** Toggle the Automations page (App owns it; same as Cmd/Ctrl+Shift+R). */
+  onOpenAutomations: () => void;
+  /** The Automations page is showing. */
+  automationsActive: boolean;
   /** Toggle the Costs page (docs/costs.md; App owns it). */
   onOpenCosts: () => void;
   /** The Costs page is showing. */
@@ -457,10 +457,10 @@ export function Sidebar({
     inboxCount > 0
       ? `Inbox: ${inboxCount} need${inboxCount === 1 ? "s" : ""} you (${modKeyLabel()}I)`
       : `Inbox: nothing needs you (${modKeyLabel()}I)`;
-  const rulesShortcut = rulesShortcutLabel();
+  const automationsShortcut = automationsShortcutLabel();
   const boardShortcut = boardShortcutLabel();
   const hideTitle = `Hide sidebar (${sidebarShortcutLabel()})`;
-  const rulesTitle = `Rules: what each rule says and did (${rulesShortcut})`;
+  const automationsTitle = `Automations: what each one says and did (${automationsShortcut})`;
   const presence = usePresenceMap();
   const now = useNow(CLOCK_TICK_MS);
   const messagingStates = useMessagingStates();
@@ -1349,12 +1349,12 @@ export function Sidebar({
           />
           <SidebarNavItem
             compact
-            icon={<ListChecks aria-hidden />}
-            label="Rules"
-            active={rulesActive}
-            title={rulesTitle}
-            onClick={onOpenRules}
-            testId="rules-button-compact"
+            icon={<Workflow aria-hidden />}
+            label="Automations"
+            active={automationsActive}
+            title={automationsTitle}
+            onClick={onOpenAutomations}
+            testId="automations-button-compact"
           />
           <SidebarNavItem
             compact
@@ -1453,13 +1453,13 @@ export function Sidebar({
           testId="board-button"
         />
         <SidebarNavItem
-          icon={<ListChecks aria-hidden />}
-          label="Rules"
-          shortcut={rulesShortcut}
-          active={rulesActive}
-          title={rulesTitle}
-          onClick={onOpenRules}
-          testId="rules-button"
+          icon={<Workflow aria-hidden />}
+          label="Automations"
+          shortcut={automationsShortcut}
+          active={automationsActive}
+          title={automationsTitle}
+          onClick={onOpenAutomations}
+          testId="automations-button"
         />
         <SidebarNavItem
           icon={<Inbox aria-hidden />}

@@ -10,6 +10,8 @@ import type {
   PullRequestPreview,
   PullRequestRole,
   Task,
+  TaskFolderSetup,
+  TaskTypeDefinition,
   ThinkingLevel,
 } from "../../../preload/api";
 
@@ -66,18 +68,63 @@ export function parseWhere(token: WhereToken): ParsedWhere {
 }
 
 /**
- * The composer's Task / Review / Chat switch: `task` gets its own branch +
- * worktree (for a repository); `review` binds the task to a pull request
- * (pasted URL) and checks out its head; `chat` never creates a worktree. A
- * chat with a repository runs in that repository's checkout, for questions
- * with the repo as context.
+ * The composer's type switch (docs/language.md N9, docs/automations.md "UI"):
+ * the task's type id. Built-ins: `development` (its own branch + worktree
+ * for a repository), `review` (binds the task to a pull request, pasted URL,
+ * and checks out its head) and `chat` (never creates a worktree; with a
+ * repository it runs in that repository's checkout, for questions with the
+ * repo as context). A user type follows its `folder` setup. Replaces the old
+ * `mode: task | review | chat` (`task` is `development`).
  */
-export type DraftMode = "task" | "review" | "chat";
+export type DraftType = string;
 
-const MODES: readonly DraftMode[] = ["task", "review", "chat"];
+/** The type a draft opens on when `launch.defaultType` says nothing. */
+export const DEFAULT_DRAFT_TYPE: DraftType = "development";
 
-function modeField(value: unknown): DraftMode {
-  return MODES.includes(value as DraftMode) ? (value as DraftMode) : "task";
+/** The built-in types' folder setups, for before (or without) `listTaskTypes`. */
+const BUILTIN_FOLDERS: Readonly<Record<string, TaskFolderSetup>> = {
+  development: "worktree",
+  review: "pr-checkout",
+  chat: "in-place",
+};
+
+/**
+ * How a type's tasks run: its `folder` from the loaded definitions, else the
+ * built-in table, else a worktree (a user type that does not load yet).
+ */
+export function typeFolder(
+  type: DraftType,
+  types?: readonly Pick<TaskTypeDefinition, "id" | "folder">[],
+): TaskFolderSetup {
+  const found = types?.find((entry) => entry.id === type);
+  return found?.folder ?? BUILTIN_FOLDERS[type] ?? "worktree";
+}
+
+/** `pr-checkout` types (Review): bound to a pasted pull request. */
+export function isReviewType(
+  type: DraftType,
+  types?: readonly Pick<TaskTypeDefinition, "id" | "folder">[],
+): boolean {
+  return typeFolder(type, types) === "pr-checkout";
+}
+
+/** `in-place` types (Chat): no branch, no worktree. */
+export function isChatType(
+  type: DraftType,
+  types?: readonly Pick<TaskTypeDefinition, "id" | "folder">[],
+): boolean {
+  return typeFolder(type, types) === "in-place";
+}
+
+/**
+ * Read a stored type: `type` when set, else the pre-rename `mode`
+ * (`task` → `development`; docs/language.md "Renderer localStorage").
+ */
+export function typeField(v: Record<string, unknown>): DraftType {
+  const raw =
+    typeof v.type === "string" && v.type.trim() !== "" ? v.type : v.mode;
+  if (typeof raw !== "string" || raw.trim() === "") return DEFAULT_DRAFT_TYPE;
+  return raw === "task" ? "development" : raw;
 }
 
 /**
@@ -96,7 +143,7 @@ export type SubmitAction = "start" | "background" | "park";
 export interface NewTaskDraft {
   title: string;
   prompt: string;
-  mode: DraftMode;
+  type: DraftType;
   where: WhereToken;
   /** Only used while `where === "clone"`. */
   cloneUrl: string;
@@ -122,13 +169,13 @@ export interface NewTaskDraft {
   bypassPermissions: boolean | null;
   /**
    * A pull request to work on (`https://github.com/org/repo/pull/12`): the
-   * task binds to it and checks out its head branch. Used in Review mode,
-   * and in Task mode once "Attach a PR…" is used. "" = none.
+   * task binds to it and checks out its head branch. Used by a `pr-checkout`
+   * type (Review), and by a worktree type once "Attach a PR…" is used. "" = none.
    */
   prUrl: string;
   /**
-   * Review mode's `Author | Reviewer` override; "" = from GitHub (the viewer
-   * authored it → author, else reviewer). Task mode is always author. A
+   * A `pr-checkout` type's `Author | Reviewer` override; "" = from GitHub (the
+   * viewer authored it → author, else reviewer). Other types are always author. A
    * reviewer task never pushes or opens a PR.
    */
   prRole: PullRequestRole | "";
@@ -136,7 +183,7 @@ export interface NewTaskDraft {
 
 /** Sticky composer choices, remembered across drafts. */
 export interface NewTaskPrefs {
-  mode: DraftMode;
+  type: DraftType;
   where: WhereToken;
   harness: string;
   model: string;
@@ -149,7 +196,7 @@ const MAX_RECENTS = 5;
 
 export function emptyPrefs(): NewTaskPrefs {
   return {
-    mode: "task",
+    type: DEFAULT_DRAFT_TYPE,
     where: WHERE_UNSET,
     harness: "",
     model: "",
@@ -170,18 +217,21 @@ export function taskWhere(
 /**
  * A fresh draft: Where defaults to the origin task's location, else the last
  * one used; the agent choice is the last one used. Parent is never
- * pre-filled (manual drafts are almost always standalone).
+ * pre-filled (manual drafts are almost always standalone). It opens on
+ * `type` (`launch.defaultType`, or the type picked in "+ New task ▾"),
+ * never on the last submitted type.
  */
 export function emptyDraft(
   origin: Pick<Task, "id" | "repositoryId" | "folderPath"> | null = null,
   prefs: NewTaskPrefs = emptyPrefs(),
+  type: DraftType = DEFAULT_DRAFT_TYPE,
 ): NewTaskDraft {
   const originWhere = origin ? taskWhere(origin) : WHERE_UNSET;
   return {
     title: "",
     prompt: "",
-    // Always opens on Task; Chat is a per-draft choice, never sticky.
-    mode: "task",
+    // The type is a per-draft choice, never sticky.
+    type,
     where: originWhere || prefs.where,
     cloneUrl: "",
     parentTaskId: null,
@@ -211,7 +261,7 @@ export function rememberDraft(
         )
       : prefs.recents;
   return {
-    mode: draft.mode,
+    type: draft.type,
     where,
     harness: draft.harness,
     model: draft.model,
@@ -257,29 +307,31 @@ export interface DraftPrefill {
   where?: WhereToken;
   title?: string;
   prompt?: string;
-  mode?: DraftMode;
+  type?: DraftType;
 }
 
 /**
  * Apply a composer request's prefill to THE draft. Only an empty draft is
  * filled (a draft the user started is returned unchanged). A prefilled
- * prompt without an explicit mode never lands in Review mode.
+ * prompt without an explicit type never lands in a `pr-checkout` type
+ * (Review).
  */
 export function applyDraftPrefill(
   draft: NewTaskDraft,
   prefill: DraftPrefill,
+  types?: readonly Pick<TaskTypeDefinition, "id" | "folder">[],
 ): NewTaskDraft {
   if (!isDraftEmpty(draft)) return draft;
-  const { where, title, prompt, mode } = prefill;
+  const { where, title, prompt, type } = prefill;
   return {
     ...draft,
     ...(where ? { where, baseRef: null } : {}),
     ...(title !== undefined ? { title } : {}),
     ...(prompt !== undefined ? { prompt } : {}),
-    ...(mode
-      ? { mode }
-      : prompt !== undefined && draft.mode === "review"
-        ? { mode: "task" as const }
+    ...(type
+      ? { type }
+      : prompt !== undefined && isReviewType(draft.type, types)
+        ? { type: DEFAULT_DRAFT_TYPE }
         : {}),
   };
 }
@@ -298,36 +350,42 @@ export function isDraftEmpty(draft: NewTaskDraft): boolean {
   );
 }
 
+/** Which folder setup `types` give each type id (the composer passes the loaded definitions). */
+type TypeInfo = readonly Pick<TaskTypeDefinition, "id" | "folder">[];
+
 /**
- * Whether a submit binds the task to `draft.prUrl`: always in Review mode
- * (the URL is required), in Task mode only once a URL was attached, never
- * in Chat mode.
+ * Whether a submit binds the task to `draft.prUrl`: always for a
+ * `pr-checkout` type (Review; the URL is required), for a worktree type only
+ * once a URL was attached, never for an in-place type (Chat).
  */
 export function usesPullRequest(
-  draft: Pick<NewTaskDraft, "mode" | "prUrl">,
+  draft: Pick<NewTaskDraft, "type" | "prUrl">,
+  types?: TypeInfo,
 ): boolean {
+  const folder = typeFolder(draft.type, types);
   return (
-    draft.mode === "review" ||
-    (draft.mode === "task" && draft.prUrl.trim() !== "")
+    folder === "pr-checkout" ||
+    (folder === "worktree" && draft.prUrl.trim() !== "")
   );
 }
 
 /**
- * The role a PR-bound submit sends: Review mode's explicit pick, else from
- * the PR (`viewerIsAuthor` → author, anything else → reviewer); Task mode's
- * "Attach a PR…" is always the author continuing their own PR.
+ * The role a PR-bound submit sends: a `pr-checkout` type's explicit pick,
+ * else from the PR (`viewerIsAuthor` → author, anything else → reviewer); a
+ * worktree type's "Attach a PR…" is always the author continuing their own PR.
  */
 export function effectivePrRole(
-  draft: Pick<NewTaskDraft, "mode" | "prRole">,
+  draft: Pick<NewTaskDraft, "type" | "prRole">,
   pr: Pick<PullRequestPreview, "viewerIsAuthor"> | null | undefined,
+  types?: TypeInfo,
 ): PullRequestRole {
-  if (draft.mode !== "review") return "author";
+  if (!isReviewType(draft.type, types)) return "author";
   if (draft.prRole) return draft.prRole;
   return pr?.viewerIsAuthor ? "author" : "reviewer";
 }
 
 /**
- * The title a submit uses: the typed one, else (Review mode) the PR's own
+ * The title a submit uses: the typed one, else (a `pr-checkout` type) the PR's own
  * title (`Review: <title>` for a reviewer; the prompt there is review
  * focus, not a name), else the prompt's first line, else (an attached PR)
  * the PR's title.
@@ -335,12 +393,13 @@ export function effectivePrRole(
 export function submitTitle(
   draft: NewTaskDraft,
   pr?: PullRequestPreview | null,
+  types?: TypeInfo,
 ): string {
-  if (!pr || !usesPullRequest(draft)) return effectiveTitle(draft);
+  if (!pr || !usesPullRequest(draft, types)) return effectiveTitle(draft);
   const name = pr.title ?? `#${pr.number}`;
   const prTitle =
-    effectivePrRole(draft, pr) === "reviewer" ? `Review: ${name}` : name;
-  if (draft.mode === "review") return draft.title.trim() || prTitle;
+    effectivePrRole(draft, pr, types) === "reviewer" ? `Review: ${name}` : name;
+  if (isReviewType(draft.type, types)) return draft.title.trim() || prTitle;
   return effectiveTitle(draft) || prTitle;
 }
 
@@ -364,11 +423,12 @@ export function alternateAction(
  * repository's default branch).
  */
 export function effectiveBaseRef(
-  draft: Pick<NewTaskDraft, "baseRef" | "where" | "mode">,
+  draft: Pick<NewTaskDraft, "baseRef" | "where" | "type">,
   parent: Pick<Task, "repositoryId" | "branch"> | null,
+  types?: TypeInfo,
 ): string | undefined {
   // A chat never creates a branch.
-  if (draft.mode === "chat") return undefined;
+  if (isChatType(draft.type, types)) return undefined;
   if (draft.baseRef) return draft.baseRef;
   const where = parseWhere(draft.where);
   if (
@@ -391,12 +451,13 @@ export function submitBlocker(
   draft: NewTaskDraft,
   action: SubmitAction,
   pr: PrLookup | null = null,
+  types?: TypeInfo,
 ): string | null {
-  if (usesPullRequest(draft)) {
+  if (usesPullRequest(draft, types)) {
     if (!draft.prUrl.trim()) return "Paste a pull request URL";
     if (!pr || pr.status === "resolving") return "Checking the pull request";
     if (pr.status === "error") return "Fix the pull request URL";
-    if (!submitTitle(draft, pr.pr)) return "Add a title or a prompt";
+    if (!submitTitle(draft, pr.pr, types)) return "Add a title or a prompt";
     if (action === "background") {
       return "A PR task starts or parks (no background run)";
     }
@@ -429,12 +490,13 @@ export function planSubmit(
   action: SubmitAction,
   parent: Pick<Task, "id" | "repositoryId" | "branch"> | null,
   pr: PullRequestPreview | null = null,
+  types?: TypeInfo,
 ): SubmitPlan {
-  // A PR task (Review mode, or Task mode's "Attach a PR…"): the same
+  // A PR task (a Review-type draft, or a worktree type's "Attach a PR…"): the same
   // `createTask` + `pullRequest` + `role` the inbox's "Create review task"
   // ends in. Bound to the PR in its own repository, on its head branch
   // (core checks it out); a reviewer never pushes or opens a PR.
-  if (pr && usesPullRequest(draft) && action !== "background") {
+  if (pr && usesPullRequest(draft, types) && action !== "background") {
     const prompt = draft.prompt.trim();
     const attachments = draft.attachments.filter((path) =>
       draft.prompt.includes(path),
@@ -442,11 +504,12 @@ export function planSubmit(
     return {
       command: "createTask",
       input: {
-        title: submitTitle(draft, pr),
+        type: draft.type,
+        title: submitTitle(draft, pr, types),
         initialPrompt: prompt ? draft.prompt : "",
         repositoryId: pr.repositoryId,
         pullRequest: pr.number,
-        role: effectivePrRole(draft, pr),
+        role: effectivePrRole(draft, pr, types),
         ...(parent ? { parentTaskId: parent.id } : {}),
         ...(action === "start" ? { start: true } : {}),
         ...(draft.harness ? { harness: draft.harness } : {}),
@@ -462,13 +525,15 @@ export function planSubmit(
   // Only a known repository has branches to pick; a clone or folder
   // branches off its default branch.
   const baseRef =
-    where.kind === "repository" ? effectiveBaseRef(draft, parent) : undefined;
+    where.kind === "repository"
+      ? effectiveBaseRef(draft, parent, types)
+      : undefined;
   const attachments = draft.attachments.filter((path) =>
     draft.prompt.includes(path),
   );
   // Chat: no worktree; a repository (or clone) runs in its own checkout.
   const inPlace =
-    draft.mode === "chat" &&
+    isChatType(draft.type, types) &&
     (where.kind === "repository" || where.kind === "clone");
   const agent = {
     ...(inPlace ? { inPlace: true } : {}),
@@ -491,6 +556,7 @@ export function planSubmit(
     return {
       command: "launchTask",
       input: {
+        type: draft.type,
         relation: parent ? "child" : "standalone",
         ...(parent ? { fromTaskId: parent.id } : {}),
         title,
@@ -512,6 +578,7 @@ export function planSubmit(
   return {
     command: "createTask",
     input: {
+      type: draft.type,
       title,
       initialPrompt: prompt ? draft.prompt : "",
       ...(where.kind === "repository"
@@ -581,8 +648,10 @@ function thinkingField(v: Record<string, unknown>): ThinkingLevel | "" {
 
 /**
  * Tolerant parse: bad JSON / wrong shape → `null`; unknown/missing fields
- * fall back to defaults. A draft saved by the old composer (Task / Chat
- * mode + `repositoryId`) maps onto `where`.
+ * fall back to defaults. A draft saved before the rename (`mode: task |
+ * review | chat`) reads as `type` (`task` → `development`; written back as
+ * `type`), and one saved by the oldest composer (Task / Chat mode +
+ * `repositoryId`) maps onto `where`.
  */
 export function parseDraft(raw: string | null): NewTaskDraft | null {
   const v = record(raw);
@@ -591,7 +660,7 @@ export function parseDraft(raw: string | null): NewTaskDraft | null {
   if (!where && "repositoryId" in v) {
     const legacyRepo = stringField(v, "repositoryId");
     where =
-      v.mode === "chat"
+      v.mode === "chat" || v.type === "chat"
         ? WHERE_NONE
         : legacyRepo === "__clone-url__"
           ? WHERE_CLONE
@@ -603,7 +672,7 @@ export function parseDraft(raw: string | null): NewTaskDraft | null {
   return {
     title: stringField(v, "title"),
     prompt: stringField(v, "prompt"),
-    mode: modeField(v.mode),
+    type: typeField(v),
     where,
     cloneUrl: stringField(v, "cloneUrl"),
     parentTaskId: id("parentTaskId"),
@@ -652,7 +721,7 @@ export function readPrefs(storage: StorageLike): NewTaskPrefs {
   }
   if (!v) return emptyPrefs();
   return {
-    mode: modeField(v.mode),
+    type: typeField(v),
     where: stringField(v, "where"),
     harness: stringField(v, "harness"),
     model: stringField(v, "model"),

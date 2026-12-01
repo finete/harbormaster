@@ -1,8 +1,8 @@
-// The board's "Automation paused" strip (docs/settings.md S13): shown while
-// `automation` is false, following config.json live (a Rules page switch,
-// a Settings write or a hand edit all arrive as `config-changed`). The
-// switch itself stays on the Rules page; the strip offers "Turn on" (the
-// same `setRulesEnabled` command) and a way there.
+// The board's "Automations paused" strip (docs/settings.md S13): shown while
+// `automation` is false, following config.json live (an Automations page
+// switch, a Settings write or a hand edit all arrive as `config-changed`).
+// The switch itself stays on the Automations page; the strip offers "Turn
+// on" (the same `setAutomationsEnabled` command) and a way there.
 
 import { PauseCircle } from "lucide-react";
 import type { JSX } from "react";
@@ -19,9 +19,9 @@ export function automationPaused(
 }
 
 export function AutomationPausedBanner({
-  onOpenRules,
+  onOpenAutomations,
 }: {
-  onOpenRules(): void;
+  onOpenAutomations(): void;
 }): JSX.Element | null {
   const config = useConfigValues();
   const [busy, setBusy] = useState(false);
@@ -34,8 +34,11 @@ export function AutomationPausedBanner({
     >
       <PauseCircle className="h-3.5 w-3.5 shrink-0 text-status-needsYou" />
       <span>
-        <span className="font-medium">Automation paused</span>
-        <span className="text-muted-foreground"> · Rules won't move cards</span>
+        <span className="font-medium">Automations paused</span>
+        <span className="text-muted-foreground">
+          {" "}
+          · Automations won't move tasks
+        </span>
       </span>
       <div className="ml-auto flex items-center gap-1">
         <Button
@@ -47,10 +50,10 @@ export function AutomationPausedBanner({
           onClick={() => {
             setBusy(true);
             window.harbormaster.core
-              .setRulesEnabled(true)
+              .setAutomationsEnabled(true)
               .catch((error: unknown) =>
                 pushToast(
-                  `Turning automation on failed: ${describeThrown(error)}`,
+                  `Turning automations on failed: ${describeThrown(error)}`,
                 ),
               )
               .finally(() => setBusy(false));
@@ -62,10 +65,10 @@ export function AutomationPausedBanner({
           variant="ghost"
           size="sm"
           className="h-6 px-2 text-xs"
-          data-testid="automation-paused-open-rules"
-          onClick={onOpenRules}
+          data-testid="automation-paused-open-automations"
+          onClick={onOpenAutomations}
         >
-          Open Rules
+          Open Automations
         </Button>
       </div>
     </div>

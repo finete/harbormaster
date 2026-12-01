@@ -147,7 +147,7 @@ export function overriddenHint(count: number | undefined): string | undefined {
 
 /** S13: the read-only automation line in General. */
 export function automationLine(enabled: boolean): string {
-  return enabled ? "Automation is on" : "Automation is off";
+  return enabled ? "Automations are on" : "Automations are off";
 }
 
 /** Electron prefixes a rejected `invoke` with "Error invoking remote method '…': Error: ". */

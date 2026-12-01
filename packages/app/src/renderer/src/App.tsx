@@ -3,6 +3,11 @@ import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PresenceSnapshot, SettingSectionId } from "../../preload/api";
 import { AutomationPausedBanner } from "./components/AutomationPausedBanner";
+import {
+  type AutomationsPageMemory,
+  AutomationsView,
+  INITIAL_AUTOMATIONS_PAGE,
+} from "./components/AutomationsView";
 import { Board } from "./components/Board";
 import { ConfirmHost } from "./components/ConfirmHost";
 import { ConnectivityBanner } from "./components/ConnectivityBanner";
@@ -14,11 +19,7 @@ import {
   type NewTaskOutcome,
 } from "./components/NewTaskComposer";
 import { NewTaskMenu } from "./components/NewTaskMenu";
-import {
-  INITIAL_RULES_PAGE,
-  type RulesPageMemory,
-  RulesView,
-} from "./components/RulesView";
+
 import { Sidebar } from "./components/Sidebar";
 import {
   readSidebarHidden,
@@ -68,6 +69,7 @@ import {
 import { startReviewRejectedListener } from "./lib/review";
 import { closeReview, reviewUrlFor } from "./lib/review-close";
 import { subscribeTaskPanesClosing } from "./lib/task-mutations";
+import { useDefaultTypeId, useTaskTypes } from "./lib/task-types";
 import { startTaskUrlListener } from "./lib/task-urls";
 import { useInbox } from "./lib/use-inbox";
 import { useSidebarOrder } from "./lib/use-sidebar-order";
@@ -81,17 +83,23 @@ import {
 } from "./lib/workspace-persistence";
 import { pushToast } from "./toast";
 
-type View = "board" | "workspace" | "inbox" | "rules" | "costs" | "settings";
+type View =
+  | "board"
+  | "workspace"
+  | "inbox"
+  | "automations"
+  | "costs"
+  | "settings";
 /**
  * The pages shown in place of the task workspace (the sidebar stays, as it
  * does for the board; a page's Esc returns to the view it was opened from).
  */
-type Page = "inbox" | "rules" | "costs" | "settings";
+type Page = "inbox" | "automations" | "costs" | "settings";
 
 function isPage(view: View): view is Page {
   return (
     view === "inbox" ||
-    view === "rules" ||
+    view === "automations" ||
     view === "costs" ||
     view === "settings"
   );
@@ -110,10 +118,11 @@ function isPage(view: View): view is Page {
  * - "inbox": everything that needs a human (docs/release-plan.md "Inbox"),
  *   in place of the task workspace; the sidebar stays. Sidebar Inbox row or
  *   Cmd+I; Esc goes back to the previous view.
- * - "rules": the Rules page (docs/rules-page.md), like the inbox: in place
- *   of the task workspace, sidebar Rules row or Cmd/Ctrl+Shift+R; Esc (with
- *   no rule sheet open) goes back to the previous view.
- * - "costs": per-task token usage (docs/costs.md), like the Rules page:
+ * - "automations": the Automations page (docs/automations.md "UI"), like the
+ *   inbox: in place of the task workspace, sidebar Automations row or
+ *   Cmd/Ctrl+Shift+R; Esc (with no automation sheet open) goes back a level,
+ *   then to the previous view.
+ * - "costs": per-task token usage (docs/costs.md), like the Automations page:
  *   sidebar Costs row; Esc goes back to the previous view.
  * - "settings": the Settings page (docs/settings.md), like the Costs page:
  *   Cmd/Ctrl+, or the app menu's "Settings…"; Esc goes back.
@@ -123,8 +132,8 @@ const ORPHAN_SCAN_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Open the New task composer once per `id` (onboarding's Start), prefilled
- * with `where` / `title` / `prompt` when the draft is still empty (the
- * Rules page's "Edit in chat" uses the same prefill). Never launches: the
+ * with `where` / `title` / `prompt` / `type` when the draft is still empty
+ * (the Automations page's "Edit in chat" uses the same prefill). Never launches: the
  * user reviews and submits.
  */
 export interface ComposerRequest extends DraftPrefill {
@@ -152,7 +161,7 @@ export function App({
     () => setSidebarHiddenStored(false),
     [setSidebarHiddenStored],
   );
-  // The view the inbox / Rules page returns to (Esc, or its shortcut again).
+  // The view the inbox / Automations page returns to (Esc, or its shortcut again).
   const viewBeforePage = useRef<Exclude<View, Page>>("workspace");
   const togglePage = useCallback((page: Page) => {
     setView((current) => {
@@ -164,7 +173,10 @@ export function App({
     });
   }, []);
   const openInbox = useCallback(() => togglePage("inbox"), [togglePage]);
-  const openRules = useCallback(() => togglePage("rules"), [togglePage]);
+  const openAutomations = useCallback(
+    () => togglePage("automations"),
+    [togglePage],
+  );
   const openCosts = useCallback(() => togglePage("costs"), [togglePage]);
   const toggleBoard = useCallback(() => {
     setView((current) => (current === "board" ? "workspace" : "board"));
@@ -193,9 +205,10 @@ export function App({
   const leavePage = useCallback(() => {
     setView((current) => (isPage(current) ? viewBeforePage.current : current));
   }, []);
-  // The Rules page's tab / selected rule / filters, kept across visits.
-  const [rulesPage, setRulesPage] =
-    useState<RulesPageMemory>(INITIAL_RULES_PAGE);
+  // The Automations page's tab / drilled-in type / selection / filters, kept across visits.
+  const [automationsPage, setAutomationsPage] = useState<AutomationsPageMemory>(
+    INITIAL_AUTOMATIONS_PAGE,
+  );
   // The one inbox model (lib/use-inbox.ts): the sidebar badge and the view.
   const inbox = useInbox();
   const [focusedTaskId, setFocusedTaskId] = useState<string>("");
@@ -472,17 +485,33 @@ export function App({
   // header button): leave the board, then open/focus THE draft. An existing
   // draft is only focused; a fresh one captures the focused task as its
   // origin (the task a launch would come from).
-  const openDraft = useCallback(() => {
-    const origin = focusedTaskId
-      ? (boardTasks.find((task) => task.id === focusedTaskId) ?? {
-          id: focusedTaskId,
-        })
-      : null;
-    setDraft((prev) => prev ?? emptyDraft(origin, newTaskPrefs));
-    setDraftFocused(true);
-    setDraftFocusSignal((count) => count + 1);
-    setView("workspace");
-  }, [focusedTaskId, boardTasks, newTaskPrefs]);
+  // `typeId` (the "+ New task ▾" menu) picks the type; otherwise a fresh
+  // draft opens on `launch.defaultType`. A draft the user started keeps its
+  // type (it is only focused); an empty one switches to the picked type.
+  const taskTypes = useTaskTypes();
+  const defaultTypeId = useDefaultTypeId();
+  const openDraft = useCallback(
+    (typeId?: string) => {
+      const origin = focusedTaskId
+        ? (boardTasks.find((task) => task.id === focusedTaskId) ?? {
+            id: focusedTaskId,
+          })
+        : null;
+      setDraft((prev) => {
+        if (!prev) {
+          return emptyDraft(origin, newTaskPrefs, typeId ?? defaultTypeId);
+        }
+        return typeId && isDraftEmpty(prev) ? { ...prev, type: typeId } : prev;
+      });
+      setDraftFocused(true);
+      setDraftFocusSignal((count) => count + 1);
+      setView("workspace");
+    },
+    [focusedTaskId, boardTasks, newTaskPrefs, defaultTypeId],
+  );
+
+  // Handlers that must not receive a click event as a type id.
+  const openDefaultDraft = useCallback(() => openDraft(), [openDraft]);
 
   // Open THE draft prefilled (a `ComposerRequest` minus its id). A draft
   // the user already started is only focused, never overwritten.
@@ -499,9 +528,11 @@ export function App({
         }
         return;
       }
-      setDraft((prev) => (prev ? applyDraftPrefill(prev, prefill) : prev));
+      setDraft((prev) =>
+        prev ? applyDraftPrefill(prev, prefill, taskTypes) : prev,
+      );
     },
-    [draft, openDraft],
+    [draft, openDraft, taskTypes],
   );
 
   // Onboarding's Start (components/OnboardingGate.tsx): open the composer
@@ -604,7 +635,7 @@ export function App({
       }
       if (key === "r" && event.shiftKey && !event.altKey) {
         event.preventDefault();
-        openRules();
+        openAutomations();
         return;
       }
       if (key === "n") {
@@ -618,7 +649,14 @@ export function App({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [takeover, openDraft, openInbox, openRules, openSettings, toggleBoard]);
+  }, [
+    takeover,
+    openDraft,
+    openInbox,
+    openAutomations,
+    openSettings,
+    toggleBoard,
+  ]);
 
   // The app menu's "Settings…" (main sends it to every window).
   useEffect(
@@ -738,7 +776,7 @@ export function App({
           value={sidebarHidden ? showSidebar : null}
         >
           {/* The sidebar stays beside every view: the board, the workspace
-              and the pages (Inbox / Rules / Costs / Settings). */}
+              and the pages (Inbox / Automations / Costs / Settings). */}
           <Sidebar
             focusedTaskId={visibleTaskId}
             openedTaskIds={openedTaskIds}
@@ -753,16 +791,16 @@ export function App({
             onOpenInbox={openInbox}
             inboxCount={inbox.priorityCount}
             inboxActive={view === "inbox"}
-            onOpenRules={openRules}
-            rulesActive={view === "rules"}
+            onOpenAutomations={openAutomations}
+            automationsActive={view === "automations"}
             onOpenCosts={openCosts}
             costsActive={view === "costs"}
-            onNewTask={openDraft}
+            onNewTask={openDefaultDraft}
             draftLabel={draft ? draftLabel(draft) : null}
             draftFocused={draftFocused}
             // Same as New task: focus the existing draft AND leave any page
-            // (Inbox / Rules / Costs) for the workspace that shows it.
-            onSelectDraft={openDraft}
+            // (Inbox / Automations / Costs) for the workspace that shows it.
+            onSelectDraft={openDefaultDraft}
             onCloseDraft={closeDraft}
             hidden={sidebarHidden}
             onHide={() => setSidebarHiddenStored(true)}
@@ -810,11 +848,11 @@ export function App({
                 <NewTaskMenu onNewTask={openDraft} />
               </div>
             </header>
-            <AutomationPausedBanner onOpenRules={openRules} />
+            <AutomationPausedBanner onOpenAutomations={openAutomations} />
             <div className="min-h-0 flex-1">
               <Board
                 onSelectTask={selectTask}
-                onNewTask={openDraft}
+                onNewTask={openDefaultDraft}
                 active={view === "board"}
                 keyScopeRef={boardViewRef}
                 onBackToWorkspace={() => setView("workspace")}
@@ -845,11 +883,11 @@ export function App({
                 onBack={leavePage}
               />
             )}
-            {view === "rules" && (
-              <RulesView
-                memory={rulesPage}
-                onMemoryChange={setRulesPage}
-                active={view === "rules" && takeover === null}
+            {view === "automations" && (
+              <AutomationsView
+                memory={automationsPage}
+                onMemoryChange={setAutomationsPage}
+                active={view === "automations" && takeover === null}
                 onOpenTask={(taskId) => {
                   selectTask(taskId);
                   setView("workspace");
@@ -874,7 +912,7 @@ export function App({
                 onSectionChange={setSettingsSection}
                 active={view === "settings" && takeover === null}
                 onBack={leavePage}
-                onOpenRules={openRules}
+                onOpenAutomations={openAutomations}
                 onRunSetup={() => onRunSetup?.()}
               />
             )}

@@ -499,7 +499,7 @@ test("Cmd+Shift+B toggles board and workspace; Cmd+B and the hide button hide th
   // and workspace hidden while in board view.
   await expect(window.getByTestId("board-view")).toBeVisible();
   await expect(window.getByTestId("workspace-view")).toBeHidden();
-  // The sidebar stays beside the board (like the Inbox / Rules pages), its
+  // The sidebar stays beside the board (like the Inbox / Automations pages), its
   // Board row marked active; hidden, the board header offers to show it.
   const sidebar = window.getByTestId("sidebar");
   await expect(sidebar).toBeVisible();
@@ -513,7 +513,7 @@ test("Cmd+Shift+B toggles board and workspace; Cmd+B and the hide button hide th
   await expect(sidebar).toBeVisible();
 
   // Clicking the active Board row returns to the workspace view, like the
-  // Inbox / Rules rows; board becomes hidden.
+  // Inbox / Automations rows; board becomes hidden.
   await sidebar.getByTestId("board-button").click();
   await expect(window.getByTestId("workspace-view")).toBeVisible();
   await expect(window.getByTestId("board-view")).toBeHidden();

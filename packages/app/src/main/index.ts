@@ -20,6 +20,7 @@ import {
 } from "node:path";
 import { is } from "@electron-toolkit/utils";
 import type {
+  AutomationsCheckInput,
   AwaitingKindId,
   BoardColumn,
   CreateTaskActionInput,
@@ -37,7 +38,6 @@ import type {
   MoveTaskOptions,
   ReopenTaskInput,
   ResolveInboxItemOptions,
-  RulesCheckInput,
   RunningAgentProcess,
   SettingsPatch,
   Task,
@@ -1559,13 +1559,16 @@ function registerCoreIpc(): void {
   ipcMain.handle("core:listEvents", (_event, filter?: ListEventsFilter) =>
     core.commands.listEvents(filter),
   );
-  ipcMain.handle("core:rulesCheck", (_event, input?: RulesCheckInput) =>
-    core.commands.rulesCheck(input),
+  ipcMain.handle(
+    "core:automationsCheck",
+    (_event, input?: AutomationsCheckInput) =>
+      core.commands.automationsCheck(input),
   );
-  ipcMain.handle("core:listRules", () => core.commands.listRules());
-  ipcMain.handle("core:setRulesEnabled", (_event, enabled: unknown) =>
-    core.commands.setRulesEnabled(enabled === true),
+  ipcMain.handle("core:listAutomations", () => core.commands.listAutomations());
+  ipcMain.handle("core:setAutomationsEnabled", (_event, enabled: unknown) =>
+    core.commands.setAutomationsEnabled(enabled === true),
   );
+  ipcMain.handle("core:listTaskTypes", () => core.commands.listTaskTypes());
   ipcMain.handle("core:listAddons", () => core.commands.listAddons());
   // The last lines of a paneless task's screen (main's headless mirror);
   // `null` when a pane shows it (the renderer reads its own xterm then).

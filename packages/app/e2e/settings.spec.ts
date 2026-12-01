@@ -13,7 +13,7 @@
 // github toggles and the interval in minutes stored as ms, an add-on
 // source's automatic form from its settingsSchema, validated by core),
 // Inbox & messaging, the desktop notifications switch, and the board's
-// "Automation paused" strip following config.json live.
+// "Automations paused" strip following config.json live.
 import {
   chmodSync,
   existsSync,
@@ -179,7 +179,7 @@ test("Settings applies, resets and follows config.json live", async () => {
   await expect(view).toBeVisible();
   await expect(view).toHaveAttribute("data-section", "general");
   await expect(window.getByTestId("settings-automation-state")).toHaveText(
-    "Automation is on",
+    "Automations are on",
   );
 
   // Agents → Max tasks running at once.
@@ -385,7 +385,7 @@ test("Inbox & messaging and desktop notifications save", async () => {
   await expect(window.getByTestId("settings-view")).toHaveCount(0);
 });
 
-test("the board shows 'Automation paused' while automation is off", async () => {
+test("the board shows 'Automations paused' while automations are off", async () => {
   await window.getByTestId("board-button").click();
   await expect(window.getByTestId("board-view")).toBeVisible();
   const banner = window.getByTestId("automation-paused-banner");
@@ -394,11 +394,11 @@ test("the board shows 'Automation paused' while automation is off", async () => 
   writeConfig({ ...readConfig(), automation: false });
   await expect(banner).toBeVisible();
   await expect(banner).toContainText(
-    "Automation paused · Rules won't move cards",
+    "Automations paused · Automations won't move tasks",
   );
   writeConfig({ ...readConfig(), automation: true });
   await expect(banner).toHaveCount(0);
-  // "Turn on" uses the Rules page's command.
+  // "Turn on" uses the Automations page's command.
   writeConfig({ ...readConfig(), automation: false });
   await expect(banner).toBeVisible();
   await window.getByTestId("automation-paused-turn-on").click();

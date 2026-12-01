@@ -1,29 +1,30 @@
-// The Rules page's top-bar Edit split button (docs/rules-page.md decision
-// #9), in the style of OpenInButton: the main part repeats the last-used
-// choice (first time: Edit in chat), the chevron opens the menu. "Edit in
-// chat" (first item) opens the New task composer prefilled to work in the rules folder
-// (the user reviews and launches it; the folder's managed AGENTS.md /
-// CLAUDE.md give the agent the rules language); the open-in apps, grouped
+// The Automations page's top-bar Edit split button (docs/rules-page.md
+// decision #9), in the style of OpenInButton: the main part repeats the
+// last-used choice (first time: Edit in chat), the chevron opens the menu.
+// "Edit in chat" (first item) opens the New task composer prefilled to work
+// in the automations folder (the user reviews and launches it; the folder's
+// managed AGENTS.md / CLAUDE.md give the agent the automations language);
+// the open-in apps, grouped
 // like OpenInButton's, open the folder itself; "Copy path" copies it.
 
 import { Check, ChevronDown, Copy, MessageSquare } from "lucide-react";
 import type { JSX } from "react";
 import { useState } from "react";
-import { defaultOpenInApp, groupOpenInApps } from "../lib/open-in";
 import {
-  type RulesEditChoice,
-  readRulesEditChoice,
-  rulesEditRequest,
-  writeRulesEditChoice,
-} from "../lib/rules-format";
+  type AutomationsEditChoice,
+  automationsEditRequest,
+  readAutomationsEditChoice,
+  writeAutomationsEditChoice,
+} from "../lib/automations-format";
+import { defaultOpenInApp, groupOpenInApps } from "../lib/open-in";
 import {
   copyPath,
   openPathIn,
   useLastOpenInAppId,
   useOpenInApps,
 } from "../lib/use-open-in";
+import { NO_AUTOMATIONS_FOLDER_TITLE } from "./AutomationsList";
 import { OpenInKindIcon } from "./OpenInButton";
-import { NO_RULES_FOLDER_TITLE } from "./RulesList";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -39,52 +40,53 @@ import {
   SplitButtonTrigger,
 } from "./ui/split-button";
 
-export function RulesEditButton({
+export function AutomationsEditButton({
   folder,
   onEditInChat,
 }: {
-  /** The rules folder; undefined disables the button. */
+  /** The automations folder; undefined disables the button. */
   folder: string | undefined;
   /** Open the New task composer with this prefill. */
-  onEditInChat: (request: ReturnType<typeof rulesEditRequest>) => void;
+  onEditInChat: (request: ReturnType<typeof automationsEditRequest>) => void;
 }): JSX.Element {
   const apps = useOpenInApps();
   const lastAppId = useLastOpenInAppId();
   const app = defaultOpenInApp(apps, lastAppId);
   const groups = groupOpenInApps(apps);
-  const [stored, setStored] = useState<RulesEditChoice>(() =>
-    readRulesEditChoice(window.localStorage),
+  const [stored, setStored] = useState<AutomationsEditChoice>(() =>
+    readAutomationsEditChoice(window.localStorage),
   );
   // "app" with no app on this host falls back to chat.
-  const choice: RulesEditChoice = stored === "app" && app ? "app" : "chat";
+  const choice: AutomationsEditChoice =
+    stored === "app" && app ? "app" : "chat";
 
-  const remember = (next: RulesEditChoice): void => {
-    writeRulesEditChoice(window.localStorage, next);
+  const remember = (next: AutomationsEditChoice): void => {
+    writeAutomationsEditChoice(window.localStorage, next);
     setStored(next);
   };
   const editInChat = (): void => {
     if (!folder) return;
     remember("chat");
-    onEditInChat(rulesEditRequest(folder));
+    onEditInChat(automationsEditRequest(folder));
   };
 
   return (
     <SplitButton
       variant="secondary"
       size="sm"
-      data-testid="rules-edit"
-      title={folder ? undefined : NO_RULES_FOLDER_TITLE}
+      data-testid="automations-edit"
+      title={folder ? undefined : NO_AUTOMATIONS_FOLDER_TITLE}
     >
       <SplitButtonMain
         disabled={!folder}
-        data-testid="rules-open-folder"
+        data-testid="automations-open-folder"
         data-choice={choice}
         title={
           folder
             ? choice === "app" && app
-              ? `Open the rules folder in ${app.label}`
-              : "Ask an agent to edit the rules (opens the New task composer)"
-            : NO_RULES_FOLDER_TITLE
+              ? `Open the automations folder in ${app.label}`
+              : "Ask an agent to edit the automations (opens the New task composer)"
+            : NO_AUTOMATIONS_FOLDER_TITLE
         }
         onClick={() => {
           if (!folder) return;
@@ -108,8 +110,8 @@ export function RulesEditButton({
         <DropdownMenuTrigger asChild disabled={!folder}>
           <SplitButtonTrigger
             aria-label="Edit with…"
-            title={folder ? "Edit with…" : NO_RULES_FOLDER_TITLE}
-            data-testid="rules-edit-menu-trigger"
+            title={folder ? "Edit with…" : NO_AUTOMATIONS_FOLDER_TITLE}
+            data-testid="automations-edit-menu-trigger"
           >
             <ChevronDown className="h-3.5 w-3.5" />
           </SplitButtonTrigger>
@@ -117,12 +119,12 @@ export function RulesEditButton({
         <DropdownMenuContent
           align="end"
           className="min-w-[13rem]"
-          data-testid="rules-edit-menu"
+          data-testid="automations-edit-menu"
         >
           <DropdownMenuGroup>
             <DropdownMenuItem
-              data-testid="rules-edit-chat"
-              title="Opens the New task composer in the rules folder, prefilled"
+              data-testid="automations-edit-chat"
+              title="Opens the New task composer in the automations folder, prefilled"
               onSelect={editInChat}
             >
               <MessageSquare />
@@ -139,7 +141,7 @@ export function RulesEditButton({
               {group.apps.map((entry) => (
                 <DropdownMenuItem
                   key={entry.id}
-                  data-testid={`rules-edit-app-${entry.id}`}
+                  data-testid={`automations-edit-app-${entry.id}`}
                   onSelect={() => {
                     if (!folder) return;
                     remember("app");
@@ -157,7 +159,7 @@ export function RulesEditButton({
           ))}
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            data-testid="rules-edit-copy-path"
+            data-testid="automations-edit-copy-path"
             onSelect={() => {
               if (folder) copyPath(folder);
             }}

@@ -33,7 +33,7 @@ import { writeTestClipboardImage } from "./test-clipboard";
 
 const mainEntry = path.join(__dirname, "..", "out", "main", "index.js");
 const REPO_ID = "github.com/test/fixture";
-// Review mode's repository: its origin is a relative local path shaped like
+// The Review type's repository: its origin is a relative local path shaped like
 // a GitHub URL (a bare repo inside the checkout), so its identity is
 // `github.com/test/review` and `git fetch origin pull/7/head` stays offline.
 const REVIEW_REPO_ID = "github.com/test/review";
@@ -447,10 +447,10 @@ test("the composer gates submit on a title/prompt and a Where; Start is primary,
     "empty scratch directory",
   );
   await expect(window.getByTestId("new-task-branch-preview")).toHaveCount(0);
-  // Chat mode only changes the prompt's framing here.
-  await window.getByTestId("new-task-mode-chat").click();
+  // The Chat type only changes the prompt's framing here.
+  await window.getByTestId("new-task-type-chat").click();
   await expect(prompt).toHaveAttribute("placeholder", "Ask anything\u2026");
-  await window.getByTestId("new-task-mode-task").click();
+  await window.getByTestId("new-task-type-development").click();
   await expect(start).toBeEnabled();
 
   await window.getByTestId("sidebar-draft-close").click();
@@ -601,16 +601,16 @@ test("the composer layout at 1200px: the prompt box footer holds only the mode s
   await openNewTaskComposer();
   await chooseWhere(window, REPO_ID);
 
-  // Inside the prompt box: the mode switch and the Start group, nothing else.
+  // Inside the prompt box: the type switch and the Start group, nothing else.
   const footer = window.getByTestId("new-task-prompt-footer");
   expect(
     await footer.evaluate((el) =>
       Array.from(el.children).map((child) => child.getAttribute("data-testid")),
     ),
-  ).toEqual(["new-task-mode", "new-task-submit-group"]);
+  ).toEqual(["new-task-type", "new-task-submit-group"]);
   await expect(
-    footer.getByTestId("new-task-mode").getByRole("radio"),
-  ).toHaveText(["Task", "Review", "Chat"]);
+    footer.getByTestId("new-task-type").getByRole("radio"),
+  ).toHaveText(["Development", "Review", "Chat"]);
   const group = footer.getByTestId("new-task-submit-group");
   await expect(group.locator("button")).toHaveCount(2);
   await expect(group.getByTestId("new-task-submit")).toBeVisible();
@@ -684,7 +684,7 @@ test("the composer layout at 1200px: the prompt box footer holds only the mode s
   await expect(start).toHaveAttribute("data-action", "background");
   expect((await clipped()).clipped).toEqual([]);
 
-  // Task mode hides the PR field until "Attach a PR…".
+  // A Development draft hides the PR field until "Attach a PR…".
   await expect(window.getByTestId("new-task-pr-url-input")).toHaveCount(0);
   await window.getByTestId("new-task-attach-pr").click();
   await expect(window.getByTestId("new-task-pr-url-input")).toBeFocused();
@@ -812,7 +812,7 @@ test("Cmd/Ctrl+N from the board opens the draft at the top of the sidebar; a pro
     await expect(window.getByTestId("new-task-composer")).toBeVisible();
   }
   // Chat in the repository: no worktree, pi runs in the checkout itself.
-  await window.getByTestId("new-task-mode-chat").click();
+  await window.getByTestId("new-task-type-chat").click();
   await chooseWhere(window, REPO_ID);
   await expect(window.getByTestId("new-task-where-hint")).toContainText(
     "no branch or worktree",
@@ -845,9 +845,9 @@ test("Cmd/Ctrl+N from the board opens the draft at the top of the sidebar; a pro
   });
   await expect(panel).toContainText(`PI-CWD:${realpathSync(repoCheckout)}`);
   expect(taskWorktrees()).toHaveLength(worktreesBefore);
-  // Chat is never sticky: the next draft opens on Task.
+  // Chat is never sticky: the next draft opens on the default type.
   await window.keyboard.press("ControlOrMeta+N");
-  await expect(window.getByTestId("new-task-mode-task")).toHaveAttribute(
+  await expect(window.getByTestId("new-task-type-development")).toHaveAttribute(
     "data-selected",
     "true",
   );
@@ -944,10 +944,10 @@ test("Open folder runs a task in place, and the picked model, thinking level and
   await expect(panel).toContainText(/PI-ARG:Compare \S*task-attachments/);
 });
 
-test("Review mode: a pasted PR URL resolves into a PR card, Repository / Base / branch follow the PR, and Start creates a reviewer task on the PR head", async () => {
+test("Review type: a pasted PR URL resolves into a PR card, Repository / Base / branch follow the PR, and Start creates a reviewer task on the PR head", async () => {
   await window.keyboard.press("ControlOrMeta+N");
   await expect(window.getByTestId("new-task-composer")).toBeVisible();
-  await window.getByTestId("new-task-mode-review").click();
+  await window.getByTestId("new-task-type-review").click();
   const url = window.getByTestId("new-task-pr-url-input");
   await expect(url).toBeFocused();
   await expect(window.getByTestId("new-task-prompt-input")).toHaveAttribute(
