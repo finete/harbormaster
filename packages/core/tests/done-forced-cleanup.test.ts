@@ -15,6 +15,7 @@ import { JsonConfigAccess } from "../src/access/json-config-access.js";
 import { JsonTaskStateAccess } from "../src/access/json-task-state-access.js";
 import { JsonWorkspaceBindingAccess } from "../src/access/json-workspace-binding-access.js";
 import { LocalLaunchFilesAccess } from "../src/access/launch-files-access.js";
+import type { AuditEntry } from "../src/contracts/automations.js";
 import { isToDoneConfirmation } from "../src/contracts/commands.js";
 import type {
   CommitLogEntry,
@@ -23,7 +24,6 @@ import type {
   VersionAccess,
 } from "../src/contracts/github.js";
 import type { Task } from "../src/contracts/model.js";
-import type { AuditEntry } from "../src/contracts/rules.js";
 import type {
   GitRepositoryAccess,
   GitWorktreeAccess,
@@ -33,6 +33,7 @@ import { cleanupNeedsAttention } from "../src/engines/cleanup.js";
 import { CoreManager } from "../src/manager/core-manager.js";
 import { UuidGenerator } from "../src/utilities/defaults.js";
 import { CoreEventBus } from "../src/utilities/event-bus.js";
+import { inertAutomationsFiles } from "./fixtures/automations-files.js";
 
 const REPO: RepositoryInfo = {
   id: "github.com/acme/repo",
@@ -131,8 +132,8 @@ async function harness(
     pullRequests: new NoPullRequests(),
     versions: new NoVersions(),
     rules: {
-      // refresh() writes the managed rules guide on every start.
-      files: { writeManaged: async () => {} } as never,
+      // refresh() syncs the automations folder on every start.
+      files: inertAutomationsFiles(),
       state: {} as never,
       audit: {
         append: async (entries) => {

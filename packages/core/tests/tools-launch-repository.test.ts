@@ -293,9 +293,9 @@ describe("pullRequestMention", () => {
     expect(
       pullRequestMention(
         "Test review",
-        "Look at https://github.com/arnac-io/arnac/pull/26873 please",
+        "Look at https://github.com/acme/widgets/pull/26873 please",
       ),
-    ).toBe("https://github.com/arnac-io/arnac/pull/26873");
+    ).toBe("https://github.com/acme/widgets/pull/26873");
     expect(pullRequestMention("Review PR #26873", "go")).toBe("#26873");
     expect(pullRequestMention("CR", "please review pull request 12")).toBe(
       "#12",
@@ -323,7 +323,7 @@ describe("launch_task / review_pull_request (tool calls)", () => {
         typeListing.calls += 1;
         return userTypes;
       },
-      listRepositories: async () => [repo("github.com/arnac-io/arnac")],
+      listRepositories: async () => [repo("github.com/acme/widgets")],
       listLocations: async () => [],
       launchTask: async (input: LaunchTaskInput) => {
         launched.push(input);
@@ -342,13 +342,13 @@ describe("launch_task / review_pull_request (tool calls)", () => {
         {
           relation: "child",
           title: "Test review PR #26873",
-          prompt: "Review https://github.com/arnac-io/arnac/pull/26873",
-          repository: "github.com/arnac-io/arnac",
+          prompt: "Review https://github.com/acme/widgets/pull/26873",
+          repository: "github.com/acme/widgets",
         },
         caller,
       ),
     ).rejects.toThrow(
-      /review_pull_request \(pullRequest: "https:\/\/github\.com\/arnac-io\/arnac\/pull\/26873"\)/,
+      /review_pull_request \(pullRequest: "https:\/\/github\.com\/acme\/widgets\/pull\/26873"\)/,
     );
     expect(launched).toEqual([]);
 
@@ -360,8 +360,8 @@ describe("launch_task / review_pull_request (tool calls)", () => {
         relation: "child",
         title: "Follow-up to PR #26873",
         prompt:
-          "Review notes from https://github.com/arnac-io/arnac/pull/26873 call for a new helper",
-        repository: "github.com/arnac-io/arnac",
+          "Review notes from https://github.com/acme/widgets/pull/26873 call for a new helper",
+        repository: "github.com/acme/widgets",
         pullRequest: "none",
       },
       caller,
@@ -375,7 +375,7 @@ describe("launch_task / review_pull_request (tool calls)", () => {
       fakeCommands(launched),
       "review_pull_request",
       {
-        pullRequest: "https://github.com/arnac-io/arnac/pull/26873",
+        pullRequest: "https://github.com/acme/widgets/pull/26873",
         prompt: "Review only this PR's own diff.",
       },
       caller,
@@ -385,7 +385,7 @@ describe("launch_task / review_pull_request (tool calls)", () => {
       relation: "child",
       fromTaskId: "parent-1",
       title: "Review PR #26873",
-      repository: { repositoryId: "github.com/arnac-io/arnac" },
+      repository: { repositoryId: "github.com/acme/widgets" },
       pullRequest: 26873,
       // Also for your own PR: a review never takes the branch.
       role: "reviewer",
@@ -396,10 +396,10 @@ describe("launch_task / review_pull_request (tool calls)", () => {
     relation: "standalone",
     title: "Work",
     prompt: "p",
-    repository: "github.com/arnac-io/arnac",
+    repository: "github.com/acme/widgets",
   };
 
-  it("type maps onto the launch: development is the default, chat runs in place", async () => {
+  it("type maps onto the launch: core derives it when absent, chat runs in place", async () => {
     const launched: LaunchTaskInput[] = [];
     const listing = { calls: 0 };
     const commands = fakeCommands(launched, listing);
@@ -416,11 +416,13 @@ describe("launch_task / review_pull_request (tool calls)", () => {
       {
         ...base,
         type: "review",
-        pullRequest: "https://github.com/arnac-io/arnac/pull/9",
+        pullRequest: "https://github.com/acme/widgets/pull/9",
       },
       caller,
     );
-    expect(launched[0]).toMatchObject({ type: "development" });
+    // No type given: core derives it from what the launch binds (a
+    // repository here, so Development).
+    expect(launched[0]?.type).toBeUndefined();
     expect(launched[0]?.inPlace).toBeUndefined();
     expect(launched[1]).toMatchObject({ type: "chat", inPlace: true });
     expect(launched[2]).toMatchObject({ type: "review", pullRequest: 9 });
@@ -455,7 +457,7 @@ describe("launch_task / review_pull_request (tool calls)", () => {
       {
         ...base,
         mode: "review",
-        pullRequest: "https://github.com/arnac-io/arnac/pull/4",
+        pullRequest: "https://github.com/acme/widgets/pull/4",
       },
       caller,
     );
@@ -511,7 +513,7 @@ describe("launch_task / review_pull_request (tool calls)", () => {
   it("review_pull_request launches type review, or a user type that checks out a PR; never a chat type", async () => {
     const launched: LaunchTaskInput[] = [];
     const commands = fakeCommands(launched);
-    const pullRequest = "https://github.com/arnac-io/arnac/pull/12";
+    const pullRequest = "https://github.com/acme/widgets/pull/12";
     await dispatchToolCall(
       commands,
       "review_pull_request",

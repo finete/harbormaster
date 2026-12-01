@@ -70,7 +70,11 @@ function fakeCommands(): CoreCommands {
       [...tasks.values()].map((found) => ({
         id: found.id,
         title: found.title,
-        state: found.state,
+        phase: found.phase,
+        stage: found.stage,
+        stageLabel: found.stage,
+        type: found.type,
+        ...(found.outcome ? { outcome: found.outcome } : {}),
         run: "not-running",
         relation: "child",
         send: "direct",

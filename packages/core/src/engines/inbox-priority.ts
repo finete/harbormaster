@@ -6,7 +6,8 @@
 // its producer's default, so a typo never empties the Priority tab. Pure.
 
 import type { InboxPriorityInput } from "../contracts/inbox.js";
-import { evaluateCel } from "./rules/cel.js";
+import { evaluateCel } from "./automations/cel.js";
+import { translatePriorityFilter } from "./automations/translate.js";
 
 export interface InboxPriorityResult {
   /** One per input item, same order. */
@@ -23,9 +24,12 @@ export function applyInboxPriorityFilter(
     return { priorities: items.map((item) => item.priority) };
   }
   let warning: string | undefined;
+  // A filter written before the language rename (`task.state == "working"`)
+  // is translated in memory (docs/automations.md A13).
+  const expression = translatePriorityFilter(filter);
   const priorities = items.map((item) => {
     try {
-      const value = evaluateCel(filter, {
+      const value = evaluateCel(expression, {
         item: {
           id: item.id,
           kind: item.kind,

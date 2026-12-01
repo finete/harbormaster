@@ -8,7 +8,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { AddonAccess, DiscoveredAddon } from "../contracts/rules.js";
+import type { AddonAccess, DiscoveredAddon } from "../contracts/automations.js";
 
 export class LocalAddonAccess implements AddonAccess {
   constructor(private readonly dir: string) {}

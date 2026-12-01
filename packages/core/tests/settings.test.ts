@@ -534,7 +534,7 @@ describe("settings commands and change reactions", () => {
   it("existing per-setting commands go through the same change path", async () => {
     const { core, events } = await setup();
     await core.commands.setCaptureAgentBrowser(true);
-    await core.commands.setRulesEnabled(false);
+    await core.commands.setAutomationsEnabled(false);
     expect(events.map((event) => event.changedKeys)).toEqual([
       ["captureAgentBrowser"],
       ["automation"],

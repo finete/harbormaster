@@ -3,18 +3,20 @@
 // `github` (per-task PR facts, opt-in unbound searches).
 
 import { describe, expect, it, vi } from "vitest";
-import type { Task } from "../src/contracts/model.js";
 import type {
-  RuleStageView,
+  AutomationEnvironmentView,
   Snapshot,
   SourceContext,
-} from "../src/contracts/rules.js";
+} from "../src/contracts/automations.js";
+import type { Task } from "../src/contracts/model.js";
+import { diffSnapshots } from "../src/engines/automations/snapshot-diff.js";
+import { toAutomationTaskView } from "../src/engines/automations/views.js";
 import { parseDeployedVersion } from "../src/engines/deployment.js";
-import { toRuleTaskView } from "../src/engines/rules/views.js";
 import {
   githubSource,
   pullRequestFacts,
 } from "../src/engines/sources/github-source.js";
+import { harbormasterSource } from "../src/engines/sources/harbormaster-source.js";
 import {
   stageDeployed,
   versionEndpointSource,
@@ -28,6 +30,10 @@ function task(overrides: Partial<Task> = {}): Task {
     kind: "task",
     state: "awaiting",
     awaiting: { kind: "deploy", stageId: "pre", stageLabel: "Preprod deploy" },
+    phase: "waiting",
+    type: "development",
+    stage: "deploying",
+    environment: { id: "pre", label: "Preprod deploy" },
     title: "Permit bug",
     initialPrompt: "",
     repositoryId: REPO,
@@ -45,7 +51,9 @@ function task(overrides: Partial<Task> = {}): Task {
   };
 }
 
-const stage = (options: Record<string, unknown> = {}): RuleStageView => ({
+const stage = (
+  options: Record<string, unknown> = {},
+): AutomationEnvironmentView => ({
   id: "pre",
   label: "Preprod deploy",
   hook: "version-endpoint",
@@ -83,7 +91,7 @@ async function deployed(
   document = "v0.115.20+ca9bdff2",
 ) {
   return stageDeployed(
-    toRuleTaskView(task(overrides)),
+    toAutomationTaskView(task(overrides)),
     REPO,
     stage(options),
     { services: svc },
@@ -158,12 +166,12 @@ function sourceContext(
   const warnings: string[] = [];
   return {
     now: () => new Date("2026-01-01T00:00:00Z"),
-    tasks: tasks.map(toRuleTaskView),
+    tasks: tasks.map(toAutomationTaskView),
     repositories: [
       {
         id: REPO,
         deployment: {
-          stages: [
+          environments: [
             stage({ url: "https://pre.example/version" }),
             {
               id: "prod",
@@ -200,7 +208,14 @@ describe("version-endpoint source snapshots", () => {
   it("per task: the furthest deployed stage, what comes next, whether it lands; per stage: the deployed commit", async () => {
     const ctx = sourceContext([
       task(),
-      task({ id: "t2", state: "working", awaiting: undefined }),
+      task({
+        id: "t2",
+        state: "working",
+        phase: "in-progress",
+        stage: "in-progress",
+        awaiting: undefined,
+        environment: undefined,
+      } as Partial<Task>),
     ]);
     const snapshots = (await versionEndpointSource.snapshot?.(ctx)) ?? [];
     expect(snapshots).toEqual([
@@ -371,5 +386,57 @@ describe("github source", () => {
     expect(search).toHaveBeenCalledTimes(1);
     await githubSource.snapshot?.(make("2026-01-01T00:06:00Z", first));
     expect(search).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("harbormaster source (the board itself)", () => {
+  const snapshot = async (tasks: Task[]) =>
+    (await harbormasterSource.snapshot?.(sourceContext(tasks))) ?? [];
+
+  it("one subject per task with phase, type, stage, outcome and environment facts (no state / awaitingKind / stageId)", async () => {
+    const [deploying] = await snapshot([task()]);
+    expect(deploying).toMatchObject({
+      subject: "task/t1",
+      entity: "task",
+      facts: {
+        phase: "waiting",
+        type: "development",
+        stage: "deploying",
+        outcome: null,
+        environment: "pre",
+        repository: REPO,
+        branch: "alice/permit-bug-task",
+        pipeline: ["pre", "prod"],
+      },
+    });
+    expect(deploying?.facts).not.toHaveProperty("state");
+    expect(deploying?.facts).not.toHaveProperty("awaitingKind");
+    expect(deploying?.facts).not.toHaveProperty("stageId");
+  });
+
+  it("every move becomes a phaseChanged / stageChanged / typeChanged / outcomeChanged / environmentChanged event", async () => {
+    let id = 0;
+    const next = () => String(++id);
+    const before = await snapshot([task()]);
+    const base = diffSnapshots("harbormaster", {}, before, "t", next);
+    const after = await snapshot([
+      task({
+        state: "done",
+        phase: "done",
+        type: "chat",
+        stage: "done",
+        outcome: "dropped",
+        environment: undefined,
+        awaiting: undefined,
+      } as Partial<Task>),
+    ]);
+    const diff = diffSnapshots("harbormaster", base.subjects, after, "t", next);
+    expect(diff.events.map((event) => [event.type, event.data])).toEqual([
+      ["harbormaster.task.phaseChanged", { from: "waiting", to: "done" }],
+      ["harbormaster.task.typeChanged", { from: "development", to: "chat" }],
+      ["harbormaster.task.stageChanged", { from: "deploying", to: "done" }],
+      ["harbormaster.task.outcomeChanged", { from: null, to: "dropped" }],
+      ["harbormaster.task.environmentChanged", { from: "pre", to: null }],
+    ]);
   });
 });

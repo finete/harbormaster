@@ -153,7 +153,7 @@ describe("formatAuditLine", () => {
     expect(
       formatAuditLine(action({ stage: "in-review", phase: "waiting" })),
     ).toBe(
-      "2026-01-01T00:00:00.000Z applied move from in-review (Waiting) task/t-1 because github.pr.reviewed matched automation needs-changes [Needs changes] (types/development.yaml:12)",
+      "2026-01-01T00:00:00.000Z applied move from In review (Waiting) task/t-1 because github.pr.reviewed matched automation needs-changes [Needs changes] (types/development.yaml:12)",
     );
   });
 

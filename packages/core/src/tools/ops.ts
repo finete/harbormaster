@@ -193,7 +193,11 @@ function formatAuditFrom(from: unknown): string {
   const record = from as Record<string, unknown>;
   const text = (key: string): string | undefined =>
     typeof record[key] === "string" ? (record[key] as string) : undefined;
-  const stage = text("stage");
+  // New entries store the stage id ("in-review"); read it as its label.
+  const stageId = text("stage");
+  const stage = stageId
+    ? stageId.charAt(0).toUpperCase() + stageId.slice(1).replace(/-/g, " ")
+    : undefined;
   if (stage) {
     const phase = text("phase");
     const phaseTitle =

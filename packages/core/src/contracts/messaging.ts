@@ -3,7 +3,12 @@
 // shapes the commands take and return, and the capability declaration each
 // harness adapter exposes. No behavior lives here.
 
-import type { TaskPhase, TaskTypeId } from "./stages.js";
+import type {
+  TaskEnvironment,
+  TaskOutcome,
+  TaskPhase,
+  TaskTypeId,
+} from "./stages.js";
 
 /** How a message lands in the target session: after the current tool calls (`steer`), or once the target finished its pending work (`followUp`). */
 export type MessageMode = "steer" | "followUp";
@@ -138,6 +143,10 @@ export interface TaskSearchResult {
   stage: string;
   stageLabel: string;
   type: TaskTypeId;
+  /** Deploy environment while in a deploy stage. */
+  environment?: TaskEnvironment;
+  /** How a Done task ended. */
+  outcome?: TaskOutcome;
   repositoryId?: string;
   branch?: string;
   prNumber?: number;

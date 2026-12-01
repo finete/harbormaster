@@ -1,7 +1,7 @@
 // The built-in event sources, in the same shape as addon sources. They are
 // listed (read-only) by `listAddons` as the `harbormaster-builtin` addon.
 
-import type { Source } from "../../contracts/rules.js";
+import type { Source } from "../../contracts/automations.js";
 import { githubSource } from "./github-source.js";
 import { harbormasterSource } from "./harbormaster-source.js";
 import { versionEndpointSource } from "./version-endpoint-source.js";

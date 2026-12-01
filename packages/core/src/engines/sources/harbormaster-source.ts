@@ -1,13 +1,15 @@
 // Built-in source `harbormaster`: the board itself. One subject per
-// (non-archived) task, so every move — manual or rule-driven — becomes a
-// `harbormaster.task.<field>Changed` event on the next tick and rules
-// re-evaluate when a task enters the state they care about. `pipeline`
-// (the repository's stage ids) changes when the config does, so e.g. a
-// stage-less production wait adopts a newly configured pipeline.
+// (non-archived) task, so every move — manual or automation-driven — becomes
+// a `harbormaster.task.<field>Changed` event on the next tick
+// (`phaseChanged`, `stageChanged`, `typeChanged`, `outcomeChanged`,
+// `environmentChanged`) and automations re-evaluate when a task enters the
+// stage they care about. `pipeline` (the repository's environment ids)
+// changes when the config does, so e.g. an environment-less production wait
+// adopts a newly configured pipeline.
 //
 // Two live facts feed the "ready to review" trigger (docs/plannotator.md):
 // `agent` (what the task's agent is doing, from presence) and
-// `worktree.dirty` (uncommitted changes, Working tasks with a git worktree
+// `worktree.dirty` (uncommitted changes, In progress tasks with a git worktree
 // only) → `harbormaster.task.agentChanged` /
 // `harbormaster.task.worktree.dirtyChanged`. Core serves `worktreeDirty` from
 // its once-per-tick worktree pass (engines/worktree-status.ts), not a git run
@@ -16,13 +18,13 @@
 // wires no `services.tasks`.
 
 import type {
-  RuleTaskView,
+  AutomationTaskView,
   Snapshot,
   Source,
   SourceContext,
-} from "../../contracts/rules.js";
+} from "../../contracts/automations.js";
 import { forEachConcurrently } from "../../utilities/concurrency.js";
-import { taskSubject } from "../rules/snapshot-diff.js";
+import { taskSubject } from "../automations/snapshot-diff.js";
 
 export const HARBORMASTER_SOURCE_ID = "harbormaster";
 
@@ -44,7 +46,7 @@ async function liveFacts(ctx: SourceContext): Promise<Map<string, LiveFacts>> {
   await forEachConcurrently(
     ctx.tasks,
     LIVE_FACT_CONCURRENCY,
-    async (task: RuleTaskView) => {
+    async (task: AutomationTaskView) => {
       const before = previous.get(taskSubject(task.id)) ?? {};
       const facts: LiveFacts = {};
       try {
@@ -53,7 +55,7 @@ async function liveFacts(ctx: SourceContext): Promise<Map<string, LiveFacts>> {
         // Unreadable this tick: keep the last value, emit nothing.
         facts.agent = before.agent ?? null;
       }
-      if (task.state === "working") {
+      if (task.phase === "in-progress") {
         try {
           facts[WORKTREE_DIRTY_FACT] =
             (await services.worktreeDirty(task.id)) ?? null;
@@ -76,7 +78,7 @@ export const harbormasterSource: Source = {
     const pipelines = new Map(
       ctx.repositories.map((repo) => [
         repo.id,
-        repo.deployment.stages.map((stage) => stage.id),
+        repo.deployment.environments.map((environment) => environment.id),
       ]),
     );
     const live = await liveFacts(ctx);
@@ -85,12 +87,11 @@ export const harbormasterSource: Source = {
         subject: taskSubject(task.id),
         entity: "task",
         facts: {
-          state: task.state,
-          awaitingKind: task.awaiting?.kind ?? null,
-          stageId:
-            typeof task.awaiting?.stageId === "string"
-              ? task.awaiting.stageId
-              : null,
+          phase: task.phase,
+          type: task.type,
+          stage: task.stage,
+          outcome: task.outcome,
+          environment: task.environment?.id ?? null,
           repository: task.repository,
           branch: task.branch,
           pipeline: task.repository

@@ -5,10 +5,10 @@
 
 import { join } from "node:path";
 import type {
-  PendingRuleMove,
+  PendingAutomationMove,
   SourceState,
   SourceStateAccess,
-} from "../contracts/rules.js";
+} from "../contracts/automations.js";
 import { readJson, writeJsonAtomic } from "../utilities/atomic-json.js";
 
 const PENDING_FILE = ".pending.json";
@@ -29,15 +29,15 @@ export class JsonSourceStateAccess implements SourceStateAccess {
     await writeJsonAtomic(this.file(sourceId), state);
   }
 
-  async readPending(): Promise<PendingRuleMove[]> {
-    const pending = await readJson<PendingRuleMove[]>(
+  async readPending(): Promise<PendingAutomationMove[]> {
+    const pending = await readJson<PendingAutomationMove[]>(
       join(this.dir, PENDING_FILE),
       () => [],
     ).catch(() => []);
     return Array.isArray(pending) ? pending : [];
   }
 
-  async writePending(pending: PendingRuleMove[]): Promise<void> {
+  async writePending(pending: PendingAutomationMove[]): Promise<void> {
     await writeJsonAtomic(join(this.dir, PENDING_FILE), pending);
   }
 

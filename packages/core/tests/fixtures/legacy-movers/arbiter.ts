@@ -7,8 +7,9 @@
 // error means "stay" plus a warning, never a movement — errors never move
 // anything.
 
-import type { TaskState } from "../../../src/contracts/model.js";
+import type { TaskPhase } from "../../../src/contracts/stages.js";
 import { isAllowedTransition } from "../../../src/engines/task-transitions.js";
+import { phaseOfLegacyState } from "../../../src/utilities/legacy-task-state.js";
 import {
   type BoardMove,
   fromLegacyTaskState,
@@ -25,11 +26,11 @@ export interface ArbiterDecision {
   warnings: string[];
 }
 
-// The boundary out: a pi-home move type names Harbormaster's column.
-const TARGET_STATE: Record<Exclude<BoardMove["type"], "stay">, TaskState> = {
-  dev: "working",
-  review: "awaiting",
-  deploy: "awaiting",
+// The boundary out: a pi-home move type names Harbormaster's phase.
+const TARGET_PHASE: Record<Exclude<BoardMove["type"], "stay">, TaskPhase> = {
+  dev: "in-progress",
+  review: "waiting",
+  deploy: "waiting",
   done: "done",
 };
 
@@ -50,8 +51,9 @@ export async function arbitrateMove(
       continue;
     }
     if (move.type === "stay") continue;
-    const target = TARGET_STATE[move.type];
-    if (!isAllowedTransition(fromLegacyTaskState(input.task.state), target)) {
+    const target = TARGET_PHASE[move.type];
+    const from = phaseOfLegacyState(fromLegacyTaskState(input.task.state));
+    if (!from || !isAllowedTransition(from, target)) {
       warnings.push(`Mover ${name} proposed an illegal ${move.type} move`);
       continue;
     }

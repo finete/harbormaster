@@ -5,7 +5,7 @@
 
 import { appendFile, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { AuditEntry, AuditLogAccess } from "../contracts/rules.js";
+import type { AuditEntry, AuditLogAccess } from "../contracts/automations.js";
 
 const FILE_PATTERN = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 

@@ -2,15 +2,16 @@
 // (`addon.json` + `source.mjs`). A broken addon (bad manifest, module that
 // fails to load, a source that is not what it declares) is skipped with a
 // problem, never fatal; an addon may not shadow a built-in (or an earlier
-// addon's) source or awaiting-kind id. Suggested rules are only reported,
-// never activated. Pure: discovery/import is AddonAccess's job.
+// addon's) source or stage-behavior id. Suggested automations are only
+// reported, never activated. `provides.stages` (was `provides.awaitingKinds`,
+// still read for one release with a deprecation warning). Pure: discovery/import is AddonAccess's job.
 
 import type {
-  AddonAwaitingKind,
   AddonInfo,
+  AddonStage,
   DiscoveredAddon,
   Source,
-} from "../../contracts/rules.js";
+} from "../../contracts/automations.js";
 
 export interface ValidatedAddons {
   /** Sources from addons that loaded, in discovery order. */
@@ -18,41 +19,47 @@ export interface ValidatedAddons {
   infos: AddonInfo[];
   /** One line per skipped addon / problem, for warnings. */
   problems: string[];
+  /** Deprecation notes of addons that did load (reported once). */
+  warnings: string[];
 }
 
 export function validateAddons(
   discovered: readonly DiscoveredAddon[],
   reservedSourceIds: ReadonlySet<string>,
-  reservedKindIds: ReadonlySet<string>,
+  reservedBehaviorIds: ReadonlySet<string>,
 ): ValidatedAddons {
   const sources: Source[] = [];
   const infos: AddonInfo[] = [];
   const problems: string[] = [];
+  const warnings: string[] = [];
   const takenSources = new Set(reservedSourceIds);
-  const takenKinds = new Set(reservedKindIds);
+  const takenBehaviors = new Set(reservedBehaviorIds);
 
   for (const addon of discovered) {
-    const result = validateOne(addon, takenSources, takenKinds);
+    const result = validateOne(addon, takenSources, takenBehaviors);
     infos.push(result.info);
     if (result.info.loaded) {
       for (const source of result.sources) {
         takenSources.add(source.id);
         sources.push(source);
       }
-      for (const kind of result.info.awaitingKinds) takenKinds.add(kind.id);
+      for (const stage of result.info.stages) takenBehaviors.add(stage.id);
+      for (const warning of result.info.warnings ?? []) {
+        warnings.push(`Addon ${result.info.name}: ${warning}`);
+      }
     } else {
       problems.push(
         `Addon ${result.info.name} skipped: ${result.info.problems.join("; ")}`,
       );
     }
   }
-  return { sources, infos, problems };
+  return { sources, infos, problems, warnings };
 }
 
 function validateOne(
   addon: DiscoveredAddon,
   takenSources: ReadonlySet<string>,
-  takenKinds: ReadonlySet<string>,
+  takenBehaviors: ReadonlySet<string>,
 ): { info: AddonInfo; sources: Source[] } {
   const problems = [...addon.problems];
   const manifest = isRecord(addon.manifest) ? addon.manifest : undefined;
@@ -78,10 +85,22 @@ function validateOne(
     "provides.sources",
     problems,
   );
-  const awaitingKinds = kindList(provides.awaitingKinds, problems);
-  for (const kind of awaitingKinds) {
-    if (takenKinds.has(kind.id)) {
-      problems.push(`awaiting kind "${kind.id}" shadows an existing kind`);
+  const warnings: string[] = [];
+  if (provides.awaitingKinds !== undefined && provides.stages === undefined) {
+    warnings.push(
+      "provides.awaitingKinds is deprecated: rename it to provides.stages (read as stages for one more release)",
+    );
+  }
+  const stages = stageList(
+    provides.stages !== undefined ? provides.stages : provides.awaitingKinds,
+    provides.stages !== undefined
+      ? "provides.stages"
+      : "provides.awaitingKinds",
+    problems,
+  );
+  for (const stage of stages) {
+    if (takenBehaviors.has(stage.id)) {
+      problems.push(`stage behavior "${stage.id}" shadows an existing one`);
     }
   }
 
@@ -141,12 +160,13 @@ function validateOne(
           ? { settingsSchema: source.settingsSchema }
           : {}),
       })),
-      awaitingKinds,
+      stages,
       ...(addon.suggestedRules !== undefined
         ? { suggestedRules: addon.suggestedRules }
         : {}),
       loaded,
       problems,
+      ...(warnings.length > 0 ? { warnings } : {}),
     },
     sources: loaded ? sources : [],
   };
@@ -190,23 +210,27 @@ function stringList(value: unknown, at: string, problems: string[]): string[] {
   return value as string[];
 }
 
-function kindList(value: unknown, problems: string[]): AddonAwaitingKind[] {
+function stageList(
+  value: unknown,
+  at: string,
+  problems: string[],
+): AddonStage[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) {
-    problems.push("provides.awaitingKinds must be a list");
+    problems.push(`${at} must be a list`);
     return [];
   }
-  const kinds: AddonAwaitingKind[] = [];
+  const stages: AddonStage[] = [];
   for (const entry of value) {
     if (
       !isRecord(entry) ||
       typeof entry.id !== "string" ||
       typeof entry.label !== "string"
     ) {
-      problems.push("provides.awaitingKinds entries need an id and a label");
+      problems.push(`${at} entries need an id and a label`);
       continue;
     }
-    kinds.push({
+    stages.push({
       id: entry.id,
       label: entry.label,
       ...(typeof entry.description === "string"
@@ -214,7 +238,7 @@ function kindList(value: unknown, problems: string[]): AddonAwaitingKind[] {
         : {}),
     });
   }
-  return kinds;
+  return stages;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

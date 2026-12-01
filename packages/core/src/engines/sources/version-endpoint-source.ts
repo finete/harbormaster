@@ -20,19 +20,19 @@
 // `version`, refreshed whenever a task needed that stage's document.
 
 import type {
-  RuleRepoView,
-  RuleStageView,
-  RuleTaskView,
+  AutomationEnvironmentView,
+  AutomationRepoView,
+  AutomationTaskView,
   Snapshot,
   Source,
   SourceContext,
-} from "../../contracts/rules.js";
+} from "../../contracts/automations.js";
+import { taskSubject } from "../automations/snapshot-diff.js";
 import {
   commitReferencesTask,
   type DeployedVersion,
   parseDeployedVersion,
 } from "../deployment.js";
-import { taskSubject } from "../rules/snapshot-diff.js";
 
 export const VERSION_ENDPOINT_SOURCE_ID = "version-endpoint";
 
@@ -46,8 +46,8 @@ export const versionEndpointSource: Source = {
     const fetched = new Map<string, Promise<DeployedVersion>>();
     const stageSubjects = new Map<string, Snapshot>();
     const deployedAt = (
-      repo: RuleRepoView,
-      stage: RuleStageView,
+      repo: AutomationRepoView,
+      stage: AutomationEnvironmentView,
     ): Promise<DeployedVersion> => {
       const url = stageUrl(stage);
       let pending = fetched.get(url);
@@ -112,17 +112,14 @@ export const versionEndpointSource: Source = {
 
 /** The task's current stage when it waits at a stage this source decides. */
 function hookedWait(
-  task: RuleTaskView,
-  repo: RuleRepoView | undefined,
+  task: AutomationTaskView,
+  repo: AutomationRepoView | undefined,
 ): { index: number } | undefined {
-  if (task.state !== "awaiting" || task.awaiting?.kind !== "deploy") {
-    return undefined;
-  }
+  // `environment` is set only while the task sits in a deploy stage.
+  if (task.phase !== "waiting" || !task.environment) return undefined;
   if (!repo) return undefined;
-  const stages = repo.deployment.stages;
-  const index = stages.findIndex(
-    (stage) => stage.id === task.awaiting?.stageId,
-  );
+  const stages = repo.deployment.environments;
+  const index = stages.findIndex((stage) => stage.id === task.environment?.id);
   if (index < 0 || stages[index]?.hook !== VERSION_ENDPOINT_SOURCE_ID) {
     return undefined;
   }
@@ -130,14 +127,14 @@ function hookedWait(
 }
 
 async function deploymentFacts(
-  task: RuleTaskView,
-  repo: RuleRepoView,
+  task: AutomationTaskView,
+  repo: AutomationRepoView,
   currentIndex: number,
   ctx: SourceContext,
-  deployedAt: (stage: RuleStageView) => Promise<DeployedVersion>,
+  deployedAt: (stage: AutomationEnvironmentView) => Promise<DeployedVersion>,
 ): Promise<Record<string, unknown>> {
-  const stages = repo.deployment.stages;
-  const current = stages[currentIndex] as RuleStageView;
+  const stages = repo.deployment.environments;
+  const current = stages[currentIndex] as AutomationEnvironmentView;
   // Scan forward through consecutive hooked stages; never past a manual gate.
   let furthest = currentIndex;
   while (
@@ -168,7 +165,7 @@ async function deploymentFacts(
   };
 }
 
-function stageUrl(stage: RuleStageView): string {
+function stageUrl(stage: AutomationEnvironmentView): string {
   const url = stage.options.url;
   if (typeof url !== "string" || !/^https:\/\//i.test(url)) {
     throw new Error(
@@ -180,11 +177,11 @@ function stageUrl(stage: RuleStageView): string {
 
 /** Whether `stage`'s deployment contains the task's merged work. */
 export async function stageDeployed(
-  task: RuleTaskView,
+  task: AutomationTaskView,
   repositoryId: string,
-  stage: RuleStageView,
+  stage: AutomationEnvironmentView,
   ctx: Pick<SourceContext, "services">,
-  deployedAt: (stage: RuleStageView) => Promise<DeployedVersion>,
+  deployedAt: (stage: AutomationEnvironmentView) => Promise<DeployedVersion>,
 ): Promise<boolean> {
   stageUrl(stage);
   const commit = task.pr?.mergeCommit?.oid;
@@ -203,9 +200,9 @@ export async function stageDeployed(
 }
 
 async function deployedHotfix(
-  task: RuleTaskView,
+  task: AutomationTaskView,
   repositoryId: string,
-  stage: RuleStageView,
+  stage: AutomationEnvironmentView,
   ctx: Pick<SourceContext, "services">,
   version: DeployedVersion,
 ): Promise<boolean> {

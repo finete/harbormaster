@@ -522,12 +522,19 @@ describe("onboarding commands", () => {
     expect((await core.commands.getOnboardingState()).githubEnabled).toBe(
       false,
     );
-    expect(await core.commands.ensureDefaultRules()).toEqual({ created: true });
     expect(
-      await readFile(join(stateDir, "rules", "rules.yaml"), "utf8"),
-    ).toMatch(/rules:/);
-    expect(await core.commands.ensureDefaultRules()).toEqual({
-      created: false,
+      (await core.commands.ensureDefaultAutomations()).created.sort(),
+    ).toEqual([
+      "general.yaml",
+      "types/chat.yaml",
+      "types/development.yaml",
+      "types/review.yaml",
+    ]);
+    expect(
+      await readFile(join(stateDir, "automations", "general.yaml"), "utf8"),
+    ).toMatch(/automations:/);
+    expect(await core.commands.ensureDefaultAutomations()).toEqual({
+      created: [],
     });
     const done = await core.commands.completeOnboarding();
     expect(done.completedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);

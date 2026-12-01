@@ -312,10 +312,18 @@ async function launchFromArgs(
   const title = readString(args, "title", true);
   const prompt = readString(args, "prompt", true);
   // `type` wins; the deprecated `mode` alias is read only when it is absent.
-  const typeId = resolveLaunchTypeId({
-    type: readString(args, "type"),
-    mode: readEnum(args, "mode", ["task", "review", "chat"] as const, false),
-  });
+  const typeArg = readString(args, "type");
+  const modeArg = readEnum(
+    args,
+    "mode",
+    ["task", "review", "chat"] as const,
+    false,
+  );
+  const typeId = resolveLaunchTypeId({ type: typeArg, mode: modeArg });
+  // Neither given: core derives the type from what the launch binds (a
+  // repository-less scratch task is a Chat, docs/automations.md "Accepted
+  // implementation deviations"), so only an explicit choice is sent.
+  const explicitType = Boolean(typeArg?.trim() || modeArg);
   const kind = launchKindOfType(
     typeId,
     isBuiltinLaunchType(typeId) ? [] : await commands.listTaskTypes(),
@@ -372,7 +380,7 @@ async function launchFromArgs(
     title,
     prompt,
     repository,
-    type: typeId,
+    ...(explicitType ? { type: typeId } : {}),
     ...(resolvedType.inPlace ? { inPlace: true } : {}),
     ...(resolvedType.pullRequest !== undefined
       ? { pullRequest: resolvedType.pullRequest }
@@ -534,11 +542,7 @@ const findTasks: ToolDefinition = {
       ...(caller.taskId ? { fromTaskId: caller.taskId } : {}),
       ...(includeDone ? { includeDone: true } : {}),
     });
-    const entries = await placeSearchResults(
-      results,
-      (id) => commands.getTask(id),
-      await commands.listTaskTypes(),
-    );
+    const entries = placeSearchResults(results, await commands.listTaskTypes());
     return {
       text: formatTaskSearchText(entries, query),
       details: { results: entries },

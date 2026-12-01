@@ -4,6 +4,19 @@
 // `CoreCommands`; frontends never see anything beneath this layer.
 
 import type {
+  AddonAccess,
+  AddonInfo,
+  AuditEntry,
+  AuditLogAccess,
+  AutomationsCheckInput,
+  AutomationsCheckResult,
+  AutomationsFileAccess,
+  AutomationsListing,
+  CreateTaskActionInput,
+  ListEventsFilter,
+  SourceStateAccess,
+} from "../contracts/automations.js";
+import type {
   CoreCommands,
   CreateTaskInput,
   DeleteTaskOptions,
@@ -117,19 +130,6 @@ import type {
   SetDefaultAgentInput,
 } from "../contracts/onboarding.js";
 import type {
-  AddonAccess,
-  AddonInfo,
-  AuditEntry,
-  AuditLogAccess,
-  CreateTaskActionInput,
-  ListEventsFilter,
-  RulesCheckInput,
-  RulesCheckResult,
-  RulesFileAccess,
-  RulesListing,
-  SourceStateAccess,
-} from "../contracts/rules.js";
-import type {
   Clock,
   ConfigAccess,
   ConfigSettingsPatch,
@@ -176,6 +176,7 @@ import {
   type WorktreeInfo,
 } from "../contracts/workspace.js";
 import { detectedAgent } from "../engines/agent-version.js";
+import type { ResolvedMove } from "../engines/automations/evaluation.js";
 import { buildBoardColumns } from "../engines/board-grouping.js";
 import { branchToAdopt } from "../engines/branch-adoption.js";
 import {
@@ -235,7 +236,6 @@ import {
   type ReviewVersions,
   reviewSupportFor,
 } from "../engines/review-support.js";
-import type { ResolvedMove } from "../engines/rules/evaluation.js";
 import { shouldWatchSessionFile } from "../engines/session-file-check.js";
 import { builtinSources } from "../engines/sources/index.js";
 import {
@@ -298,13 +298,13 @@ import type { CoreEventBus } from "../utilities/event-bus.js";
 import { normalizeRemoteIdentity } from "../utilities/remote-identity.js";
 import { elapsedMs, logErrorMessage, timed } from "../utilities/timed.js";
 import { probeAgentCommand } from "./agent-probe.js";
-import { DoctorRuntime } from "./doctor-runtime.js";
-import { type ImportedTaskSpec, ImportRuntime } from "./import-runtime.js";
 import {
   type ActionResult,
-  type RuleActionExecutor,
-  RulesRuntime,
-} from "./rules-runtime.js";
+  type AutomationActionExecutor,
+  AutomationsRuntime,
+} from "./automations-runtime.js";
+import { DoctorRuntime } from "./doctor-runtime.js";
+import { type ImportedTaskSpec, ImportRuntime } from "./import-runtime.js";
 import { SessionFileWatch } from "./session-file-watch.js";
 import {
   SettingsRuntime,
@@ -358,13 +358,13 @@ export interface CoreManagerDependencies {
   /** Presence registry written by `reportPresence` / `endPresence` / `reportTaskOutcome` (`createCore` supplies it). */
   presence?: PresenceAccess;
   /**
-   * Rules-engine storage (rules dir, source state, audit log; addons
-   * optional). Optional so hand-built managers keep compiling: without it
-   * `refresh()` runs no automation and the rules commands throw "rules
-   * are not configured" (`createCore` always supplies it).
+   * Automations-engine storage (automations dir, source state, audit log;
+   * addons optional). Optional so hand-built managers keep compiling:
+   * without it `refresh()` runs no automation and the automations commands
+   * throw "automations are not configured" (`createCore` always supplies it).
    */
   rules?: {
-    files: RulesFileAccess;
+    files: AutomationsFileAccess;
     state: SourceStateAccess;
     audit: AuditLogAccess;
     addons?: AddonAccess;
@@ -514,8 +514,8 @@ export class CoreManager implements CoreCommands {
    */
   private loadedTypes: TaskTypeDefinition[] | undefined;
 
-  /** The rules engine's tick/check/list workflow (see manager/rules-runtime.ts). */
-  private readonly rules: RulesRuntime | undefined;
+  /** The automations engine's tick/check/list workflow (see manager/automations-runtime.ts). */
+  private readonly rules: AutomationsRuntime | undefined;
   /** Operation log (see contracts/logger.ts). */
   private readonly log: CoreLogger;
   /** `new` session launches waiting for their session file (see session-file-watch.ts). */
@@ -625,14 +625,26 @@ export class CoreManager implements CoreCommands {
       ...(deps.worktreesRoot ? { worktreesRoot: deps.worktreesRoot } : {}),
     });
     this.rules = deps.rules
-      ? new RulesRuntime({
-          rules: deps.rules.files,
+      ? new AutomationsRuntime({
+          automations: deps.rules.files,
           state: deps.rules.state,
           audit: deps.rules.audit,
           ...(deps.rules.addons ? { addons: deps.rules.addons } : {}),
           config: deps.config,
           now: () => deps.clock.now(),
           logger: this.log,
+          // The type files' definitions become the manager's type registry.
+          onTaskTypes: (types) => this.setTaskTypes(types),
+          notifyInbox: async (item) => {
+            await this.addInboxItem({
+              kind: "rule",
+              source: "harbormaster",
+              priority: false,
+              title: item.title,
+              body: item.body,
+              buttons: [{ id: "dismiss", label: "Dismiss", action: "dismiss" }],
+            });
+          },
           services: {
             github: {
               containsCommit: (repositoryId, ancestor, descendant) =>
@@ -3233,18 +3245,19 @@ export class CoreManager implements CoreCommands {
     const liveTasks = await this.deps.tasks.listTasks();
     await this.refreshWorktreeStatus(liveTasks, bindingFor);
 
-    // The agent guide in the rules dir is written on every start, rules on
-    // or off.
-    if (this.rules) warnings.push(...(await this.rules.ensureManagedFiles()));
-    // Board automation: the rules engine (sources → events → rules →
-    // actions), only with the kill switch on.
+    // The automations folder (one-time migration from rules/, shipped files,
+    // the agent guide, the task types the type files define) on every
+    // refresh, automations on or off.
+    if (this.rules) warnings.push(...(await this.rules.syncFiles()));
+    // Board automation: the automations engine (sources → events →
+    // automations → actions), only with the kill switch on.
     if (config.automation && this.rules) {
       const result = await this.rules.tick({
         tasks: liveTasks,
         config,
         observed: observations,
         protectedPaths,
-        executor: this.ruleExecutor(),
+        executor: this.automationExecutor(),
       });
       warnings.push(...result.warnings);
       for (const failure of result.sourceFailures) {
@@ -3519,11 +3532,11 @@ export class CoreManager implements CoreCommands {
     }
   }
 
-  /** The core commands rule actions run through (see manager/rules-runtime.ts). */
-  private ruleExecutor(): RuleActionExecutor {
+  /** The core commands automation actions run through (see manager/automations-runtime.ts). */
+  private automationExecutor(): AutomationActionExecutor {
     return {
       move: (task, move, protectedPaths, warnings) =>
-        this.executeRuleMove(task, move, protectedPaths, warnings),
+        this.executeAutomationMove(task, move, protectedPaths, warnings),
       inbox: async (input, provenance) => {
         const item = await this.addInboxItem({
           kind: "rule",
@@ -3566,85 +3579,37 @@ export class CoreManager implements CoreCommands {
   }
 
   /**
-   * The stage an automation's resolved move targets, as the manager needs
-   * it. Today this adapts the rules engine's `ResolvedMove` (a legacy
-   * state / awaiting-kind pair) onto the task's type; the automations
-   * engine resolves `StageMoveActionInput.to` itself (docs/automations.md A7).
+   * Execute an automation's winning move: a stage move through `moveTask`
+   * (the stage behavior's on-entry action only when the automation asked,
+   * `enter`), or, for the done stage, the safe landing path; `stayed` when
+   * auto-landing was refused.
    */
-  private ruleMoveTarget(
-    task: Task,
-    move: ResolvedMove,
-  ): {
-    stageId: string;
-    done: boolean;
-    inputs?: Record<string, string>;
-    environmentId?: string;
-    enter: boolean;
-  } {
-    const type = this.requireTaskType(task.type);
-    if (move.state === "done") {
-      return { stageId: this.doneStageIdOf(task), done: true, enter: false };
-    }
-    if (move.state === "working") {
-      return {
-        stageId: this.inProgressStageIdOf(task),
-        done: false,
-        enter: false,
-      };
-    }
-    const kind = move.kind ?? move.awaiting?.kind ?? "review";
-    const stage = type.stages.find(
-      (candidate) =>
-        candidate.phase === "waiting" &&
-        (candidate.behavior === kind || candidate.id === kind),
-    );
-    if (!stage) {
-      throw new Error(`no stage for "${kind}" in type "${type.id}"`);
-    }
-    const environmentId =
-      move.awaiting?.kind === "deploy" ? move.awaiting.stageId : undefined;
-    return {
-      stageId: stage.id,
-      done: false,
-      enter: move.enter,
-      ...(move.inputs ? { inputs: move.inputs } : {}),
-      ...(environmentId ? { environmentId } : {}),
-    };
-  }
-
-  /** Execute an automation's winning move; `stayed` when auto-landing was refused. */
-  private async executeRuleMove(
+  private async executeAutomationMove(
     task: Task,
     move: ResolvedMove,
     protectedPaths: readonly string[],
     warnings: string[],
   ): Promise<ActionResult> {
-    let target: ReturnType<CoreManager["ruleMoveTarget"]>;
-    try {
-      target = this.ruleMoveTarget(task, move);
-    } catch (error) {
-      return {
-        outcome: "skipped",
-        detail: describeError(error),
-        reason: "move not supported",
-      };
-    }
-    if (!target.done) {
+    if (move.phase !== "done") {
+      // `touch: false`: an automation's move never marks an imported task as touched.
       await this.moveTaskCore(
         task.id,
-        target.stageId,
+        move.stageId,
         {
-          enter: target.enter,
-          ...(target.inputs ? { inputs: target.inputs } : {}),
-          ...(target.environmentId
-            ? { environmentId: target.environmentId }
-            : {}),
+          ...(move.inputs ? { inputs: move.inputs } : {}),
+          ...(move.environmentId ? { environmentId: move.environmentId } : {}),
+          enter: move.enter,
         },
         false,
       );
       return { outcome: "applied" };
     }
-    const result = await this.executeSafeDone(task, protectedPaths);
+    // The ending lands with the move, in one write (no transient "completed").
+    const result = await this.executeSafeDone(
+      task,
+      protectedPaths,
+      move.outcome ?? "completed",
+    );
     if (result.stayed) {
       // pi-home: auto-landing never overrides a cleanup refusal; the
       // task stays where it is until the user marks it Done.
@@ -4631,6 +4596,8 @@ export class CoreManager implements CoreCommands {
           stage: task.stage,
           stageLabel: this.stageLabelOf(task),
           type: task.type,
+          ...(task.environment ? { environment: task.environment } : {}),
+          ...(task.outcome ? { outcome: task.outcome } : {}),
           ...(task.repositoryId ? { repositoryId: task.repositoryId } : {}),
           ...(task.branch ? { branch: task.branch } : {}),
           ...(task.pr ? { prNumber: task.pr.number } : {}),
@@ -5425,13 +5392,15 @@ export class CoreManager implements CoreCommands {
     await this.publishBoard();
   }
 
-  // --- Rules engine + inbox (see manager/rules-runtime.ts) ----------------
+  // --- Automations engine + inbox (see manager/automations-runtime.ts) ----
 
   async listEvents(filter?: ListEventsFilter): Promise<AuditEntry[]> {
     return this.requireRules().listEvents(filter);
   }
 
-  async rulesCheck(input?: RulesCheckInput): Promise<RulesCheckResult> {
+  async automationsCheck(
+    input?: AutomationsCheckInput,
+  ): Promise<AutomationsCheckResult> {
     const [tasks, config] = await Promise.all([
       this.deps.tasks.listTasks(),
       this.deps.config.load(),
@@ -5439,13 +5408,16 @@ export class CoreManager implements CoreCommands {
     return this.requireRules().check(input ?? {}, tasks, config);
   }
 
-  async listRules(): Promise<RulesListing> {
-    const rules = this.requireRules();
-    const config = await this.deps.config.load();
-    return rules.listRules(config.automation);
+  async listAutomations(): Promise<AutomationsListing> {
+    const automations = this.requireRules();
+    const [config, tasks] = await Promise.all([
+      this.deps.config.load(),
+      this.deps.tasks.listTasks(),
+    ]);
+    return automations.listAutomations(config.automation, tasks);
   }
 
-  async setRulesEnabled(enabled: boolean): Promise<void> {
+  async setAutomationsEnabled(enabled: boolean): Promise<void> {
     if (typeof enabled !== "boolean") {
       throw new Error("enabled must be true or false");
     }
@@ -5621,6 +5593,9 @@ export class CoreManager implements CoreCommands {
       ...(repositoryId ? { repositoryId } : {}),
       ...(pullRequest !== undefined ? { pullRequest } : {}),
       ...(role ? { role } : {}),
+      ...(typeof input.type === "string" && input.type.trim()
+        ? { type: input.type.trim() }
+        : {}),
       start: input.start === true || String(input.start) === "true",
     });
   }
@@ -5846,7 +5821,7 @@ export class CoreManager implements CoreCommands {
     await this.applySettings({ sourceEnabled: { id, enabled } });
   }
 
-  async ensureDefaultRules(): Promise<{ created: boolean }> {
+  async ensureDefaultAutomations(): Promise<{ created: string[] }> {
     return this.requireRules().ensureDefaults();
   }
 
@@ -5889,8 +5864,8 @@ export class CoreManager implements CoreCommands {
     return this.deps.onboarding;
   }
 
-  private requireRules(): RulesRuntime {
-    if (!this.rules) throw new Error("rules are not configured");
+  private requireRules(): AutomationsRuntime {
+    if (!this.rules) throw new Error("automations are not configured");
     return this.rules;
   }
 

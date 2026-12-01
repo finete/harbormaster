@@ -3,7 +3,7 @@
 // cached per schema object.
 
 import { Ajv, type ValidateFunction } from "ajv";
-import type { JsonSchema } from "../../contracts/rules.js";
+import type { JsonSchema } from "../../contracts/automations.js";
 
 const ajv = new Ajv({ allErrors: true, strict: false });
 const validators = new WeakMap<JsonSchema, ValidateFunction>();

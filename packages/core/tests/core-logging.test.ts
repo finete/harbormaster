@@ -243,24 +243,24 @@ describe("session launch + file confirmation (createCore, Pi adapter)", () => {
   });
 });
 
-describe("rules-file problems", () => {
-  it("are logged once as warnings with the file and rule id", async () => {
+describe("automations-file problems", () => {
+  it("are logged once as warnings with the file and automation id", async () => {
     const root = await tempRoot();
     const stateDir = join(root, "state");
-    await mkdir(join(stateDir, "rules"), { recursive: true });
+    await mkdir(join(stateDir, "automations"), { recursive: true });
     await writeFile(
       join(stateDir, "config.json"),
       JSON.stringify({ automation: true, codeRoot: join(root, "Code") }),
     );
-    const rulesFile = join(stateDir, "rules", "rules.yaml");
+    const automationsFile = join(stateDir, "automations", "general.yaml");
     await writeFile(
-      rulesFile,
+      automationsFile,
       [
-        "rules:",
+        "automations:",
         "  - id: stale-dev",
         "    label: Stale",
         "    on: github.pr.merged",
-        '    if: task.state == "dev"',
+        '    if: task.phase == "working"',
         "    do:",
         "      - action: move",
         "        with: { to: done }",
@@ -273,14 +273,17 @@ describe("rules-file problems", () => {
       logger,
       versions: { fetchText: async () => "" },
     });
-    await core.commands.listRules();
-    await core.commands.listRules();
-    const lines = logger.lines.filter((line) => line.scope === "rules");
+    await core.commands.listAutomations();
+    await core.commands.listAutomations();
+    const lines = logger.lines.filter(
+      (line) =>
+        line.scope === "automations" && line.fields?.file === automationsFile,
+    );
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({
       level: "warn",
-      fields: { file: rulesFile, ruleId: "stale-dev" },
+      fields: { file: automationsFile, automationId: "stale-dev" },
     });
-    expect(lines[0]?.message).toContain('"dev"');
+    expect(lines[0]?.message).toContain('"working"');
   });
 });

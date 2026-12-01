@@ -12,7 +12,6 @@ import type { TaskTypeDefinition } from "../contracts/stages.js";
 import {
   describePlacement,
   formatPlacement,
-  type PlacedTask,
   placementDetails,
   type TaskPlacement,
 } from "./task-placement.js";
@@ -26,36 +25,39 @@ const RUN_LABELS: Record<TaskSearchResult["run"], string> = {
 };
 
 /**
- * One `find_tasks` match as the tool reports it: the search result without its
- * legacy `state` column, plus where the task sits (`type`, `stage` label,
- * `phase`, and the Done `ending`). `placement` is absent when the task could
- * not be read back.
+ * One `find_tasks` match as the tool reports it: the search result plus
+ * where the task sits as agents read it (`type`, `stage` label, `phase`, and
+ * the Done `ending`).
  */
-export type TaskSearchEntry = Omit<TaskSearchResult, "state"> &
+export type TaskSearchEntry = Omit<
+  TaskSearchResult,
+  "stage" | "environment" | "outcome"
+> &
   Partial<ReturnType<typeof placementDetails>> & { typeLabel?: string };
 
-/** Attach each result's placement (looked up through `lookup`, e.g. `commands.getTask`) among the loaded `types`. */
-export async function placeSearchResults(
+/** Attach each result's placement among the loaded `types` (the result carries type, stage, phase, environment and ending). */
+export function placeSearchResults(
   results: readonly TaskSearchResult[],
-  lookup: (taskId: string) => Promise<PlacedTask | undefined>,
   types: readonly TaskTypeDefinition[],
-): Promise<TaskSearchEntry[]> {
-  return Promise.all(
-    results.map(async (result): Promise<TaskSearchEntry> => {
-      // The legacy `state` column is not reported: type / stage / phase say it.
-      const base: Record<string, unknown> = { ...result };
-      delete base.state;
-      const rest = base as Omit<TaskSearchResult, "state">;
-      const task = await lookup(result.id);
-      if (!task) return rest;
-      const placement = describePlacement(task, types);
-      return {
-        ...rest,
-        typeLabel: placement.typeLabel,
-        ...placementDetails(placement),
-      };
-    }),
-  );
+): TaskSearchEntry[] {
+  return results.map((result): TaskSearchEntry => {
+    const { stage, environment, outcome, ...rest } = result;
+    const placement = describePlacement(
+      {
+        type: result.type,
+        stage,
+        phase: result.phase,
+        ...(environment ? { environment } : {}),
+        ...(outcome ? { outcome } : {}),
+      },
+      types,
+    );
+    return {
+      ...rest,
+      typeLabel: placement.typeLabel,
+      ...placementDetails(placement),
+    };
+  });
 }
 
 function placementOf(entry: TaskSearchEntry): TaskPlacement | undefined {

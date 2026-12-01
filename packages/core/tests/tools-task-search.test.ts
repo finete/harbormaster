@@ -87,29 +87,29 @@ describe("formatTaskSearchLine", () => {
 });
 
 describe("placeSearchResults", () => {
-  const found = (id: string): TaskSearchResult => ({
+  const found = (
+    id: string,
+    placed: Partial<TaskSearchResult> = {},
+  ): TaskSearchResult => ({
     id,
     title: id,
-    state: "awaiting",
+    phase: "waiting",
+    stage: "waiting-on-reply",
+    stageLabel: "Waiting on reply",
+    type: "chat",
     run: "not-running",
     relation: "none",
+    ...placed,
   });
 
-  it("adds type, stage label and phase from the task, and drops the legacy state", async () => {
-    const [entry] = await placeSearchResults(
-      [found("a")],
-      async () => ({
-        type: "chat",
-        phase: "waiting",
-        stage: "waiting-on-reply",
-      }),
-      [CHAT],
-    );
+  it("adds the type label, stage label and phase from the search result", () => {
+    const [entry] = placeSearchResults([found("a")], [CHAT]);
     expect(entry).toEqual({
       id: "a",
       title: "a",
       run: "not-running",
       relation: "none",
+      stageLabel: "Waiting on reply",
       type: "chat",
       typeLabel: "Chat",
       stage: "Waiting on reply",
@@ -118,22 +118,14 @@ describe("placeSearchResults", () => {
     });
   });
 
-  it("reports a dropped Done task's ending, and leaves a vanished task unplaced", async () => {
-    const entries = await placeSearchResults(
-      [found("a"), found("gone")],
-      async (id) =>
-        id === "a"
-          ? { type: "chat", phase: "done", stage: "done", outcome: "dropped" }
-          : undefined,
+  it("reports a dropped Done task's ending", () => {
+    const [entry] = placeSearchResults(
+      [found("a", { phase: "done", stage: "done", outcome: "dropped" })],
       [CHAT],
     );
-    expect(entries[0]).toMatchObject({ phase: "done", ending: "dropped" });
-    expect(formatTaskSearchLine(entries[0] as TaskSearchEntry)).toContain(
+    expect(entry).toMatchObject({ phase: "done", ending: "dropped" });
+    expect(formatTaskSearchLine(entry as TaskSearchEntry)).toContain(
       "Chat · Done (dropped) · ",
-    );
-    expect(entries[1]).not.toHaveProperty("stage");
-    expect(formatTaskSearchLine(entries[1] as TaskSearchEntry)).toBe(
-      '"gone" (gone) · not running · unrelated',
     );
   });
 });
