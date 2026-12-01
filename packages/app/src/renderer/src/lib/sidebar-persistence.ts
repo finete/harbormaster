@@ -5,6 +5,8 @@
 // vitest (see tests/sidebar-persistence.test.ts); Sidebar.tsx is the only
 // caller that ever passes the real `window.localStorage`.
 
+import type { BoardView } from "../../../preload/api";
+
 /** Minimal `Storage` surface these helpers need. */
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -23,9 +25,16 @@ export const SIDEBAR_DETACHED_CHILDREN_KEY =
   "harbormaster.sidebar.detachedChildIds";
 /** Board group-collapse state: `boardGroupKey(column, group)` entries (see board-selection.ts). */
 export const BOARD_COLLAPSED_GROUPS_KEY = "harbormaster.board.collapsedGroups";
-/** Board column-collapse (slim rail) state: raw `TaskState` entries, independent of group collapse. */
+/**
+ * Board column-collapse (slim rail) state: column ids (a phase in All tasks,
+ * a stage id in a type's view), independent of group collapse. Entries saved
+ * before the language rename hold the old state ids (`working`, `awaiting`);
+ * `readBoardCollapsedColumns` maps them (docs/language.md "Renderer localStorage").
+ */
 export const BOARD_COLLAPSED_COLUMNS_KEY =
   "harbormaster.board.collapsedColumns";
+/** The selected board view (`BoardView` as JSON); absent = All tasks. */
+export const BOARD_VIEW_KEY = "harbormaster.board.view";
 /**
  * Lineage "N children" chip collapse state: parent task ids whose nested
  * children are currently hidden (see lib/task-lineage.ts). One shared key
@@ -72,9 +81,40 @@ export function storeCollapsedGroups(
   writeStringArray(storage, SIDEBAR_COLLAPSED_GROUPS_KEY, collapsed);
 }
 
-/** Restores the board's collapsed column+group key set persisted by `storeBoardCollapsedGroups`. */
+/** Old board column ids (the `TaskState` the board used to key columns by) and the phase ids that replaced them. */
+const LEGACY_COLUMN_IDS: Readonly<Record<string, string>> = {
+  working: "in-progress",
+  awaiting: "waiting",
+};
+
+/** Maps a saved column id to its current id (`working` → `in-progress`, `awaiting` → `waiting`); anything else is kept. */
+export function migrateBoardColumnId(id: string): string {
+  return LEGACY_COLUMN_IDS[id] ?? id;
+}
+
+/**
+ * Maps one saved board group key (`<column id>:<group id>`). The old
+ * Awaiting column's groups were keyed by awaiting kind (`awaiting:Review::repo`);
+ * those groups no longer exist (stage groups replace them), so the key is
+ * dropped (cosmetic: the group just starts expanded). Other keys keep their
+ * group part and get the new column id.
+ */
+export function migrateBoardGroupKey(key: string): string | undefined {
+  const at = key.indexOf(":");
+  if (at < 0) return key;
+  const column = key.slice(0, at);
+  if (column === "awaiting") return undefined;
+  return `${migrateBoardColumnId(column)}${key.slice(at)}`;
+}
+
+/** Restores the board's collapsed column+group key set persisted by `storeBoardCollapsedGroups` (old column ids migrated). */
 export function readBoardCollapsedGroups(storage: StorageLike): Set<string> {
-  return new Set(readStringArray(storage, BOARD_COLLAPSED_GROUPS_KEY));
+  const keys = new Set<string>();
+  for (const key of readStringArray(storage, BOARD_COLLAPSED_GROUPS_KEY)) {
+    const migrated = migrateBoardGroupKey(key);
+    if (migrated !== undefined) keys.add(migrated);
+  }
+  return keys;
 }
 
 /** Persists the board's full collapsed column+group key set (rail-parity pattern, separate key). */
@@ -85,9 +125,13 @@ export function storeBoardCollapsedGroups(
   writeStringArray(storage, BOARD_COLLAPSED_GROUPS_KEY, collapsed);
 }
 
-/** Restores the board's collapsed column (rail) set persisted by `storeBoardCollapsedColumns`. */
+/** Restores the board's collapsed column (rail) set persisted by `storeBoardCollapsedColumns` (old column ids migrated). */
 export function readBoardCollapsedColumns(storage: StorageLike): Set<string> {
-  return new Set(readStringArray(storage, BOARD_COLLAPSED_COLUMNS_KEY));
+  return new Set(
+    readStringArray(storage, BOARD_COLLAPSED_COLUMNS_KEY).map(
+      migrateBoardColumnId,
+    ),
+  );
 }
 
 /** Persists the board's full collapsed-column (rail) set. */
@@ -96,6 +140,37 @@ export function storeBoardCollapsedColumns(
   collapsed: ReadonlySet<string>,
 ): void {
   writeStringArray(storage, BOARD_COLLAPSED_COLUMNS_KEY, collapsed);
+}
+
+/** The persisted board view; All tasks when absent or malformed. */
+export function readBoardView(storage: StorageLike): BoardView {
+  try {
+    const raw = storage.getItem(BOARD_VIEW_KEY);
+    if (!raw) return { kind: "all" };
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === "object" && parsed !== null) {
+      const view = parsed as { kind?: unknown; typeId?: unknown };
+      if (
+        view.kind === "type" &&
+        typeof view.typeId === "string" &&
+        view.typeId.length > 0
+      ) {
+        return { kind: "type", typeId: view.typeId };
+      }
+    }
+  } catch {
+    // Fall through to the default.
+  }
+  return { kind: "all" };
+}
+
+/** Persists the selected board view. */
+export function storeBoardView(storage: StorageLike, view: BoardView): void {
+  try {
+    storage.setItem(BOARD_VIEW_KEY, JSON.stringify(view));
+  } catch {
+    // Storage unavailable/full: this session just won't persist it.
+  }
 }
 
 /** Restores the pinned task id set persisted by `storePinnedTaskIds`. */

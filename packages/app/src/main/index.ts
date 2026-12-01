@@ -21,8 +21,9 @@ import {
 import { is } from "@electron-toolkit/utils";
 import type {
   AutomationsCheckInput,
-  AwaitingKindId,
   BoardColumn,
+  BoardView,
+  ChangeTaskTypeOptions,
   CreateTaskActionInput,
   CreateTaskInput,
   ImportItemsInput,
@@ -35,15 +36,15 @@ import type {
   ListInboxOptions,
   ListSlashCommandsInput,
   MessageMode,
-  MoveTaskOptions,
   ReopenTaskInput,
   ResolveInboxItemOptions,
   RunningAgentProcess,
   SettingsPatch,
+  StageMoveOptions,
   Task,
-  TaskState,
+  TaskOutcome,
+  TaskTypeId,
   TaskUsageQuery,
-  ToAwaitOptions,
   UpdateTaskInput,
 } from "@harbormaster/core";
 import {
@@ -1156,14 +1157,16 @@ const backgroundLauncher = {
 };
 
 function registerCoreIpc(): void {
-  ipcMain.handle("core:listBoard", () => {
+  ipcMain.handle("core:listBoard", (_event, view?: BoardView) => {
     // A window that fetched the board itself may now hold a snapshot newer
     // than the last push; never let the watcher's unchanged-board skip
-    // (see `pushBoardToWindows`) suppress the next push against it.
-    lastPushedBoardJson = undefined;
+    // (see `pushBoardToWindows`) suppress the next push against it. Only the
+    // All tasks listing is what pushes replace: a type's view is a separate
+    // fetch the renderer re-runs on every push.
+    if (!view || view.kind === "all") lastPushedBoardJson = undefined;
     return passTimer.run(
       "listBoard",
-      () => core.commands.listBoard(),
+      () => core.commands.listBoard(view),
       (columns) => flattenTasks(columns).length,
     );
   });
@@ -1217,29 +1220,32 @@ function registerCoreIpc(): void {
   ipcMain.handle("core:listWorktreeStatus", () =>
     core.commands.listWorktreeStatus(),
   );
+  ipcMain.handle("core:listTaskTypes", () => core.commands.listTaskTypes());
+  ipcMain.handle("core:listStageOptions", (_event, taskId: string) =>
+    core.commands.listStageOptions(taskId),
+  );
   ipcMain.handle(
     "core:moveTask",
     (
       _event,
       id: string,
-      state: TaskState,
-      options: MoveTaskOptions | undefined,
-    ) => core.commands.moveTask(id, state, options),
-  );
-  ipcMain.handle("core:listAwaitingKinds", (_event, taskId?: string) =>
-    core.commands.listAwaitingKinds(taskId),
+      stageId: string,
+      options: StageMoveOptions | undefined,
+    ) => core.commands.moveTask(id, stageId, options),
   );
   ipcMain.handle(
-    "core:toAwait",
+    "core:changeTaskType",
     (
       _event,
       taskId: string,
-      kindId: AwaitingKindId,
-      options: ToAwaitOptions | undefined,
-    ) => core.commands.toAwait(taskId, kindId, options),
+      typeId: TaskTypeId,
+      options: ChangeTaskTypeOptions | undefined,
+    ) => core.commands.changeTaskType(taskId, typeId, options),
   );
-  ipcMain.handle("core:startTask", (_event, taskId: string) =>
-    core.commands.startTask(taskId),
+  ipcMain.handle(
+    "core:continueAsType",
+    (_event, taskId: string, typeId: TaskTypeId) =>
+      core.commands.continueAsType(taskId, typeId),
   );
   // Main owns the ptys, so it (not the renderer) supplies the live pane
   // cwds core must never remove a worktree out from under. Archive is the
@@ -1250,8 +1256,10 @@ function registerCoreIpc(): void {
     async (
       _event: unknown,
       taskId: string,
-      options: { force?: ToDoneForce } | undefined,
+      options: { force?: ToDoneForce; outcome?: TaskOutcome } | undefined,
     ) => {
+      // Drop = `outcome: "dropped"`; absent = completed (core's default).
+      const outcome = options?.outcome ? { outcome: options.outcome } : {};
       // `stopDescendants` is the app's own answer: main stops the agents
       // itself, so core only ever hears `leaveChildren` (it cannot stop a
       // process, and never gets a flag it cannot honour).
@@ -1271,6 +1279,7 @@ function registerCoreIpc(): void {
         return core.commands[verb](taskId, {
           protectedPaths: activeSessionCwds({ excludeIds: warm }),
           force,
+          ...outcome,
         });
       }
       const [task, binding] = await Promise.all([
@@ -1279,7 +1288,11 @@ function registerCoreIpc(): void {
       ]);
       // Archiving a task already Done only flags it: its Done cleanup ran
       // (or keeps retrying) on its own, so nothing in its worktree ends here.
-      if (verb === "archiveTask" && task?.state === "done") {
+      if (
+        verb === "archiveTask" &&
+        task &&
+        (task.phase ?? task.state) === "done"
+      ) {
         return core.commands.archiveTask(taskId, {
           protectedPaths: activeSessionCwds(),
           force,
@@ -1295,7 +1308,7 @@ function registerCoreIpc(): void {
       let notStopped: string[] = [];
       if (stopDescendants) {
         const active = (await core.commands.listDescendants(taskId)).filter(
-          (descendant) => descendant.state !== "done",
+          (descendant) => (descendant.phase ?? descendant.state) !== "done",
         );
         const result = await stopTaskAgents(
           active.map((descendant) => descendant.id),
@@ -1317,6 +1330,7 @@ function registerCoreIpc(): void {
       const landed = await core.commands[verb](taskId, {
         protectedPaths: activeSessionCwds(),
         force,
+        ...outcome,
       });
       // Tell the user about agents this app could not stop (a terminal elsewhere).
       if (notStopped.length > 0 && !("requiresConfirmation" in landed)) {
@@ -1568,7 +1582,6 @@ function registerCoreIpc(): void {
   ipcMain.handle("core:setAutomationsEnabled", (_event, enabled: unknown) =>
     core.commands.setAutomationsEnabled(enabled === true),
   );
-  ipcMain.handle("core:listTaskTypes", () => core.commands.listTaskTypes());
   ipcMain.handle("core:listAddons", () => core.commands.listAddons());
   // The last lines of a paneless task's screen (main's headless mirror);
   // `null` when a pane shows it (the renderer reads its own xterm then).
@@ -1867,7 +1880,7 @@ async function pollPresenceTick(): Promise<number> {
   }
   const columns = await core.commands.listBoard();
   const tasks = columns
-    .filter((column) => column.state !== "done")
+    .filter((column) => (column.phase ?? column.state) !== "done")
     .flatMap((column) => column.groups.flatMap((group) => group.tasks));
   const entries = await Promise.all(
     tasks.map(async (task) => {
@@ -2928,14 +2941,14 @@ function restartIfBundleReplaced(): boolean {
   return true;
 }
 
-/** Best-effort `harbormaster rules list` for the diagnostics bundle. */
-function rulesListOutput(): Promise<string> {
+/** Best-effort `harbormaster automations list` for the diagnostics bundle. */
+function automationsListOutput(): Promise<string> {
   const cli = cliPathForTools();
   if (!cli) return Promise.resolve("harbormaster CLI not found\n");
   return new Promise((resolveOutput) => {
     execFile(
       cli,
-      ["rules", "list"],
+      ["automations", "list"],
       {
         timeout: 5_000,
         env: { ...process.env, HARBORMASTER_STATE_DIR: activeStateDir },
@@ -2943,7 +2956,7 @@ function rulesListOutput(): Promise<string> {
       (error, stdout, stderr) => {
         resolveOutput(
           error
-            ? `harbormaster rules list failed: ${error.message}\n${stdout}${stderr}`
+            ? `harbormaster automations list failed: ${error.message}\n${stdout}${stderr}`
             : stdout,
         );
       },
@@ -3056,7 +3069,7 @@ async function exportDiagnostics(): Promise<string | null> {
       packaged: app.isPackaged,
       cli: cli ?? "not found",
     },
-    rulesList: await rulesListOutput(),
+    automationsList: await automationsListOutput(),
     doctor,
     ...(reviewSupport ? { reviewSupport } : {}),
     ...(tasksSummary ? { tasksSummary } : {}),

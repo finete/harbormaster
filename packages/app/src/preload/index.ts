@@ -7,10 +7,11 @@ import type {
   AttachPrimaryResult,
   AuditEntry,
   AutomationsListing,
-  AwaitingKindId,
-  AwaitingKindOption,
   BoardChangedPayload,
   BoardColumn,
+  BoardView,
+  ChangeTaskTypeOptions,
+  ChangeTaskTypeRefusal,
   ConfigChangedPayload,
   ConnectivityState,
   CreateTaskActionInput,
@@ -31,7 +32,6 @@ import type {
   ListSlashCommandsInput,
   MessageMode,
   MessagingChangedPayload,
-  MoveTaskOptions,
   OnboardingApi,
   OpenInAppInfo,
   OpenInResult,
@@ -50,11 +50,14 @@ import type {
   SettingsPatch,
   SettingsSnapshot,
   SlashCommandCatalog,
+  StageMoveOptions,
+  StageOption,
   Task,
   TaskMessage,
   TaskMessagingState,
-  TaskState,
+  TaskOutcome,
   TaskTypeDefinition,
+  TaskTypeId,
   TaskUrlOpenedPayload,
   TaskUsage,
   TaskUsageQuery,
@@ -64,7 +67,6 @@ import type {
   TerminalCreateResult,
   TerminalDataEvent,
   TerminalExitEvent,
-  ToAwaitOptions,
   ToDoneForce,
   ToDoneResult,
   UpdateInfo,
@@ -153,8 +155,8 @@ const api: HarbormasterApi = {
       ipcRenderer.invoke("pty:attachPrimary", taskId, cols, rows),
   },
   core: {
-    listBoard: (): Promise<BoardColumn[]> =>
-      ipcRenderer.invoke("core:listBoard"),
+    listBoard: (view?: BoardView): Promise<BoardColumn[]> =>
+      ipcRenderer.invoke("core:listBoard", view),
     getTask: (id: string): Promise<Task | undefined> =>
       ipcRenderer.invoke("core:getTask", id),
     listRepositories: (): Promise<RepositoryInfo[]> =>
@@ -179,24 +181,25 @@ const api: HarbormasterApi = {
       ipcRenderer.invoke("core:listWorktreeStatus"),
     createTask: (input: CreateTaskInput): Promise<Task> =>
       ipcRenderer.invoke("core:createTask", input),
+    listStageOptions: (taskId: string): Promise<StageOption[]> =>
+      ipcRenderer.invoke("core:listStageOptions", taskId),
     moveTask: (
       id: string,
-      state: TaskState,
-      options?: MoveTaskOptions,
-    ): Promise<Task> => ipcRenderer.invoke("core:moveTask", id, state, options),
-    startTask: (taskId: string): Promise<Task> =>
-      ipcRenderer.invoke("core:startTask", taskId),
-    listAwaitingKinds: (taskId?: string): Promise<AwaitingKindOption[]> =>
-      ipcRenderer.invoke("core:listAwaitingKinds", taskId),
-    toAwait: (
-      taskId: string,
-      kindId: AwaitingKindId,
-      options?: ToAwaitOptions,
+      stageId: string,
+      options?: StageMoveOptions,
     ): Promise<Task> =>
-      ipcRenderer.invoke("core:toAwait", taskId, kindId, options),
+      ipcRenderer.invoke("core:moveTask", id, stageId, options),
+    changeTaskType: (
+      taskId: string,
+      typeId: TaskTypeId,
+      options?: ChangeTaskTypeOptions,
+    ): Promise<Task | ChangeTaskTypeRefusal> =>
+      ipcRenderer.invoke("core:changeTaskType", taskId, typeId, options),
+    continueAsType: (taskId: string, typeId: TaskTypeId): Promise<Task> =>
+      ipcRenderer.invoke("core:continueAsType", taskId, typeId),
     toDone: (
       taskId: string,
-      options?: { force?: ToDoneForce },
+      options?: { force?: ToDoneForce; outcome?: TaskOutcome },
     ): Promise<ToDoneResult> =>
       ipcRenderer.invoke("core:toDone", taskId, options),
     archiveTask: (

@@ -11,6 +11,7 @@ import {
   loopCapLabel,
 } from "../lib/task-messaging-chips";
 import { archiveTaskMutation, canArchive } from "../lib/task-mutations";
+import { isDroppedTask, taskPhase } from "../lib/task-stage";
 import {
   deriveLaunchMarker,
   deriveOutcomeLine,
@@ -38,7 +39,7 @@ type TaskCardPresence = PresenceBadge | undefined;
  * One board card: title, branch + repo chip, the agent line (harness ·
  * model · when it started), PR/presence/unread chrome only, plus a
  * muted relative-time indicator (top-right of the title row) and, for
- * Awaiting cards, a "waiting <duration>" fragment in the sub-line — ported
+ * Waiting cards, a "waiting <duration>" fragment in the sub-line — ported
  * from pi-home's card anatomy (`withLastInteraction` +
  * `awaitingSourceText`, src/presentation/home-controller.ts and
  * home-board.ts). The one button on a card is the hover × (Archive, asks
@@ -145,7 +146,8 @@ function TaskCardFace({
   const outcome = deriveOutcomeLine(presence);
   const launchMarker = deriveLaunchMarker(task);
 
-  const isAwaiting = task.state === "awaiting" && !!task.awaiting;
+  const isWaiting = taskPhase(task) === "waiting";
+  const dropped = isDroppedTask(task);
   const isOverlay = variant === "overlay";
   // Usage line (docs/costs.md decision 7b): in flow for the board's top
   // cards; otherwise revealed on hover / focus over the time slot, so a
@@ -262,7 +264,7 @@ function TaskCardFace({
         repo chip, always shown (a lineage-hosted child can sit under its
         parent's repo header, see lib/task-lineage.ts). */}
       <div className="flex min-w-0 items-start gap-1.5" data-slot="subline">
-        {(task.branch || isAwaiting) && (
+        {(task.branch || isWaiting) && (
           <p className="min-w-0 flex-1 text-xs text-muted-foreground">
             {task.branch && <span className="font-mono">{task.branch}</span>}
             {task.branch && task.targetBranch && (
@@ -271,7 +273,7 @@ function TaskCardFace({
                 <span className="font-mono">{task.targetBranch}</span>
               </>
             )}
-            {isAwaiting && (
+            {isWaiting && (
               <span data-testid="card-waiting-duration" className="font-mono">
                 {task.branch ? " · " : ""}
                 {waitingDurationText(task.stateChangedAt, now)}
@@ -346,6 +348,7 @@ function TaskCardFace({
       )}
       {(running ||
         attention ||
+        dropped ||
         launchMarker ||
         task.pr ||
         messaging.waitingOnParent ||
@@ -377,6 +380,16 @@ function TaskCardFace({
                 aria-hidden
               />
               your move
+            </Badge>
+          )}
+          {dropped && (
+            <Badge
+              variant="neutral"
+              className="shrink-0"
+              data-testid="badge-dropped"
+              title="Finished as dropped"
+            >
+              Dropped
             </Badge>
           )}
           {messaging.waitingOnParent && (

@@ -205,36 +205,40 @@ describe("type drill-in", () => {
     expect(behaviorNote({ behavior: "addon-thing" })).toBe("addon-thing");
     expect(behaviorNote({})).toBe("");
   });
-  it("starts with + New task, plus every automation that creates a task of the type", () => {
-    const base = listing();
-    const general = file({
-      automations: [
-        automation("review-request", {
-          label: "Review request",
-          file: "general.yaml",
-          do: [
-            { action: "inbox", with: { title: "x" } },
-            { action: "createTask", with: { type: "review" } },
-          ],
-        }),
-        automation("other", {
-          file: "general.yaml",
-          do: [{ action: "createTask", with: { type: "chat" } }],
-        }),
-      ],
-    });
-    const chips = startsWithChips("review", { ...base, general });
-    expect(chips).toEqual([
-      { kind: "new-task", label: "+ New task" },
-      {
-        kind: "automation",
-        label: "Review request",
-        key: { file: "general.yaml", automationId: "review-request" },
+  it("starts with the type's folder, needs and defaults, read from its definition", () => {
+    expect(
+      startsWithChips({ folder: "worktree", needs: "branch" }).map(
+        (chip) => chip.label,
+      ),
+    ).toEqual([
+      "Folder: Own worktree",
+      "Needs: a git branch",
+      "Agent: default",
+      "Model: default",
+      "No prompt template",
+    ]);
+    const chips = startsWithChips({
+      folder: "pr-checkout",
+      needs: "pull-request",
+      defaults: {
+        agent: "claude-code",
+        model: "opus",
+        thinking: "high",
+        prompt: "Review it carefully",
       },
+    });
+    expect(chips.map((chip) => [chip.kind, chip.label])).toEqual([
+      ["folder", "Folder: PR checkout"],
+      ["needs", "Needs: a pull request"],
+      ["agent", "Agent: claude-code"],
+      ["model", "Model: opus"],
+      ["thinking", "Thinking: high"],
+      ["prompt", "Prompt template"],
     ]);
-    expect(startsWithChips("development", { ...base, general })).toEqual([
-      { kind: "new-task", label: "+ New task" },
-    ]);
+    expect(chips.at(-1)?.title).toBe("Review it carefully");
+    expect(
+      startsWithChips({ folder: "in-place", needs: "nothing" })[1]?.label,
+    ).toBe("Needs: nothing");
   });
 });
 

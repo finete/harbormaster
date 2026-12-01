@@ -454,7 +454,7 @@ test.describe("perf: UI stays responsive while a pi pane floods output", () => {
     const cardTestId = await card.getAttribute("data-testid");
     if (!cardTestId) throw new Error("card missing data-testid");
     const taskId = cardTestId.replace("card-", "");
-    await dragTo(window, card, window.getByTestId("column-working"));
+    await dragTo(window, card, window.getByTestId("column-in-progress"));
     await expect
       .poll(
         async () =>

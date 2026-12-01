@@ -627,7 +627,7 @@ describe("harbormaster hook cursor (C3-C5)", () => {
   });
 });
 
-describe("harbormaster inbox list / resolve, events, rules, addons", () => {
+describe("harbormaster inbox list / resolve, events, automations, addons", () => {
   async function seedInbox(items: unknown[]): Promise<void> {
     await mkdir(join(stateDir, "inbox"), { recursive: true });
     await writeFile(
@@ -636,7 +636,7 @@ describe("harbormaster inbox list / resolve, events, rules, addons", () => {
     );
   }
 
-  it("lists rule items and approvals by tab and resolves them by button", async () => {
+  it("lists automation items and approvals by tab and resolves them by button", async () => {
     await seedInbox([
       {
         id: "i-review",
@@ -804,54 +804,173 @@ describe("harbormaster inbox list / resolve, events, rules, addons", () => {
     expect(other.out()).toContain("i-gh");
   });
 
-  it("prints the audit log, rules, a dry run and addons", async () => {
+  it("prints the audit log, automations, a dry run and addons", async () => {
     const events = io();
     expect(await main(["events", "--task", "t1"], events)).toBe(0);
     expect(events.out()).toBe("No events recorded.\n");
     const check = io();
-    expect(await main(["rules", "check"], check)).toBe(0);
+    expect(await main(["automations", "check"], check)).toBe(0);
     expect(check.out()).toMatch(/^Replayed 0 events; 0 actions would run\./);
-    const rules = io();
-    expect(await main(["rules", "list", "--json"], rules)).toBe(0);
-    const listing = JSON.parse(rules.out()) as {
-      files: unknown[];
+    expect(check.err()).toBe("");
+    const automations = io();
+    expect(await main(["automations", "list", "--json"], automations)).toBe(0);
+    const listing = JSON.parse(automations.out()) as {
+      types: unknown[];
+      general: unknown;
       enabled: boolean;
       activityWindowDays: number;
     };
-    expect(listing).toHaveProperty("files");
+    expect(listing).toHaveProperty("general");
+    expect(listing.types.length).toBeGreaterThan(0);
     expect(listing.activityWindowDays).toBe(30);
     const off = io();
-    expect(await main(["rules", "off"], off)).toBe(0);
-    expect(off.out()).toBe("Rules are off.\n");
-    expect((await core.commands.listRules()).enabled).toBe(false);
-    await mkdir(join(stateDir, "rules"), { recursive: true });
+    expect(await main(["automations", "off"], off)).toBe(0);
+    expect(off.out()).toBe("Automations are off.\n");
+    expect((await core.commands.listAutomations()).enabled).toBe(false);
+    await mkdir(join(stateDir, "automations"), { recursive: true });
     await writeFile(
-      join(stateDir, "rules", "rules.yaml"),
-      "rules:\n  - id: r1\n    label: Needs changes\n    on: github.pr.*\n    do: [{ action: move, with: { to: working } }]\n",
+      join(stateDir, "automations", "general.yaml"),
+      "automations:\n  - id: r1\n    label: Needs changes\n    on: github.pr.*\n    do: [{ action: move, with: { to: in-progress } }]\n",
     );
     const text = io();
-    expect(await main(["rules", "list"], text)).toBe(0);
-    expect(text.out()).toMatch(/^Rules are off \(loaded but never run\)/);
+    expect(await main(["automations", "list"], text)).toBe(0);
+    expect(text.out()).toMatch(/^Automations are off \(loaded but never run\)/);
+    expect(text.out()).toContain("General  general.yaml");
     expect(text.out()).toContain(
       "  Needs changes  [r1, line 2]  on github.pr.*",
     );
     expect(text.out()).toContain("    never fired");
     const on = io();
-    expect(await main(["rules", "on"], on)).toBe(0);
-    expect((await core.commands.listRules()).enabled).toBe(true);
-    const ruleEvents = io();
+    expect(await main(["automations", "on"], on)).toBe(0);
+    expect((await core.commands.listAutomations()).enabled).toBe(true);
+    const automationEvents = io();
     expect(
       await main(
-        ["events", "--rule", "r1", "--file", "rules.yaml"],
-        ruleEvents,
+        ["events", "--automation", "r1", "--file", "general.yaml"],
+        automationEvents,
       ),
     ).toBe(0);
-    expect(ruleEvents.out()).toBe("No events recorded.\n");
+    expect(automationEvents.out()).toBe("No events recorded.\n");
+    expect(automationEvents.err()).toBe("");
     const addons = io();
     expect(await main(["addons", "list"], addons)).toBe(0);
     expect(addons.out()).toContain("built-in");
     const usage = io();
     expect(await main(["events", "--bogus", "x"], usage)).toBe(64);
+  });
+});
+
+describe("harbormaster automations: the deprecated rules names", () => {
+  it("maps the verbs onto automations_* ops, keeps `rules` and `events --rule` as aliases, and says so on stderr", async () => {
+    const calls: Array<{ name: string; args: unknown }> = [];
+    const fakeDir = await mkdtemp(join(tmpdir(), "hm-cli-automations-"));
+    const fakeServer = await startToolSocketServer({
+      socketPath: resolveSocketPath(fakeDir),
+      commands: {
+        listAutomations: async () => {
+          calls.push({ name: "list", args: undefined });
+          return {
+            enabled: true,
+            activityWindowDays: 30,
+            dir: "/d",
+            types: [],
+            general: {
+              file: "general.yaml",
+              path: "/d/general.yaml",
+              scope: { kind: "general" },
+              automations: [],
+              problems: [],
+            },
+            legacy: [],
+          };
+        },
+        setAutomationsEnabled: async (enabled: boolean) => {
+          calls.push({ name: "enable", args: enabled });
+        },
+        automationsCheck: async (input: unknown) => {
+          calls.push({ name: "check", args: input });
+          return { events: 0, plans: [], warnings: [] };
+        },
+        listEvents: async (filter: unknown) => {
+          calls.push({ name: "events", args: filter });
+          return [];
+        },
+      } as never,
+    });
+    const run = (...argv: string[]) => {
+      const out = io({ HARBORMASTER_STATE_DIR: fakeDir });
+      return main(argv, out).then((code) => ({
+        code,
+        out: out.out(),
+        err: out.err(),
+      }));
+    };
+    try {
+      const list = await run("automations", "list");
+      expect(list.code).toBe(0);
+      expect(list.out).toMatch(/^Automations are on; /);
+      expect(list.err).toBe("");
+
+      const legacyList = await run("rules", "list");
+      expect(legacyList.out).toBe(list.out);
+      expect(legacyList.err).toBe("rules is now automations\n");
+
+      expect((await run("automations", "off")).out).toBe(
+        "Automations are off.\n",
+      );
+      const legacyOn = await run("rules", "on");
+      expect(legacyOn.out).toBe("Automations are on.\n");
+      expect(legacyOn.err).toBe("rules is now automations\n");
+      expect(calls.filter((call) => call.name === "enable")).toEqual([
+        { name: "enable", args: false },
+        { name: "enable", args: true },
+      ]);
+
+      await run(
+        "automations",
+        "check",
+        "--task",
+        "t1",
+        "--replay",
+        "2026-01-01",
+      );
+      await run("rules", "check");
+      expect(calls.filter((call) => call.name === "check")).toEqual([
+        { name: "check", args: { taskId: "t1", replayFrom: "2026-01-01" } },
+        { name: "check", args: {} },
+      ]);
+
+      const byAutomation = await run("events", "--automation", "a1");
+      expect(byAutomation.err).toBe("");
+      const byRule = await run(
+        "events",
+        "--rule",
+        "a2",
+        "--file",
+        "general.yaml",
+      );
+      expect(byRule.err).toBe("events --rule is now events --automation\n");
+      expect(calls.filter((call) => call.name === "events")).toEqual([
+        { name: "events", args: { automationId: "a1" } },
+        { name: "events", args: { automationId: "a2", file: "general.yaml" } },
+      ]);
+
+      expect((await run("automations")).code).toBe(64);
+      expect((await run("automations", "wat")).err).toContain(
+        "usage: automations list | automations on | automations off | automations check",
+      );
+    } finally {
+      await fakeServer.close();
+      await rm(fakeDir, { recursive: true, force: true });
+    }
+  });
+
+  it("help names automations, not rules", async () => {
+    const out = io();
+    await main(["--help"], out);
+    expect(out.out()).toContain("automations list [--json]");
+    expect(out.out()).toContain("events [--task <id>] [--automation <id>");
+    expect(out.out()).not.toMatch(/\brules\b/i);
   });
 });
 

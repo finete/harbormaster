@@ -50,6 +50,7 @@ import {
   useBoard,
   useMessagingStates,
   usePresenceMap,
+  useTaskTypes,
   useUnreadTaskIds,
 } from "../core-client";
 import { useMaxNestingDepth } from "../lib/config-values";
@@ -91,7 +92,13 @@ import {
   parentCandidates,
 } from "../lib/task-lineage";
 import { deriveMessagingChips } from "../lib/task-messaging-chips";
-import { archiveTaskMutation, canArchive } from "../lib/task-mutations";
+import {
+  archiveTaskMutation,
+  canArchive,
+  canChangeType,
+  changeTaskTypeMutation,
+} from "../lib/task-mutations";
+import { taskPhase, taskTypeId } from "../lib/task-stage";
 import { deriveProvenanceLabel } from "../lib/task-status-lines";
 import { relativeTime } from "../lib/time-format";
 import { useDragGuards } from "../lib/use-drag-guards";
@@ -452,6 +459,7 @@ export function Sidebar({
   onHide: () => void;
 }): JSX.Element {
   const columns = useBoard();
+  const taskTypes = useTaskTypes();
   const maxNestingDepth = useMaxNestingDepth();
   const inboxTitle =
     inboxCount > 0
@@ -826,6 +834,22 @@ export function Sidebar({
         },
       },
     ];
+    // Change type…: core changes it, or refuses and the task offers
+    // "Continue as <type>" (see changeTaskTypeMutation).
+    if (canChangeType(task) && taskTypes.length > 1) {
+      const current = taskTypeId(task);
+      items.push({
+        key: "change-type",
+        label: "Change type…",
+        onSelect: () => {},
+        submenu: taskTypes.map((type) => ({
+          key: `change-type-${type.id}`,
+          label: type.label,
+          disabled: type.id === current,
+          onSelect: () => void changeTaskTypeMutation(task, type, taskTypes),
+        })),
+      });
+    }
     // Re-parent among the tasks open on the rail: the task moves with its
     // whole subtree, and only where that still fits under the max depth.
     const candidates = parentCandidates(
@@ -910,7 +934,7 @@ export function Sidebar({
       // question first (see archiveTaskMutation).
       items.push({
         key: "archive",
-        label: task.state === "done" ? "Archive" : "Archive…",
+        label: taskPhase(task) === "done" ? "Archive" : "Archive…",
         separatorBefore: true,
         onSelect: () => void archiveTaskMutation(task.id),
       });

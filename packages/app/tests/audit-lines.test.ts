@@ -61,6 +61,38 @@ describe("audit lines", () => {
     ).toBe("Dev → Done");
   });
 
+  it("reads new entries (stage ids) as stage labels, old ones keep their words", () => {
+    const stageMove = {
+      ...move,
+      with: { to: "in-review" },
+      from: { state: "in-progress" as never, stage: "in-progress" },
+    } as AuditActionEntry;
+    expect(auditActionVerb(stageMove)).toBe("In progress → In review");
+    expect(
+      auditActionVerb({
+        ...stageMove,
+        with: { to: "waiting-on-reply" },
+        from: { state: "waiting" as never },
+      }),
+    ).toBe("Waiting → Waiting on reply");
+    // A stage-less new entry (phase ids only).
+    expect(
+      auditActionVerb({
+        ...move,
+        from: undefined as never,
+        with: { to: "in-progress" },
+      }),
+    ).toBe("Moved to In progress");
+    // The old words are untouched.
+    expect(auditActionVerb(move)).toBe("Review → Working");
+    expect(
+      auditActionVerb({
+        ...move,
+        with: { to: "awaiting", kind: "slack" },
+      }),
+    ).toBe("Review → Slack");
+  });
+
   it("names awaiting columns by kind and words other outcomes", () => {
     expect(
       auditActionVerb({

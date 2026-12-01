@@ -142,14 +142,30 @@ async function releaseOutsideColumns(from: {
 const FILLER_COUNT = 16;
 
 /**
+ * A board group by column and repository, whatever its id looks like: in All
+ * tasks the groups sit under stage headings, so their ids carry the stage
+ * (`<stage>::<repository>`), in a type's view just the repository.
+ */
+function groupToggle(column: string, repo = "scratch"): Locator {
+  return window.locator(
+    `[data-testid^="group-toggle-${column}-"][data-testid$="${repo}"]`,
+  );
+}
+function groupBox(column: string, repo = "scratch"): Locator {
+  return window.locator(
+    `[data-testid^="group-${column}-"][data-testid$="${repo}"]`,
+  );
+}
+
+/**
  * Starts a test from the fixture's shape, whatever an earlier test (or its
  * failure) left behind: no drag in flight, full-size window, board view up,
  * every column and group expanded, the fillers in Backlog and "Drag Mover"
- * in `moverIn` (Backlog as created, or Working for the lanes that need a
- * populated Working column). Tasks move through the core command API (the
+ * in `moverIn` (Backlog as created, or In progress for the lanes that need a
+ * populated In progress column). Tasks move through the core command API (the
  * same verbs a drop runs); expanding is a real click on the rail/header.
  */
-async function arrangeBoard(moverIn: "backlog" | "working"): Promise<void> {
+async function arrangeBoard(moverIn: "backlog" | "in-progress"): Promise<void> {
   // A drag a failed test never finished: Escape cancels it (only while one
   // is live: with none, the board would take Escape as "back to workspace").
   if ((await window.getByTestId("drag-overlay-card").count()) > 0) {
@@ -174,14 +190,14 @@ async function arrangeBoard(moverIn: "backlog" | "working"): Promise<void> {
       );
       for (const task of tasks) {
         const want = task.title === moverTitle ? mover : "backlog";
-        let state = task.state;
-        if (state === want) continue;
-        // Awaiting only leaves through Working.
-        if (state === "awaiting") {
-          await core.moveTask(task.id, "working");
-          state = "working";
+        let phase = task.phase;
+        if (phase === want) continue;
+        // Waiting only leaves through In progress.
+        if (phase === "waiting") {
+          await core.moveTask(task.id, "in-progress");
+          phase = "in-progress";
         }
-        if (state !== want) await core.moveTask(task.id, want);
+        if (phase !== want) await core.moveTask(task.id, want);
       }
     },
     { moverTitle: "Drag Mover", moverIn },
@@ -199,10 +215,10 @@ async function arrangeBoard(moverIn: "backlog" | "working"): Promise<void> {
   await expect(window.getByTestId("column-backlog-count")).toHaveText(
     String(backlog),
   );
-  await expect(window.getByTestId("column-working-count")).toHaveText(
-    moverIn === "working" ? "1" : "0",
+  await expect(window.getByTestId("column-in-progress-count")).toHaveText(
+    moverIn === "in-progress" ? "1" : "0",
   );
-  await expect(window.getByTestId("column-awaiting-count")).toHaveText("0");
+  await expect(window.getByTestId("column-waiting-count")).toHaveText("0");
 }
 
 test.beforeAll(async () => {
@@ -226,7 +242,7 @@ test.afterEach(() => {
 
 test("empty columns show a drop hint and column counts match the cards", async () => {
   await arrangeBoard("backlog");
-  await expect(window.getByTestId("column-awaiting-empty")).toBeVisible();
+  await expect(window.getByTestId("column-waiting-empty")).toBeVisible();
   await expect(window.getByTestId("column-done-empty")).toBeVisible();
   await expect(window.getByTestId("column-backlog-empty")).toHaveCount(0);
   await expect(window.getByTestId("column-backlog-count")).toHaveText(
@@ -243,7 +259,7 @@ test("dragging between columns renders a portaled overlay (no in-flow transform,
   const probe = await dragTo(
     window,
     card,
-    window.getByTestId("column-working"),
+    window.getByTestId("column-in-progress"),
   );
   expect(probe.overlayInBody).toBe(true);
   expect(probe.overlayOutsideBoard).toBe(true);
@@ -251,7 +267,7 @@ test("dragging between columns renders a portaled overlay (no in-flow transform,
   expect(probe.sourceTransform).toBe("none");
   expect(probe.horizontallyOverflowingColumns).toEqual([]);
 
-  await expect(window.getByTestId("column-working-cards")).toContainText(
+  await expect(window.getByTestId("column-in-progress-cards")).toContainText(
     "Drag Mover",
   );
   await expect(window.getByTestId("column-backlog-cards")).not.toContainText(
@@ -263,44 +279,45 @@ test("dragging between columns renders a portaled overlay (no in-flow transform,
 });
 
 test("the target column previews where the card lands, and Escape cancels the drag without leaving the board", async () => {
-  await arrangeBoard("working");
+  await arrangeBoard("in-progress");
   const from = await beginDrag(cardLocator("Filler 03"));
-  const working = await window.getByTestId("column-working").boundingBox();
-  if (!working) throw new Error("working column not visible");
+  const working = await window.getByTestId("column-in-progress").boundingBox();
+  if (!working) throw new Error("In progress column not visible");
   await glide(from, {
     x: working.x + working.width / 2,
     y: working.y + working.height / 2,
   });
-  // Scratch task -> lands last in working's existing "scratch" group.
+  // Scratch task -> lands last in In progress's existing "scratch" group
+  // (under its stage heading in All tasks).
   await expect(
-    window
-      .getByTestId("group-working-scratch")
-      .getByTestId("drop-placeholder-working"),
+    groupBox("in-progress").getByTestId("drop-placeholder-in-progress"),
   ).toBeVisible();
   // The source column never previews a drop on itself.
   await expect(window.getByTestId("drop-placeholder-backlog")).toHaveCount(0);
 
   await window.keyboard.press("Escape");
   await expect(window.getByTestId("drag-overlay-card")).toHaveCount(0);
-  await expect(window.getByTestId("drop-placeholder-working")).toHaveCount(0);
+  await expect(window.getByTestId("drop-placeholder-in-progress")).toHaveCount(
+    0,
+  );
   await window.mouse.up();
   // Escape went to dnd-kit's cancel, not the board's "back to workspace".
   await expect(window.getByTestId("board-view")).toBeVisible();
   await expect(window.getByTestId("column-backlog-cards")).toContainText(
     "Filler 03",
   );
-  await expect(window.getByTestId("column-working-cards")).not.toContainText(
-    "Filler 03",
-  );
+  await expect(
+    window.getByTestId("column-in-progress-cards"),
+  ).not.toContainText("Filler 03");
 });
 
 test("group headers stay pinned while their column scrolls", async () => {
-  await arrangeBoard("working");
+  await arrangeBoard("in-progress");
   const scroller = window.getByTestId("column-backlog-cards");
   await scroller.evaluate((el) => {
     el.scrollTop = 240;
   });
-  const header = window.getByTestId("group-toggle-backlog-scratch");
+  const header = groupToggle("backlog");
   const [scrollerBox, headerBox] = await Promise.all([
     scroller.boundingBox(),
     header.boundingBox(),
@@ -313,7 +330,7 @@ test("group headers stay pinned while their column scrolls", async () => {
 });
 
 test("auto-scroll reaches a column's vertical scroller while dragging near its bottom edge", async () => {
-  await arrangeBoard("working");
+  await arrangeBoard("in-progress");
   const scroller = window.getByTestId("column-backlog-cards");
   const overflows = await scroller.evaluate(
     (el) => el.scrollHeight > el.clientHeight,
@@ -341,7 +358,7 @@ test("auto-scroll reaches a column's vertical scroller while dragging near its b
 });
 
 test("auto-scroll reaches the board's horizontal scroller while dragging near its right edge", async () => {
-  await arrangeBoard("working");
+  await arrangeBoard("in-progress");
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.setSize(640, 800);
   });
@@ -377,7 +394,7 @@ test("auto-scroll reaches the board's horizontal scroller while dragging near it
 });
 
 test("the board row scrolls horizontally with a horizontal wheel and with shift+wheel", async () => {
-  await arrangeBoard("working");
+  await arrangeBoard("in-progress");
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.setSize(640, 800);
   });
@@ -418,9 +435,9 @@ test("the board row scrolls horizontally with a horizontal wheel and with shift+
 });
 
 test("collapsing a board group hides its cards, keeps the count, and arrow navigation skips them", async () => {
-  await arrangeBoard("working");
-  const toggle = window.getByTestId("group-toggle-backlog-scratch");
-  const group = window.getByTestId("group-backlog-scratch");
+  await arrangeBoard("in-progress");
+  const toggle = groupToggle("backlog");
+  const group = groupBox("backlog");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(toggle.getByTestId("group-count")).toHaveText(
     String(FILLER_COUNT),
@@ -438,14 +455,14 @@ test("collapsing a board group hides its cards, keeps the count, and arrow navig
     String(FILLER_COUNT),
   );
   await expect(toggle.getByTestId("group-repo-label")).toHaveText("scratch");
-  // The working column's group is independent of backlog's.
-  await expect(window.getByTestId("group-working-scratch")).toHaveAttribute(
+  // The In progress column's group is independent of backlog's.
+  await expect(groupBox("in-progress")).toHaveAttribute(
     "data-collapsed",
     "false",
   );
 
   // Backlog's cards are off screen, so the keyboard grid skips them:
-  // selection lands on (and stays on) the only visible card, in working.
+  // selection lands on (and stays on) the only visible card, in In progress.
   const mover = cardLocator("Drag Mover");
   await window.keyboard.press("ArrowLeft");
   await expect(mover).toHaveAttribute("data-selected", "true");
@@ -459,16 +476,17 @@ test("collapsing a board group hides its cards, keeps the count, and arrow navig
 });
 
 test("the collapsed state survives an app relaunch, and expanding restores the cards", async () => {
-  await arrangeBoard("working");
-  await window.getByTestId("group-toggle-backlog-scratch").click();
-  await expect(
-    window.getByTestId("group-toggle-backlog-scratch"),
-  ).toHaveAttribute("aria-expanded", "false");
+  await arrangeBoard("in-progress");
+  await groupToggle("backlog").click();
+  await expect(groupToggle("backlog")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
   await app.close();
   assertNoMainProcessErrors();
   await launch();
 
-  const toggle = window.getByTestId("group-toggle-backlog-scratch");
+  const toggle = groupToggle("backlog");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(toggle.getByTestId("group-count")).toHaveText(
     String(FILLER_COUNT),
@@ -496,7 +514,7 @@ test("the collapsed state survives an app relaunch, and expanding restores the c
 });
 
 test("collapsing a column renders the slim rail (chevron, rotated title, honest count, hover tooltip) and unmounts its cards", async () => {
-  await arrangeBoard("working");
+  await arrangeBoard("in-progress");
   const collapseButton = window.getByTestId("column-collapse-backlog");
   await expect(collapseButton).toBeVisible();
   await expect(window.getByTestId("column-backlog-count")).toHaveText(
@@ -523,7 +541,7 @@ test("collapsing a column renders the slim rail (chevron, rotated title, honest 
 });
 
 test("the collapsed column state survives an app relaunch, and clicking the rail expands it back", async () => {
-  await arrangeBoard("working");
+  await arrangeBoard("in-progress");
   await window.getByTestId("column-collapse-backlog").click();
   await expect(window.getByTestId("column-rail-backlog")).toBeVisible();
   await app.close();
@@ -543,15 +561,15 @@ test("the collapsed column state survives an app relaunch, and clicking the rail
 });
 
 test("dropping a card onto a collapsed rail peeks it open mid-drag and moves the task, re-collapsing once the drag ends", async () => {
-  await arrangeBoard("working");
-  // Move a throwaway filler into Working first so the rail-drop has a source
-  // card ("Drag Mover" already sits in Working).
+  await arrangeBoard("in-progress");
+  // Move a throwaway filler into In progress first so the rail-drop has a source
+  // card ("Drag Mover" already sits in In progress).
   await dragTo(
     window,
     cardLocator("Filler 02"),
-    window.getByTestId("column-working"),
+    window.getByTestId("column-in-progress"),
   );
-  await expect(window.getByTestId("column-working-cards")).toContainText(
+  await expect(window.getByTestId("column-in-progress-cards")).toContainText(
     "Filler 02",
   );
 
@@ -588,20 +606,20 @@ test("dropping a card onto a collapsed rail peeks it open mid-drag and moves the
     String(FILLER_COUNT),
   );
   await expect(window.getByTestId("column-backlog-cards")).toHaveCount(0);
-  // Working is back to just "Drag Mover".
-  await expect(window.getByTestId("column-working-cards")).not.toContainText(
-    "Filler 02",
-  );
+  // In progress is back to just "Drag Mover".
+  await expect(
+    window.getByTestId("column-in-progress-cards"),
+  ).not.toContainText("Filler 02");
   await expect(cardLocator("Drag Mover")).toBeVisible();
 });
 
 test("arrow navigation skips a collapsed column, crossing straight to the next expanded one", async () => {
-  await arrangeBoard("working");
+  await arrangeBoard("in-progress");
   await window.getByTestId("column-collapse-backlog").click();
   await expect(window.getByTestId("column-rail-backlog")).toBeVisible();
-  // Backlog (collapsed) holds every filler; Working holds only "Drag Mover".
+  // Backlog (collapsed) holds every filler; In progress holds only "Drag Mover".
   // Left/right from it must skip straight over the collapsed column: there
-  // is nothing beyond it in either direction (Awaiting/Done are empty), so
+  // is nothing beyond it in either direction (Waiting/Done are empty), so
   // it stays selected rather than landing on a hidden card.
   const mover = cardLocator("Drag Mover");
   await expect(mover).toBeVisible();
@@ -641,16 +659,16 @@ async function cardAnatomy(card: Locator): Promise<{
 }
 
 test("every card variant shares one top-pinned skeleton (title-only vs subline vs drag overlay)", async () => {
-  await arrangeBoard("working");
-  // Give "Drag Mover" a subline: in Awaiting it shows "waiting <duration>".
+  await arrangeBoard("in-progress");
+  // Give "Drag Mover" a subline: in Waiting it shows "waiting <duration>".
   await dragTo(
     window,
     cardLocator("Drag Mover"),
-    window.getByTestId("column-awaiting"),
+    window.getByTestId("column-waiting"),
   );
-  await expect(window.getByTestId("await-picker")).toBeVisible();
-  await window.getByTestId("await-picker-confirm").click();
-  await expect(window.getByTestId("await-picker")).toHaveCount(0);
+  await expect(window.getByTestId("move-to-picker")).toBeVisible();
+  await window.getByTestId("move-to-picker-confirm").click();
+  await expect(window.getByTestId("move-to-picker")).toHaveCount(0);
   const withSubline = cardLocator("Drag Mover");
   await expect(withSubline.getByTestId("card-waiting-duration")).toBeVisible();
   const titleOnly = cardLocator("Filler 01");

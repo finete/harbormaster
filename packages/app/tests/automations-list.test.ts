@@ -242,12 +242,22 @@ describe("AutomationsList: a type's drill-in", () => {
   const drilled = (props: Partial<AutomationsListProps> = {}): string =>
     render({ legacy: [legacy] }, { drill: "development", ...props });
 
-  it("starts with chips, the stage flow with phase labels and behavior notes, then the type's automations", () => {
+  it("starts with the type's folder, needs and defaults, the stage flow with phase labels and behavior notes, then the type's automations", () => {
     const html = render(
       {
         types: [
           entry("development", "Development", [merged]),
-          entry("review", "Review", []),
+          entry(
+            "review",
+            "Review",
+            [],
+            {},
+            {
+              folder: "pr-checkout",
+              needs: "pull-request",
+              defaults: { agent: "claude-code", prompt: "Be kind" },
+            },
+          ),
         ],
         legacy: [legacy],
       },
@@ -255,12 +265,13 @@ describe("AutomationsList: a type's drill-in", () => {
     );
     expect(html).toContain('data-drill="review"');
     const plain = text(html);
-    // + New task, plus General's automation that creates a review task.
     const starts = html.slice(
       html.indexOf('data-testid="automations-starts-with"'),
       html.indexOf('data-testid="automations-flow"'),
     );
-    expect(text(starts)).toContain("Starts with + New task Review request");
+    expect(text(starts)).toContain(
+      "Starts with Folder: PR checkout Needs: a pull request Agent: claude-code Model: default Prompt template",
+    );
     // Stage flow.
     expect(html).toContain('data-testid="automations-flow-stage-in-review"');
     expect(plain).toContain("Waiting");

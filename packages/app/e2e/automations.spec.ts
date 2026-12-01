@@ -6,7 +6,7 @@
 // the default type, menu = every type then Import…); the sidebar Automations
 // row and Cmd/Ctrl+Shift+R open the page; one tile per type with its stage
 // chips by phase and counts; General and Not loaded; a tile drills into its
-// type (starts with, the stage flow with phase labels, its automations);
+// type (how it starts, the stage flow with phase labels, its automations);
 // clicking an automation opens the sheet with On / If / Do, and a click
 // outside it closes it; the Activity tab lists the seeded action, which
 // expands to its event's data; its automation name returns to the type with
@@ -265,12 +265,11 @@ test("sidebar + shortcut open Automations; tiles, drill-in, sheet, Activity and 
   await dev.click();
   await expect(view).toHaveAttribute("data-drill", "development");
   await expect(window.getByTestId("automations-tiles")).toHaveCount(0);
-  await expect(
-    window
-      .getByTestId("automations-starts-with")
-      .getByTestId("automations-starts-with-chip")
-      .first(),
-  ).toHaveText("+ New task");
+  const starts = window
+    .getByTestId("automations-starts-with")
+    .getByTestId("automations-starts-with-chip");
+  await expect(starts.first()).toHaveText("Folder: Own worktree");
+  await expect(starts.nth(1)).toHaveText("Needs: a git branch");
   const inReview = window.getByTestId("automations-flow-stage-in-review");
   await expect(inReview.getByTestId("automations-flow-phase")).toHaveText(
     "Waiting",
@@ -278,15 +277,15 @@ test("sidebar + shortcut open Automations; tiles, drill-in, sheet, Activity and 
   await expect(inReview.getByTestId("automations-flow-note")).toContainText(
     "opens or reuses the PR",
   );
-  // The Review type starts with the General automation that creates review tasks.
+  // The Review type starts on a PR checkout and needs a pull request.
   await window.getByTestId("automations-back").click();
   await window.getByTestId("automations-tile-review").click();
   await expect(
     window
       .getByTestId("automations-starts-with")
       .getByTestId("automations-starts-with-chip")
-      .filter({ hasText: "Review request" }),
-  ).toHaveCount(1);
+      .first(),
+  ).toHaveText("Folder: PR checkout");
   await window.getByTestId("automations-back").click();
   await dev.click();
 

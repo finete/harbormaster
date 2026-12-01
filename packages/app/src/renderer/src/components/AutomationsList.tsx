@@ -456,7 +456,6 @@ function NotLoaded({
 
 function TypeDetail({
   entry,
-  listing,
   selected,
   now,
   onSelect,
@@ -464,7 +463,7 @@ function TypeDetail({
 }: AutomationsListProps & { entry: AutomationTypeEntry }): JSX.Element {
   const { type, file } = entry;
   const flow = stageFlow(type);
-  const starts = startsWithChips(type.id, listing);
+  const starts = startsWithChips(type);
   return (
     <section
       data-testid={`automations-type-${type.id}`}
@@ -518,32 +517,17 @@ function TypeDetail({
       >
         <h3 className={SECTION_LABEL}>Starts with</h3>
         <div className="mx-3 flex flex-wrap gap-1">
-          {starts.map((chip) =>
-            chip.kind === "automation" && chip.key ? (
-              <button
-                type="button"
-                key={`${chip.key.file}#${chip.key.automationId}`}
-                data-testid="automations-starts-with-chip"
-                data-kind="automation"
-                onClick={() => chip.key && onSelect(chip.key)}
-                className={cn(
-                  CHIP,
-                  "text-foreground transition-colors duration-[120ms] ease-out hover:border-foreground/30",
-                )}
-              >
-                {chip.label}
-              </button>
-            ) : (
-              <span
-                key="new-task"
-                data-testid="automations-starts-with-chip"
-                data-kind="new-task"
-                className={cn(CHIP, "text-foreground")}
-              >
-                {chip.label}
-              </span>
-            ),
-          )}
+          {starts.map((chip) => (
+            <span
+              key={chip.kind}
+              data-testid="automations-starts-with-chip"
+              data-kind={chip.kind}
+              title={chip.title}
+              className={cn(CHIP, "max-w-[24rem] text-foreground")}
+            >
+              {chip.label}
+            </span>
+          ))}
         </div>
       </section>
       <section className="flex flex-col gap-1.5" data-testid="automations-flow">

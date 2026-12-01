@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PresenceStatus } from "../src/contracts/harness.js";
 import type { Task } from "../src/contracts/model.js";
+import type { TaskTypeDefinition } from "../src/contracts/stages.js";
 import {
   buildChildStatusEntry,
   countActiveTasks,
@@ -11,11 +12,39 @@ import {
   formatChildStatusText,
 } from "../src/tools/child-status.js";
 
+const DEVELOPMENT: TaskTypeDefinition = {
+  id: "development",
+  label: "Development",
+  folder: "worktree",
+  needs: "branch",
+  builtIn: true,
+  stages: [
+    { id: "backlog", label: "Backlog", phase: "backlog" },
+    { id: "in-progress", label: "In progress", phase: "in-progress" },
+    {
+      id: "in-review",
+      label: "In review",
+      phase: "waiting",
+      behavior: "review",
+    },
+    {
+      id: "deploying",
+      label: "Deploying",
+      phase: "waiting",
+      behavior: "deploy",
+    },
+    { id: "done", label: "Done", phase: "done" },
+  ],
+};
+
 function baseTask(overrides: Partial<Task> = {}): Task {
   return {
     id: "child-1",
     kind: "task",
     state: "working",
+    phase: "in-progress",
+    type: "development",
+    stage: "in-progress",
     title: "Fix the flaky test",
     initialPrompt: "",
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -111,10 +140,11 @@ describe("deriveChildOutcome", () => {
 });
 
 describe("buildChildStatusEntry / formatChildStatusLine", () => {
-  it("includes the awaiting reason, PR, run state, and outcome", () => {
+  it("includes type, stage (phase), PR, run state, and outcome", () => {
     const task = baseTask({
       state: "awaiting",
-      awaiting: { kind: "review" },
+      phase: "waiting",
+      stage: "in-review",
       pr: { number: 7, state: "open", url: "https://pr/7" },
       launch: { status: "started", requestedAt: "t" },
     });
@@ -131,19 +161,22 @@ describe("buildChildStatusEntry / formatChildStatusLine", () => {
         outcome: { status: "done", note: "opened the PR", at: "t" },
       },
     });
-    const entry = buildChildStatusEntry(task, status);
+    const entry = buildChildStatusEntry(task, status, 0, [DEVELOPMENT]);
     expect(entry).toEqual({
       id: "child-1",
       title: "Fix the flaky test",
-      state: "awaiting",
-      awaiting: { kind: "review", label: "review" },
+      type: "development",
+      typeLabel: "Development",
+      stage: "In review",
+      stageId: "in-review",
+      phase: "waiting",
       pr: { number: 7, state: "open", url: "https://pr/7" },
       runState: "your move",
       outcome: { status: "done", note: "opened the PR" },
     });
     const line = formatChildStatusLine(entry);
     expect(line).toBe(
-      '"Fix the flaky test" (child-1) · Awaiting (awaiting review) · your move · PR #7 open https://pr/7 · outcome: done — opened the PR',
+      '"Fix the flaky test" (child-1) · Development · In review (Waiting) · your move · PR #7 open https://pr/7 · outcome: done — opened the PR',
     );
   });
 
@@ -151,27 +184,86 @@ describe("buildChildStatusEntry / formatChildStatusLine", () => {
     const task = baseTask({
       launch: { status: "queued", requestedAt: "t" },
     });
-    const entry = buildChildStatusEntry(task, presence());
+    const entry = buildChildStatusEntry(task, presence(), 0, [DEVELOPMENT]);
     expect(formatChildStatusLine(entry)).toBe(
-      '"Fix the flaky test" (child-1) · Working · queued',
+      '"Fix the flaky test" (child-1) · Development · In progress · queued',
     );
   });
 });
 
+describe("child placement (type, stage, phase, ending)", () => {
+  it("shows the type's label, the stage label and its phase; a deploy stage names its environment", () => {
+    const task = baseTask({
+      phase: "waiting",
+      stage: "deploying",
+      environment: { id: "staging", label: "staging" },
+    });
+    const entry = buildChildStatusEntry(task, presence(), 0, [DEVELOPMENT]);
+    expect(entry).toMatchObject({
+      type: "development",
+      stage: "Deploying",
+      stageId: "deploying",
+      phase: "waiting",
+      environment: "staging",
+    });
+    expect(formatChildStatusLine(entry)).toContain(
+      "Development · Deploying: staging (Waiting) · ",
+    );
+  });
+
+  it("reports the ending of a Done task and shows only a dropped one in the text", () => {
+    const completed = buildChildStatusEntry(
+      baseTask({ phase: "done", stage: "done", outcome: "completed" }),
+      presence(),
+      0,
+      [DEVELOPMENT],
+    );
+    expect(completed.ending).toBe("completed");
+    expect(formatChildStatusLine(completed)).toContain(
+      " · Development · Done · ",
+    );
+    const dropped = buildChildStatusEntry(
+      baseTask({ phase: "done", stage: "done", outcome: "dropped" }),
+      presence(),
+      0,
+      [DEVELOPMENT],
+    );
+    expect(dropped.ending).toBe("dropped");
+    expect(formatChildStatusLine(dropped)).toContain(
+      " · Development · Done (dropped) · ",
+    );
+  });
+
+  it("never says column or awaiting, and falls back to the stage id when the type no longer loads", () => {
+    const entry = buildChildStatusEntry(
+      baseTask({ type: "mine", stage: "qa", phase: "waiting" }),
+      presence(),
+    );
+    expect(entry).toMatchObject({
+      type: "mine",
+      stage: "qa",
+      phase: "waiting",
+    });
+    const line = formatChildStatusLine(entry);
+    expect(line).toContain(" · mine · qa (Waiting) · ");
+    expect(line).not.toMatch(/column|awaiting/i);
+  });
+});
+
 describe("tasks below a child", () => {
-  it("counts only active (not Done) tasks below, (Backlog and Awaiting included) and shows the count on the line", () => {
+  it("counts only active (not Done) tasks below, (Backlog and Waiting included) and shows the count on the line", () => {
     expect(
       countActiveTasks([
-        { state: "working" },
-        { state: "done" },
-        { state: "awaiting" },
+        { phase: "in-progress" },
+        { phase: "done" },
+        { phase: "waiting" },
       ]),
     ).toBe(2);
     const task = baseTask({ launch: { status: "queued", requestedAt: "t" } });
     const entry = buildChildStatusEntry(task, presence(), 2);
     expect(entry.activeBelow).toBe(2);
     expect(formatChildStatusLine(entry)).toBe(
-      '"Fix the flaky test" (child-1) · Working · queued · 2 tasks below not done yet',
+      '"Fix the flaky test" (child-1) · Development · In progress · queued · 2 tasks below not done yet',
     );
     expect(
       formatChildStatusLine(buildChildStatusEntry(task, presence(), 1)),
@@ -221,7 +313,7 @@ describe("waiting on the user", () => {
       at: "2026-01-01T00:00:10.000Z",
     });
     expect(formatChildStatusLine(entry)).toBe(
-      '"Fix the flaky test" (child-1) · Working · your move · waiting on the user: Which database should I use?',
+      '"Fix the flaky test" (child-1) · Development · In progress · your move · waiting on the user: Which database should I use?',
     );
   });
 

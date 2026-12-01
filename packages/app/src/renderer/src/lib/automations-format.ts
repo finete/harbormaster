@@ -21,6 +21,7 @@ import type {
   TaskFolderSetup,
   TaskPhase,
   TaskTypeDefinition,
+  TaskTypeNeed,
 } from "../../../preload/api";
 import { folderWhere } from "./new-task-draft";
 import { relativeTime } from "./time-format";
@@ -136,37 +137,46 @@ export function stageFlow(
   }));
 }
 
-/**
- * What starts a task of this type: "+ New task" always, plus every
- * automation (in any loaded file) whose `createTask` action names the type.
- * An automation chip carries its key so the page can open it.
- */
+/** What a type's tasks need before they can start (docs/language.md C8). */
+const NEED_LABELS: Readonly<Record<TaskTypeNeed, string>> = {
+  branch: "a git branch",
+  "pull-request": "a pull request",
+  nothing: "nothing",
+};
+
+/** One chip of the drill-in's "Starts with" row. */
 export interface StartsWithChip {
-  kind: "new-task" | "automation";
+  kind: "folder" | "needs" | "agent" | "model" | "thinking" | "prompt";
   label: string;
-  key?: AutomationKey;
+  /** Tooltip: the full text (the prompt template can be long). */
+  title?: string;
 }
 
+/**
+ * How a task of this type starts, read from its definition: where it runs
+ * (`folder`), what it needs (`needs`) and the defaults it gives (`defaults`:
+ * agent, model, thinking level, prompt template). Unset defaults read
+ * "default" (the repository / app choice applies).
+ */
 export function startsWithChips(
-  typeId: string,
-  listing: Pick<AutomationsListing, "types" | "general">,
+  type: Pick<TaskTypeDefinition, "folder" | "needs" | "defaults">,
 ): StartsWithChip[] {
-  const chips: StartsWithChip[] = [{ kind: "new-task", label: "+ New task" }];
-  const files = [...listing.types.map((entry) => entry.file), listing.general];
-  for (const file of files) {
-    for (const automation of file.automations) {
-      const creates = automation.do.some(
-        (spec) => spec.action === "createTask" && spec.with?.type === typeId,
-      );
-      if (creates) {
-        chips.push({
-          kind: "automation",
-          label: automation.label,
-          key: { file: automation.file, automationId: automation.id },
-        });
-      }
-    }
+  const defaults = type.defaults ?? {};
+  const chips: StartsWithChip[] = [
+    { kind: "folder", label: `Folder: ${folderLabel(type.folder)}` },
+    { kind: "needs", label: `Needs: ${NEED_LABELS[type.needs] ?? type.needs}` },
+    { kind: "agent", label: `Agent: ${defaults.agent ?? "default"}` },
+    { kind: "model", label: `Model: ${defaults.model ?? "default"}` },
+  ];
+  if (defaults.thinking) {
+    chips.push({ kind: "thinking", label: `Thinking: ${defaults.thinking}` });
   }
+  const prompt = defaults.prompt?.trim();
+  chips.push(
+    prompt
+      ? { kind: "prompt", label: "Prompt template", title: prompt }
+      : { kind: "prompt", label: "No prompt template" },
+  );
   return chips;
 }
 
