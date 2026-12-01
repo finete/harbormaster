@@ -182,7 +182,9 @@ function task(id: string, patch: Partial<Task>): Task {
   return {
     id,
     kind: "task",
-    state: "done",
+    phase: "done",
+    stage: "done",
+    type: "development",
     title: `Task ${id}`,
     initialPrompt: "",
     createdAt: "2026-11-01T00:00:00.000Z",
@@ -206,7 +208,8 @@ describe("buildTaskUsageRows", () => {
       usage: ready(100),
     }),
     task("parent", {
-      state: "working",
+      phase: "in-progress",
+      stage: "in-progress",
       folderPath: "/Users/me/notes",
       // Computed today by a backfill, but its spend happened on the 4th:
       // the range filter goes by `lastActivityAt`, never `computedAt`.
@@ -247,7 +250,7 @@ describe("buildTaskUsageRows", () => {
     expect(rows[0]).toMatchObject({
       repository: "github.com/acme/b",
       harness: "claude-code",
-      state: "done",
+      phase: "done",
       completedAt: "2026-11-05T10:00:00.000Z",
     });
     expect(rows[1]?.repository).toBe("/Users/me/notes");
@@ -351,17 +354,20 @@ describe("usage backfill rules", () => {
     });
     expect(awaitsUsageBackfill(task("t", {}), undefined)).toBe(true);
     expect(
-      awaitsUsageBackfill(task("t", { state: "backlog" }), undefined),
+      awaitsUsageBackfill(
+        task("t", { phase: "backlog", stage: "backlog" }),
+        undefined,
+      ),
     ).toBe(false);
     expect(
       awaitsUsageBackfill(
-        task("t", { state: "working" }),
+        task("t", { phase: "in-progress", stage: "in-progress" }),
         binding({ sessionId: "s" }),
       ),
     ).toBe(true);
     expect(
       awaitsUsageBackfill(
-        task("t", { state: "working" }),
+        task("t", { phase: "in-progress", stage: "in-progress" }),
         binding({ worktreePath: "/w" }),
       ),
     ).toBe(false);

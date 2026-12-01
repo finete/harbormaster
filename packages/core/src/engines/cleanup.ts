@@ -25,7 +25,7 @@ export function shouldArchive(
   now: Date,
   retentionDays = DEFAULT_ARCHIVE_RETENTION_DAYS,
 ): boolean {
-  if (task.state !== "done" || task.archivedAt || !task.completedAt) {
+  if (task.phase !== "done" || task.archivedAt || !task.completedAt) {
     return false;
   }
   return (
@@ -194,11 +194,11 @@ export function isForcedCleanupDue(cleanup: TaskCleanup, now: Date): boolean {
 
 /** Whether a forced cleanup failed often enough to ask the user (one inbox item per task). */
 export function cleanupNeedsAttention(
-  task: Pick<Task, "state" | "cleanup">,
+  task: Pick<Task, "phase" | "cleanup">,
 ): boolean {
   const cleanup = task.cleanup;
   return (
-    task.state === "done" &&
+    task.phase === "done" &&
     cleanup?.mode === "forced" &&
     !cleanup.completedAt &&
     Boolean(cleanup.lastError) &&

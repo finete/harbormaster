@@ -2,7 +2,7 @@
 // lost-update safety (patch-under-lock + single-flight), bounded
 // parallelism, auto-done stay-put, the stage-less Production deploy wait,
 // per-repo rules overrides and config warnings, the done-cleanup retry
-// sweep, the awaiting(deploy)→working block, done→working bookkeeping, and the
+// sweep, the deploying→in-progress block, done→in-progress bookkeeping, and the
 // no-remote silent skip. Real temp git repos (createCore's real git access)
 // with a fake, gate-able PullRequestAccess: never a real gh/network call.
 
@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
+import { JsonTaskStateAccess } from "../src/access/json-task-state-access.js";
 import type {
   CommitLogEntry,
   PullRequestAccess,
@@ -248,17 +249,17 @@ describe("refresh lost-update safety (#8)", () => {
     const refreshing = f.core.commands.refresh();
     await f.pullRequests.waitForCalls(1);
     // The user parks the task on Slack while refresh waits on gh.
-    await f.core.commands.moveTask(task.id, "awaiting", {
-      awaiting: { kind: "slack", permalink: "https://slack.example/p1" },
+    await f.core.commands.moveTask(task.id, "waiting-on-reply", {
+      inputs: { permalink: "https://slack.example/p1" },
     });
     f.pullRequests.release();
     await refreshing;
 
     const reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("awaiting");
-    expect(reloaded?.awaiting).toEqual({
-      kind: "slack",
-      permalink: "https://slack.example/p1",
+    expect(reloaded).toMatchObject({
+      phase: "waiting",
+      stage: "waiting-on-reply",
+      stageInputs: { permalink: "https://slack.example/p1" },
     });
     // The PR snapshot itself still landed, patched onto the moved task.
     expect(reloaded?.pr).toMatchObject({ number: 7, state: "open" });
@@ -277,7 +278,7 @@ describe("refresh lost-update safety (#8)", () => {
     await refreshing;
 
     const reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("done");
+    expect(reloaded?.phase).toBe("done");
     expect(reloaded?.pr).toBeUndefined();
   });
 
@@ -334,28 +335,30 @@ describe("stage-less Production deploy wait (#3)", () => {
 
     await f.core.commands.refresh();
     let reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.awaiting).toEqual({
-      kind: "deploy",
-      stageId: PRODUCTION_STAGE.id,
-      stageLabel: "Production deploy",
+    expect(reloaded?.stage).toBe("deploying");
+    expect(reloaded?.environment).toEqual({
+      id: PRODUCTION_STAGE.id,
+      label: "Production deploy",
     });
     // #10: no base branch reported → the repository's default branch.
     expect(reloaded?.pr?.mergeCommit?.targetBranch).toBe("main");
-    const awaiting = (await f.core.commands.listBoard()).find(
-      (column) => column.state === "awaiting",
+    const waiting = (await f.core.commands.listBoard()).find(
+      (column) => column.id === "waiting",
     );
-    expect(awaiting?.groups.map((group) => group.primaryLabel)).toEqual([
-      "Production deploy",
+    expect(waiting?.groups.map((group) => group.primaryLabel)).toEqual([
+      "Deploying · Production deploy",
     ]);
 
     await f.core.commands.refresh();
     reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("awaiting");
+    expect(reloaded?.phase).toBe("waiting");
 
     const done = await f.core.commands.toDone(task.id, {
       force: { confirmed: true },
     });
-    expect(done).toMatchObject({ task: { state: "done" } });
+    expect(done).toMatchObject({
+      task: { phase: "done", outcome: "completed" },
+    });
   });
 });
 
@@ -414,7 +417,7 @@ describe("auto-done stays put when cleanup would be refused (#4, #5)", () => {
     const { warnings } = await f.core.commands.refresh();
 
     const reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("awaiting");
+    expect(reloaded?.phase).toBe("waiting");
     expect(warnings).toEqual([
       expect.stringContaining("deployed and ready to land — mark it Done"),
     ]);
@@ -436,7 +439,7 @@ describe("auto-done stays put when cleanup would be refused (#4, #5)", () => {
       protectedPaths: [worktree],
     });
 
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("awaiting");
+    expect((await f.core.commands.getTask(task.id))?.phase).toBe("waiting");
     expect(warnings).toEqual([
       expect.stringContaining("open in a live session"),
     ]);
@@ -453,7 +456,7 @@ describe("auto-done stays put when cleanup would be refused (#4, #5)", () => {
     const { warnings } = await f.core.commands.refresh();
 
     expect(warnings).toEqual([]);
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("done");
+    expect((await f.core.commands.getTask(task.id))?.phase).toBe("done");
     expect(await exists(worktree)).toBe(false);
     expect(await git(["branch", "--list", task.branch!], f.checkout)).toBe("");
   });
@@ -469,7 +472,16 @@ describe("done-cleanup retry sweep (#6)", () => {
     await writeFile(join(worktree, "scratch.txt"), "dirty\n");
     // A Done recorded before the app owned cleanup: in Done, worktree kept,
     // no `cleanup` record (so the old unforced sweep applies).
-    await f.core.commands.moveTask(task.id, "done");
+    await new JsonTaskStateAccess(join(f.stateDir, "tasks.json")).patchTask(
+      task.id,
+      (current) => ({
+        ...current,
+        phase: "done",
+        stage: "done",
+        outcome: "completed",
+        completedAt: current.updatedAt,
+      }),
+    );
     expect((await f.core.commands.getTask(task.id))?.cleanup).toBeUndefined();
 
     const r1 = await f.core.commands.refresh();
@@ -494,19 +506,17 @@ describe("done-cleanup retry sweep (#6)", () => {
 });
 
 describe("board-transition parity (#16, #17)", () => {
-  it("refuses to send a task awaiting deployment back to Working", async () => {
+  it("refuses to send a deploying task back to In progress", async () => {
     const f = await fixture();
     const task = await f.startedTask("Deploying");
-    await f.core.commands.moveTask(task.id, "awaiting", {
-      awaiting: { kind: "deploy", stageId: "prod", stageLabel: "Production" },
-    });
-    await expect(f.core.commands.moveTask(task.id, "working")).rejects.toThrow(
-      /cannot return to Working/,
-    );
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("awaiting");
+    await f.core.commands.moveTask(task.id, "deploying", { enter: false });
+    await expect(
+      f.core.commands.moveTask(task.id, "in-progress"),
+    ).rejects.toThrow(/cannot return to In progress/);
+    expect((await f.core.commands.getTask(task.id))?.phase).toBe("waiting");
   });
 
-  it("clears completedAt and archivedAt when a done task moves back to Working", async () => {
+  it("clears completedAt, archivedAt and the ending when a done task moves back to In progress", async () => {
     const f = await fixture();
     const task = await f.core.commands.createTask({
       title: "Scratch",
@@ -519,8 +529,9 @@ describe("board-transition parity (#16, #17)", () => {
     await f.core.commands.refresh();
     expect((await f.core.commands.getTask(task.id))?.archivedAt).toBeDefined();
 
-    const moved = await f.core.commands.moveTask(task.id, "working");
+    const moved = await f.core.commands.moveTask(task.id, "in-progress");
 
+    expect(moved.outcome).toBeUndefined();
     expect(moved.completedAt).toBeUndefined();
     expect(moved.archivedAt).toBeUndefined();
     // Leaving Done stops the app-owned cleanup too.
@@ -551,7 +562,7 @@ describe("rules config parity (#12, #13, #14)", () => {
       pr({ reviewRequested: true }),
     );
     await f.core.commands.refresh();
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("working");
+    expect((await f.core.commands.getTask(task.id))?.phase).toBe("in-progress");
 
     await writeRules(f, "rules.yaml", "rules: []\n");
     await writeRules(f, repositoryRulesFile(f.repositoryId), REVIEW_RULE);
@@ -562,7 +573,7 @@ describe("rules config parity (#12, #13, #14)", () => {
       pr({ reviewRequested: true, reviewSubmitted: true }),
     );
     await f.core.commands.refresh();
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("awaiting");
+    expect((await f.core.commands.getTask(task.id))?.phase).toBe("waiting");
   });
 
   it("an empty global rules list disables all automatic moves", async () => {
@@ -575,7 +586,7 @@ describe("rules config parity (#12, #13, #14)", () => {
     );
     await f.core.commands.refresh();
     const reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.state).toBe("working");
+    expect(reloaded?.phase).toBe("in-progress");
     expect(reloaded?.pr).toMatchObject({ reviewRequested: true });
   });
 
@@ -588,7 +599,7 @@ describe("rules config parity (#12, #13, #14)", () => {
       pr({ reviewRequested: true }),
     );
     await f.core.commands.refresh();
-    expect((await f.core.commands.getTask(task.id))?.state).toBe("working");
+    expect((await f.core.commands.getTask(task.id))?.phase).toBe("in-progress");
     const rules = await readFile(
       join(f.stateDir, "rules", "rules.yaml"),
       "utf8",
@@ -634,21 +645,22 @@ describe("rules config parity (#12, #13, #14)", () => {
       },
     });
     const task = await f.startedTask("Gated");
-    await f.core.commands.moveTask(task.id, "awaiting", {
-      awaiting: { kind: "deploy", stageId: "pre", stageLabel: "Pre" },
+    await f.core.commands.moveTask(task.id, "deploying", {
+      enter: false,
+      environmentId: "pre",
     });
     f.pullRequests.statusByBranch.set(task.branch!, pr({ state: "MERGED" }));
     await f.core.commands.refresh();
     const { warnings } = await f.core.commands.refresh();
     expect(warnings).toEqual([]);
-    expect((await f.core.commands.getTask(task.id))?.awaiting).toMatchObject({
-      stageId: "pre",
-    });
+    expect((await f.core.commands.getTask(task.id))?.environment).toMatchObject(
+      { id: "pre" },
+    );
   });
 });
 
 describe("no-remote repositories (#9)", () => {
-  it("are skipped silently by refresh and rejected by toAwait(review) with a clear error", async () => {
+  it("are skipped silently by refresh and rejected by moving to In review with a clear error", async () => {
     const f = await fixture();
     const local = join(f.codeRoot, "local-only");
     await git(["init", "-q", "-b", "main", local]);
@@ -668,8 +680,8 @@ describe("no-remote repositories (#9)", () => {
 
     expect(warnings).toEqual([]);
     expect(f.pullRequests.statusCalls).not.toContain(task.branch);
-    await expect(f.core.commands.toAwait(task.id, "review")).rejects.toThrow(
-      /no origin remote/,
-    );
+    await expect(
+      f.core.commands.moveTask(task.id, "in-review"),
+    ).rejects.toThrow(/no origin remote/);
   });
 });

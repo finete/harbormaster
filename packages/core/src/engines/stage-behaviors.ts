@@ -1,45 +1,45 @@
-// Engine: the awaiting-kind registry. The board has exactly three workflow
-// verbs (todev / toawait / todone, plus reopen); *why* a task is awaiting —
-// a review, a Slack reply, a deployment — is data the one `toAwait` verb is
-// parameterized with, not a verb of its own. Each kind is a declarative
-// record (id, label, inputs) plus, optionally, an `onEnter` action that
-// runs before the move (a throw aborts the move and leaves the task as it
-// was). Ported from pi-home's per-kind workflow-manager entry points
-// (`awaitReview` / `awaitSlack` / `awaitProduction`), reshaped so new kinds
-// slot in as data rather than new commands.
+// Engine: the stage-behavior registry (docs/automations.md A4): today's
+// awaiting kinds, re-homed. The board has one move verb (`moveTask(taskId,
+// stageId)`); *what happens* when a task enters a stage - a review (push +
+// open the PR), a Slack reply, a deployment (squash-merge, enter the first
+// environment), the author's response - is data a stage names through its
+// `behavior`, not a verb of its own. Each behavior is a declarative record
+// (id, label, inputs) plus, optionally, an `onEnter` action that runs
+// before the move (a throw aborts the move and leaves the task as it was).
+// Ported from pi-home's per-kind workflow-manager entry points
+// (`awaitReview` / `awaitSlack` / `awaitProduction`).
 //
 // The registry itself is pure; `onEnter` actions reach external systems
 // only through the Resource Access interfaces the Manager hands them
 // (Engine → Access, per /docs/design-decisions.md "Layering").
 
 import type {
-  AwaitingKindField,
-  AwaitingKindOption,
-} from "../contracts/commands.js";
-import type {
   PullRequestAccess,
   PullRequestStatus,
 } from "../contracts/github.js";
+import type { DeploymentStageConfig, Task } from "../contracts/model.js";
 import type {
-  AwaitingKind,
-  AwaitingKindId,
-  DeploymentStageConfig,
-  Task,
-} from "../contracts/model.js";
+  StageBehaviorId,
+  StageDefinition,
+  StageInputField,
+  StageOption,
+  TaskEnvironment,
+  TaskTypeDefinition,
+} from "../contracts/stages.js";
 import type {
   GitWorktreeAccess,
   RepositoryInfo,
 } from "../contracts/workspace.js";
 import { firstStage, PRODUCTION_STAGE } from "./deployment.js";
 
-/** What a kind's pure rules may know about the task's repository. */
-export interface AwaitingKindEnvironment {
-  /** The repository's effective deployment stages, in order (empty = no pipeline). */
-  stages: readonly DeploymentStageConfig[];
+/** What a behavior's pure rules may know about the task's repository. */
+export interface StageBehaviorEnvironment {
+  /** The repository's effective deploy environments, in order (empty = no pipeline). */
+  environments: readonly DeploymentStageConfig[];
 }
 
-/** Everything a kind's `onEnter` action may use. */
-export interface AwaitingKindEnterContext extends AwaitingKindEnvironment {
+/** Everything a behavior's `onEnter` action may use. */
+export interface StageBehaviorEnterContext extends StageBehaviorEnvironment {
   task: Task;
   /** Trimmed, non-blank input values keyed by field id. */
   inputs: Readonly<Record<string, string>>;
@@ -53,34 +53,43 @@ export interface AwaitingKindEnterContext extends AwaitingKindEnvironment {
 }
 
 /** What an `onEnter` action learned, to be stored with the move. */
-export interface AwaitingKindEnterResult {
+export interface StageBehaviorEnterResult {
   /** Fresh pull-request status to store as `task.pr`. */
   pullRequest?: PullRequestStatus;
   /** Merge-target fallback for `pullRequest` (the repository default branch). */
   targetBranch?: string;
 }
 
-export interface AwaitingKindAssessment {
+export interface StageBehaviorAssessment {
   available: boolean;
   reason?: string;
   notice?: string;
 }
 
-export interface AwaitingKindDefinition {
-  id: AwaitingKindId;
+/** What a task carries while it sits in a behavior's stage (replaces the awaiting record). */
+export interface StageRecord {
+  stageInputs?: Record<string, string>;
+  environment?: TaskEnvironment;
+}
+
+export interface StageBehaviorDefinition {
+  id: StageBehaviorId;
   label: string;
   description: string;
-  fields: readonly AwaitingKindField[];
-  /** Pure: whether the kind applies to `task`, and what entering it will do. */
-  assess(task: Task, env: AwaitingKindEnvironment): AwaitingKindAssessment;
-  /** Pure: the awaiting record the task carries once entered. */
-  awaitingFor(
+  fields: readonly StageInputField[];
+  /** Pure: whether the behavior applies to `task`, and what entering it will do. */
+  assess(task: Task, env: StageBehaviorEnvironment): StageBehaviorAssessment;
+  /** Pure: the inputs / environment the task carries once entered. */
+  recordFor(
     task: Task,
     inputs: Readonly<Record<string, string>>,
-    env: AwaitingKindEnvironment,
-  ): AwaitingKind;
+    env: StageBehaviorEnvironment,
+    options?: { environmentId?: string },
+  ): StageRecord;
   /** Optional side effect run before the move; a throw leaves the task unmoved. */
-  onEnter?(context: AwaitingKindEnterContext): Promise<AwaitingKindEnterResult>;
+  onEnter?(
+    context: StageBehaviorEnterContext,
+  ): Promise<StageBehaviorEnterResult>;
 }
 
 /** A reviewer task works on someone else's PR: it never pushes, opens or merges one. */
@@ -88,7 +97,7 @@ function isReviewerTask(task: Task): boolean {
   return task.pr?.role === "reviewer";
 }
 
-const reviewKind: AwaitingKindDefinition = {
+const reviewBehavior: StageBehaviorDefinition = {
   id: "review",
   label: "Review",
   description: "Waiting on a pull-request review",
@@ -98,13 +107,13 @@ const reviewKind: AwaitingKindDefinition = {
       return {
         available: false,
         reason:
-          "it reviews someone else's PR (it never pushes or opens one); await the author's response instead",
+          "it reviews someone else's PR (it never pushes or opens one); wait on its author instead",
       };
     }
-    if (task.awaiting?.kind === "deploy") {
+    if (task.environment !== undefined) {
       return {
         available: false,
-        reason: "its PR is already merged and awaiting deployment",
+        reason: "its PR is already merged and deploying",
       };
     }
     if (task.repositoryId && !task.branch) {
@@ -117,7 +126,7 @@ const reviewKind: AwaitingKindDefinition = {
         }
       : { available: true };
   },
-  awaitingFor: () => ({ kind: "review" }),
+  recordFor: () => ({}),
   // pi-home's `awaitReview`: external preparation first (push, then open or
   // reuse the PR), so a GitHub failure leaves the task untouched. A
   // repository-less task has nothing to push and simply waits.
@@ -125,7 +134,7 @@ const reviewKind: AwaitingKindDefinition = {
     // Guard: a reviewer task never pushes or opens a PR, whoever asks.
     if (isReviewerTask(task)) {
       throw new Error(
-        "A reviewer task never pushes or opens a pull request; await the author's response instead",
+        "A reviewer task never pushes or opens a pull request; wait on its author instead",
       );
     }
     if (!task.repositoryId) return {};
@@ -157,7 +166,7 @@ const reviewKind: AwaitingKindDefinition = {
   },
 };
 
-const slackKind: AwaitingKindDefinition = {
+const slackBehavior: StageBehaviorDefinition = {
   id: "slack",
   label: "Slack response",
   description: "Waiting on a reply in a Slack thread",
@@ -171,18 +180,18 @@ const slackKind: AwaitingKindDefinition = {
   ],
   assess: () => ({ available: true }),
   // No Slack API access: the permalink is stored, never queried.
-  awaitingFor: (_task, inputs) => ({
-    kind: "slack",
-    ...(inputs.permalink ? { permalink: inputs.permalink } : {}),
-  }),
+  recordFor: (_task, inputs) =>
+    inputs.permalink ? { stageInputs: { permalink: inputs.permalink } } : {},
 };
 
-/** The first configured stage, or the stage-less production wait. */
-function entryStage(env: AwaitingKindEnvironment): DeploymentStageConfig {
-  return firstStage(env.stages) ?? PRODUCTION_STAGE;
+/** The first configured environment, or the environment-less production wait. */
+function entryEnvironment(
+  env: StageBehaviorEnvironment,
+): DeploymentStageConfig {
+  return firstStage(env.environments) ?? PRODUCTION_STAGE;
 }
 
-const deployKind: AwaitingKindDefinition = {
+const deployBehavior: StageBehaviorDefinition = {
   id: "deploy",
   label: "Deployment",
   description: "Merged; waiting for the change to roll out",
@@ -200,8 +209,8 @@ const deployKind: AwaitingKindDefinition = {
         reason: "it reviews someone else's PR (it never merges one)",
       };
     }
-    if (task.awaiting?.kind === "deploy") {
-      return { available: false, reason: "it is already awaiting deployment" };
+    if (task.environment !== undefined) {
+      return { available: false, reason: "it is already deploying" };
     }
     if (task.pr?.state === "closed") {
       return {
@@ -209,11 +218,11 @@ const deployKind: AwaitingKindDefinition = {
         reason: `PR #${task.pr.number} is closed without merging`,
       };
     }
-    const stage = entryStage(env);
+    const entry = entryEnvironment(env);
     const where =
-      stage.id === PRODUCTION_STAGE.id
-        ? `(${stage.label})`
-        : `(first stage: ${stage.label})`;
+      entry.id === PRODUCTION_STAGE.id
+        ? `(${entry.label})`
+        : `(first environment: ${entry.label})`;
     if (task.pr?.state === "merged") {
       return {
         available: true,
@@ -227,9 +236,17 @@ const deployKind: AwaitingKindDefinition = {
         : `Squash-merges the task's PR and enters the deployment pipeline ${where}`,
     };
   },
-  awaitingFor: (_task, _inputs, env) => {
-    const stage = entryStage(env);
-    return { kind: "deploy", stageId: stage.id, stageLabel: stage.label };
+  recordFor: (_task, _inputs, env, options) => {
+    const wanted = options?.environmentId;
+    const environment = !wanted
+      ? entryEnvironment(env)
+      : wanted === PRODUCTION_STAGE.id
+        ? PRODUCTION_STAGE
+        : env.environments.find((item) => item.id === wanted);
+    if (!environment) {
+      throw new Error(`Unknown deploy environment: ${options?.environmentId}`);
+    }
+    return { environment: { id: environment.id, label: environment.label } };
   },
   // pi-home's `/towaitprod` (`awaitProduction`): merge a still-open PR
   // (squash), refuse anything not merged afterwards, then wait at the
@@ -279,7 +296,7 @@ const deployKind: AwaitingKindDefinition = {
  * reply (the default `reviewer-author-activity` rule returns the task to
  * Working when they do). No side effect.
  */
-const authorResponseKind: AwaitingKindDefinition = {
+const authorResponseBehavior: StageBehaviorDefinition = {
   id: "author-response",
   label: "Author response",
   description: "Reviewed; waiting on the PR author to push or reply",
@@ -299,50 +316,66 @@ const authorResponseKind: AwaitingKindDefinition = {
     }
     return { available: true };
   },
-  awaitingFor: () => ({ kind: "author-response" }),
+  recordFor: () => ({}),
 };
 
-/** Built-in awaiting kinds, in picker order; the first is the default. */
-export const builtinAwaitingKinds: readonly AwaitingKindDefinition[] =
-  Object.freeze([reviewKind, slackKind, deployKind, authorResponseKind]);
+/** Built-in stage behaviors (A4), keyed by the ids stage definitions name. */
+export const builtinStageBehaviors: readonly StageBehaviorDefinition[] =
+  Object.freeze([
+    reviewBehavior,
+    slackBehavior,
+    deployBehavior,
+    authorResponseBehavior,
+  ]);
 
-/** The kind a picker preselects (the fast path). */
-export const DEFAULT_AWAITING_KIND_ID: AwaitingKindId = "review";
-
-export function findAwaitingKind(
-  id: string,
-  registry: readonly AwaitingKindDefinition[] = builtinAwaitingKinds,
-): AwaitingKindDefinition | undefined {
-  return registry.find((kind) => kind.id === id);
+export function findStageBehavior(
+  id: string | undefined,
+  registry: readonly StageBehaviorDefinition[] = builtinStageBehaviors,
+): StageBehaviorDefinition | undefined {
+  return id === undefined
+    ? undefined
+    : registry.find((behavior) => behavior.id === id);
 }
 
-/** Trim inputs to the kind's declared fields, dropping blanks. */
-export function normalizeAwaitingInputs(
-  kind: AwaitingKindDefinition,
+/** Trim inputs to the behavior's declared fields, dropping blanks. */
+export function normalizeStageInputs(
+  behavior: StageBehaviorDefinition | undefined,
   inputs: Readonly<Record<string, string>> | undefined,
 ): Record<string, string> {
   const normalized: Record<string, string> = {};
-  for (const field of kind.fields) {
+  for (const field of behavior?.fields ?? []) {
     const value = inputs?.[field.id]?.trim();
     if (value) normalized[field.id] = value;
   }
   return normalized;
 }
 
-/** A kind as a picker shows it for `task` (or unresolved, without one). */
-export function describeAwaitingKind(
-  kind: AwaitingKindDefinition,
+/**
+ * A stage as a "Move to…" picker shows it for `task` (docs/automations.md
+ * A4): the stage's own label and phase, its behavior's inputs, availability
+ * and side-effect notice. A plain stage (no behavior) is always available.
+ */
+export function describeStageOption(
+  type: TaskTypeDefinition,
+  stage: StageDefinition,
   task: Task | undefined,
-  env: AwaitingKindEnvironment,
-): AwaitingKindOption {
-  const assessment: AwaitingKindAssessment = task
-    ? kind.assess(task, env)
-    : { available: true };
+  env: StageBehaviorEnvironment,
+  registry: readonly StageBehaviorDefinition[] = builtinStageBehaviors,
+): StageOption {
+  const behavior = findStageBehavior(stage.behavior, registry);
+  const assessment: StageBehaviorAssessment =
+    task && behavior ? behavior.assess(task, env) : { available: true };
   return {
-    id: kind.id,
-    label: kind.label,
-    description: kind.description,
-    fields: kind.fields.map((field) => ({ ...field })),
+    typeId: type.id,
+    stageId: stage.id,
+    label: stage.label,
+    phase: stage.phase,
+    ...(stage.description
+      ? { description: stage.description }
+      : behavior
+        ? { description: behavior.description }
+        : {}),
+    fields: (behavior?.fields ?? []).map((field) => ({ ...field })),
     available: assessment.available,
     ...(assessment.reason ? { unavailableReason: assessment.reason } : {}),
     ...(assessment.notice ? { notice: assessment.notice } : {}),

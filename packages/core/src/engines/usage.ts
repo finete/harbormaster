@@ -204,7 +204,7 @@ export function awaitsUsageBackfill(
   binding: WorkspaceBinding | undefined,
 ): boolean {
   if (task.usage) return false;
-  if (task.state === "done") return true;
+  if (task.phase === "done") return true;
   return Boolean(
     binding?.sessionId || binding?.sessionPath || binding?.previousSessionPath,
   );
@@ -340,7 +340,7 @@ export function buildTaskUsageRows(
         title: task.title,
         repository: taskRepository(task),
         harness: task.harness ?? DEFAULT_HARNESS,
-        state: task.state,
+        phase: task.phase,
         ...(task.completedAt ? { completedAt: task.completedAt } : {}),
         usage: task.usage as TaskUsage,
         ...(subtaskUsage ? { subtaskUsage } : {}),

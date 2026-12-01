@@ -4,7 +4,6 @@
 // `CoreCommands`; frontends never see anything beneath this layer.
 
 import type {
-  AwaitingKindOption,
   CoreCommands,
   CreateTaskInput,
   DeleteTaskOptions,
@@ -14,7 +13,6 @@ import type {
   LaunchSettings,
   LaunchTaskInput,
   ListSlashCommandsInput,
-  MoveTaskOptions,
   OrphanWorktreeReport,
   PresenceReport,
   RecordTaskSessionInput,
@@ -22,7 +20,6 @@ import type {
   RefreshResult,
   ReopenTaskInput,
   RequestReviewResult,
-  ToAwaitOptions,
   ToDoneConfirmation,
   ToDoneOptions,
   ToDoneResult,
@@ -86,7 +83,6 @@ import type {
   TaskSearchResult,
 } from "../contracts/messaging.js";
 import type {
-  AwaitingKindId,
   BoardColumn,
   CustomAgentConfig,
   DeploymentStageConfig,
@@ -97,7 +93,6 @@ import type {
   TaskCleanup,
   TaskLaunch,
   TaskPullRequest,
-  TaskState,
   TaskWorkspace,
   ThinkingLevel,
   WorkspaceBinding,
@@ -111,7 +106,6 @@ import {
   DEFAULT_MESSAGE_DIRECT_ROUTES,
   DEFAULT_MESSAGE_LOOP_CAP,
   DEFAULT_PARENT_REPLY_TIMEOUT_MINUTES,
-  TASK_STATES,
 } from "../contracts/model.js";
 import type {
   CodeRootScan,
@@ -157,6 +151,17 @@ import type {
   SettingsSnapshot,
 } from "../contracts/settings.js";
 import type {
+  BoardView,
+  ChangeTaskTypeOptions,
+  ChangeTaskTypeRefusal,
+  StageDefinition,
+  StageMoveOptions,
+  StageOption,
+  TaskOutcome,
+  TaskTypeDefinition,
+  TaskTypeId,
+} from "../contracts/stages.js";
+import type {
   TaskUsage,
   TaskUsageQuery,
   TaskUsageRow,
@@ -170,13 +175,7 @@ import {
   type WorktreeInfo,
 } from "../contracts/workspace.js";
 import { detectedAgent } from "../engines/agent-version.js";
-import {
-  builtinAwaitingKinds,
-  describeAwaitingKind,
-  findAwaitingKind,
-  normalizeAwaitingInputs,
-} from "../engines/awaiting-kinds.js";
-import { groupColumnTasks } from "../engines/board-grouping.js";
+import { buildBoardColumns } from "../engines/board-grouping.js";
 import { branchToAdopt } from "../engines/branch-adoption.js";
 import {
   classifyWorktreeRemovalError,
@@ -197,6 +196,7 @@ import {
   isConnectivityError,
   isTransientError,
 } from "../engines/connectivity.js";
+import { environmentsOf } from "../engines/deployment.js";
 import { applyInboxPriorityFilter } from "../engines/inbox-priority.js";
 import { buildLaunchKickoffPrompt } from "../engines/launch-kickoff.js";
 import {
@@ -235,9 +235,15 @@ import {
   reviewSupportFor,
 } from "../engines/review-support.js";
 import type { ResolvedMove } from "../engines/rules/evaluation.js";
-import { effectivePipeline } from "../engines/rules/views.js";
 import { shouldWatchSessionFile } from "../engines/session-file-check.js";
 import { builtinSources } from "../engines/sources/index.js";
+import {
+  describeStageOption,
+  findStageBehavior,
+  normalizeStageInputs,
+  type StageBehaviorEnterResult,
+  type StageRecord,
+} from "../engines/stage-behaviors.js";
 import {
   atMaxDepth,
   childLaunchRefusal,
@@ -245,7 +251,7 @@ import {
 } from "../engines/task-nesting.js";
 import {
   assertAllowedTransition,
-  assertMayReturnToWorking,
+  assertMayReturnToInProgress,
 } from "../engines/task-transitions.js";
 import {
   childrenIndex,
@@ -253,6 +259,18 @@ import {
   descendantsOf,
   indexTasks,
 } from "../engines/task-tree.js";
+import {
+  builtinTaskTypes,
+  defaultTypeFor,
+  doneStage,
+  findStage,
+  findTaskType,
+  firstStageOfPhase,
+  initialStage,
+  stageForTypeChange,
+  taskNeedFacts,
+  unmetNeed,
+} from "../engines/task-types.js";
 import { deriveTaskBranch } from "../engines/task-workspace.js";
 import { awaitsUsageBackfill, buildTaskUsageRows } from "../engines/usage.js";
 import { collectWorktreeStatus } from "../engines/worktree-status.js";
@@ -393,12 +411,37 @@ function agentFields(
   };
 }
 
-const COLUMN_TITLES: Record<TaskState, string> = {
-  backlog: "Backlog",
-  working: "Working",
-  awaiting: "Awaiting",
-  done: "Done",
-};
+/**
+ * `task` placed in `stage`: phase and stage set, the stage's own record
+ * (inputs, environment) replaced, a previous ending cleared. The phase
+ * timestamp moves when the phase or stage changes.
+ */
+function placedInStage(
+  task: Task,
+  stage: StageDefinition,
+  now: string,
+  record: {
+    stageInputs?: Record<string, string>;
+    environment?: Task["environment"];
+  },
+): Task {
+  const moved: Task = {
+    ...task,
+    phase: stage.phase,
+    stage: stage.id,
+    updatedAt: now,
+    stateChangedAt:
+      task.phase !== stage.phase || task.stage !== stage.id
+        ? now
+        : task.stateChangedAt,
+  };
+  delete moved.stageInputs;
+  delete moved.environment;
+  delete moved.outcome;
+  if (record.stageInputs) moved.stageInputs = record.stageInputs;
+  if (record.environment) moved.environment = record.environment;
+  return moved;
+}
 
 /**
  * The first user action on an imported task stamps `imported.touchedAt`
@@ -462,6 +505,12 @@ export class CoreManager implements CoreCommands {
   private locationCache:
     | { at: number; entries: Array<{ path: string; repo?: RepositoryInfo }> }
     | undefined;
+
+  /**
+   * The loaded task types (docs/automations.md "Layering"): handed in by
+   * the automations runtime through `setTaskTypes`; the built-ins until then.
+   */
+  private loadedTypes: TaskTypeDefinition[] | undefined;
 
   /** The rules engine's tick/check/list workflow (see manager/rules-runtime.ts). */
   private readonly rules: RulesRuntime | undefined;
@@ -610,16 +659,71 @@ export class CoreManager implements CoreCommands {
       : undefined;
   }
 
-  async listBoard(): Promise<BoardColumn[]> {
+  async listBoard(view?: BoardView): Promise<BoardColumn[]> {
     const tasks = await this.deps.tasks.listTasks();
-    return TASK_STATES.map((state) => {
-      const columnTasks = tasks.filter((task) => task.state === state);
-      return {
-        state,
-        title: COLUMN_TITLES[state],
-        groups: groupColumnTasks(state, columnTasks),
-      };
-    });
+    return buildBoardColumns(tasks, this.taskTypes(), view);
+  }
+
+  /**
+   * Internal (the automations runtime): the task types loaded from
+   * `automations/types/*.yaml`. The built-in ids are always present (a
+   * missing one falls back to its shipped definition, A2); built-ins sort
+   * first, then user types by label. An empty list resets to the built-ins.
+   */
+  setTaskTypes(types: readonly TaskTypeDefinition[]): void {
+    const given = structuredClone([...types]);
+    const builtins = builtinTaskTypes().map(
+      (fallback) => given.find((type) => type.id === fallback.id) ?? fallback,
+    );
+    const users = given
+      .filter((type) => !builtins.some((builtin) => builtin.id === type.id))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    this.loadedTypes = [...builtins, ...users];
+  }
+
+  /** The task types in effect, a fresh copy: loaded ones, else the built-ins. */
+  taskTypes(): TaskTypeDefinition[] {
+    return structuredClone(this.loadedTypes ?? builtinTaskTypes());
+  }
+
+  async listTaskTypes(): Promise<TaskTypeDefinition[]> {
+    return this.taskTypes();
+  }
+
+  /** A type by id; throws for an unknown one. */
+  private requireTaskType(typeId: TaskTypeId): TaskTypeDefinition {
+    const type = findTaskType(this.loadedTypes ?? builtinTaskTypes(), typeId);
+    if (!type) throw new Error(`Unknown task type: ${typeId}`);
+    return type;
+  }
+
+  /** The label of the task's stage in its type (the stage id when the type no longer loads). */
+  private stageLabelOf(task: Pick<Task, "type" | "stage">): string {
+    const type = findTaskType(
+      this.loadedTypes ?? builtinTaskTypes(),
+      task.type,
+    );
+    return findStage(type, task.stage)?.label ?? task.stage;
+  }
+
+  /** The id of the done stage of the task's type ("done" when the type no longer loads). */
+  private doneStageIdOf(task: Pick<Task, "type">): string {
+    const type = findTaskType(
+      this.loadedTypes ?? builtinTaskTypes(),
+      task.type,
+    );
+    return (type && doneStage(type)?.id) ?? "done";
+  }
+
+  /** The stage a reopened (or returned-to-work) task lands in: the first in-progress stage of its type. */
+  private inProgressStageIdOf(task: Pick<Task, "type">): string {
+    const type = findTaskType(
+      this.loadedTypes ?? builtinTaskTypes(),
+      task.type,
+    );
+    return (
+      (type && firstStageOfPhase(type, "in-progress")?.id) ?? "in-progress"
+    );
   }
 
   async getTask(id: string): Promise<Task | undefined> {
@@ -967,7 +1071,7 @@ export class CoreManager implements CoreCommands {
   ): Promise<void> {
     const targets: Array<{ taskId: string; path: string }> = [];
     for (const task of tasks) {
-      if (task.archivedAt || task.state !== "working") continue;
+      if (task.archivedAt || task.phase !== "in-progress") continue;
       const binding = await bindingFor(task.id);
       if (!binding?.worktreePath || binding.scratch) continue;
       targets.push({ taskId: task.id, path: binding.worktreePath });
@@ -1022,9 +1126,15 @@ export class CoreManager implements CoreCommands {
       pr = bound.pr;
     }
 
+    const type = this.typeForNewTask(input.type, {
+      pr,
+      where: where.kind,
+    });
+    const stage = initialStage(type, startNow);
+
     if (repo) {
       // A parked (backlog) task records only what it will need later: the
-      // branch is derived when it is actually started (`startTask`), so a
+      // branch is derived when it is actually started (`startTaskInStage`), so a
       // parked task never reserves a git ref.
       if (startNow) {
         branch ??= deriveTaskBranch(input.title, id, config.branchPrefix ?? "");
@@ -1037,7 +1147,9 @@ export class CoreManager implements CoreCommands {
       // Repository-less work is scratch ("chat") work, same as
       // `launchTask`'s `{ none: true }`.
       kind: input.kind ?? (repo ? "task" : "temp_task"),
-      state: startNow ? "working" : "backlog",
+      phase: stage.phase,
+      type: type.id,
+      stage: stage.id,
       title: input.title,
       initialPrompt: await this.adoptAttachments(
         id,
@@ -1097,6 +1209,40 @@ export class CoreManager implements CoreCommands {
   }
 
   /**
+   * The type of a new task: the requested one (it must exist and the task
+   * must have what it needs, docs/language.md C8), else derived from what the
+   * task binds (reviewer PR → review, in place or scratch → chat, else
+   * development).
+   */
+  private typeForNewTask(
+    requested: TaskTypeId | undefined,
+    facts: {
+      pr: TaskPullRequest | undefined;
+      where: "repository" | "folder" | "none";
+    },
+  ): TaskTypeDefinition {
+    if (requested === undefined) {
+      return this.requireTaskType(
+        defaultTypeFor({
+          ...(facts.pr?.role ? { pullRequestRole: facts.pr.role } : {}),
+          hasPullRequest: facts.pr !== undefined,
+          inPlace: facts.where === "folder",
+          scratch: facts.where === "none",
+        }),
+      );
+    }
+    const type = this.requireTaskType(requested);
+    const refusal = unmetNeed(type.needs, {
+      hasBranch: facts.where === "repository",
+      hasPullRequest: facts.pr !== undefined,
+    });
+    if (refusal) {
+      throw new Error(`A ${type.label} task can't be created here: ${refusal}`);
+    }
+    return type;
+  }
+
+  /**
    * A PR-bound task's branch (the PR head) and PR snapshot; the role
    * defaults from GitHub (`viewerIsAuthor`), else `author`.
    */
@@ -1125,22 +1271,36 @@ export class CoreManager implements CoreCommands {
     };
   }
 
-  async startTask(taskId: string): Promise<Task> {
-    const task = await this.requireTask(taskId);
-    if (task.state !== "backlog") {
+  /**
+   * Start a parked backlog task (leaving the backlog phase, A5): for a
+   * repository-backed task without a worktree binding, create its branch +
+   * worktree + binding now (same derivation and rollback guarantees as
+   * `createTask` starting now), then land it in `stage`. Tasks without a
+   * repository (or already bound) simply move. On any failure the task
+   * stays in the backlog with no orphan worktree.
+   */
+  private async startTaskInStage(
+    task: Task,
+    stage: StageDefinition,
+    touch: boolean,
+  ): Promise<Task> {
+    if (task.phase !== "backlog") {
       throw new Error(
-        `Only a backlog task can be started (task is in "${task.state}")`,
+        `Only a backlog task can be started (task is in "${task.phase}")`,
       );
     }
+    const taskId = task.id;
     const binding = await this.deps.bindings.getBindingForTask(taskId);
-    if (binding?.worktreePath) return this.moveTask(taskId, "working");
+    if (binding?.worktreePath) {
+      return this.landInStage(taskId, stage, {}, touch);
+    }
     if (task.folderPath) {
       const now = this.deps.clock.now().toISOString();
       await this.provisionInPlaceWorkspace(taskId, task.folderPath, now, {
         persist: async () => {},
         undo: async () => {},
       });
-      return this.moveTask(taskId, "working");
+      return this.landInStage(taskId, stage, {}, touch);
     }
     if (!task.repositoryId) {
       // Parked scratch task: give it its scratch directory now, exactly
@@ -1150,7 +1310,7 @@ export class CoreManager implements CoreCommands {
         persist: async () => {},
         undo: async () => {},
       });
-      return this.moveTask(taskId, "working");
+      return this.landInStage(taskId, stage, {}, touch);
     }
 
     const config = await this.deps.config.load();
@@ -1160,15 +1320,11 @@ export class CoreManager implements CoreCommands {
       deriveTaskBranch(task.title, task.id, config.branchPrefix ?? "");
     const now = this.deps.clock.now().toISOString();
     const next: Task = {
-      ...task,
-      state: "working",
+      ...placedInStage(task, stage, now, {}),
       branch,
       targetBranch: task.targetBranch ?? repo.defaultBranch,
-      updatedAt: now,
-      stateChangedAt: now,
       startedAt: task.startedAt ?? now,
     };
-    delete next.awaiting;
     await this.provisionTaskWorkspace(
       repo,
       task.id,
@@ -1248,7 +1404,7 @@ export class CoreManager implements CoreCommands {
   }
 
   /**
-   * Shared by `createTask` (start now) and `startTask`: create the task's
+   * Shared by `createTask` (start now) and `startTaskInStage`: create the task's
    * branch + worktree, persist the task record (`persist`), then attach its
    * binding. Any failure leaves no orphan worktree and undoes the task
    * write (`undo`) when the binding step fails; the triggering error is
@@ -1574,9 +1730,31 @@ export class CoreManager implements CoreCommands {
     taskId: string,
   ): Promise<SessionLaunch | undefined> {
     let task = await this.requireTask(taskId);
-    const binding = await this.deps.bindings.getBindingForTask(taskId);
+    let binding = await this.deps.bindings.getBindingForTask(taskId);
     if (!binding?.worktreePath) return undefined;
     const now = this.deps.clock.now().toISOString();
+
+    // A task made by `continueAsType`: its first session forks the source
+    // task's conversation, once (the pending path is dropped from the task;
+    // the fork branch below consumes it from the binding).
+    if (
+      task.continuedFrom?.sessionPath &&
+      !binding.sessionId &&
+      !binding.sessionPath &&
+      !binding.forkFromSessionPath
+    ) {
+      const pending = task.continuedFrom.sessionPath;
+      await this.deps.tasks.patchTask(taskId, (fresh) =>
+        fresh.continuedFrom?.sessionPath
+          ? {
+              ...fresh,
+              continuedFrom: { taskId: fresh.continuedFrom.taskId },
+              updatedAt: now,
+            }
+          : undefined,
+      );
+      binding = { ...binding, forkFromSessionPath: pending };
+    }
 
     // The first session launch after an import is the user opening the task.
     if (task.imported && !task.imported.touchedAt) {
@@ -1828,24 +2006,28 @@ export class CoreManager implements CoreCommands {
     input?: ReopenTaskInput,
   ): Promise<{ task: Task; warning?: string }> {
     const task = await this.requireTask(taskId);
-    if (task.state !== "done") {
+    if (task.phase !== "done") {
       throw new Error(
-        `Only a done task can be reopened (task is in "${task.state}")`,
+        `Only a done task can be reopened (task is in "${task.phase}")`,
       );
     }
     const now = this.deps.clock.now().toISOString();
     const objective = input?.objective?.trim();
+    const reopenStage = findStage(
+      findTaskType(this.loadedTypes ?? builtinTaskTypes(), task.type),
+      this.inProgressStageIdOf(task),
+    ) ?? {
+      id: "in-progress",
+      label: "In progress",
+      phase: "in-progress" as const,
+    };
     const reopened: Task = {
-      ...task,
-      state: "working",
-      updatedAt: now,
-      stateChangedAt: now,
+      ...placedInStage(task, reopenStage, now, {}),
       startedAt: task.startedAt ?? now,
     };
     delete reopened.completedAt;
     delete reopened.archivedAt;
     delete reopened.cleanup;
-    delete reopened.awaiting;
     if (reopened.imported && !reopened.imported.touchedAt) {
       reopened.imported = { ...reopened.imported, touchedAt: now };
     }
@@ -1863,7 +2045,7 @@ export class CoreManager implements CoreCommands {
       // directory (still on disk: Done only parked the binding). Point the
       // parked binding back there so the reopened cycle resumes its
       // conversation where it ran; a task Done straight from Backlog never
-      // had one, so it gets the workspace `startTask` would have given it.
+      // had one, so it gets the workspace Start would have given it.
       const parked = await this.deps.bindings.getBindingForTask(taskId);
       if (!parked) {
         const noop = { persist: async () => {}, undo: async () => {} };
@@ -2021,50 +2203,122 @@ export class CoreManager implements CoreCommands {
 
   moveTask(
     id: string,
-    state: TaskState,
-    options?: MoveTaskOptions,
+    stageId: string,
+    options?: StageMoveOptions,
   ): Promise<Task> {
-    return this.moveTaskCore(id, state, options, true);
+    return this.moveTaskCore(id, stageId, options, true);
   }
 
-  /** `moveTask`; `touch: false` for a rule's move (a rule never marks an imported task as touched). */
+  /**
+   * `moveTask`; `touch: false` for an automation's move (it never marks an
+   * imported task as touched). The one move verb (docs/language.md N12):
+   * leaving the backlog is Start (workspace setup, A5), a stage with a
+   * behavior runs its on-entry action first (a throw leaves the task
+   * unmoved), a done stage is `toDone`'s.
+   */
   private async moveTaskCore(
     id: string,
-    state: TaskState,
-    options: MoveTaskOptions | undefined,
+    stageId: string,
+    options: StageMoveOptions | undefined,
     touch: boolean,
   ): Promise<Task> {
-    if (state === "awaiting" && !options?.awaiting) {
+    const task = await this.requireTask(id);
+    const type = this.requireTaskType(task.type);
+    const stage = findStage(type, stageId);
+    if (!stage) {
+      throw new Error(`No stage "${stageId}" in type "${type.id}"`);
+    }
+    if (stage.phase === "done") {
       throw new Error(
-        'Moving a task to "awaiting" requires an awaiting reason',
+        `"${stage.label}" ends the task: finish it with Done or Drop (toDone)`,
       );
     }
+    assertAllowedTransition(task.phase, stage.phase);
+    if (task.phase === "backlog" && stage.phase !== "backlog") {
+      return this.startTaskInStage(task, stage, touch);
+    }
+    const behavior = findStageBehavior(stage.behavior);
+    const config = await this.deps.config.load();
+    const env = { environments: this.deploymentEnvironments(task, config) };
+    const inputs = normalizeStageInputs(behavior, options?.inputs);
+    let entered: StageBehaviorEnterResult = {};
+    if (behavior && options?.enter !== false) {
+      const assessment = behavior.assess(task, env);
+      if (!assessment.available) {
+        throw new Error(
+          `Cannot move to ${stage.label}: ${assessment.reason ?? "not available for this task"}`,
+        );
+      }
+      if (behavior.onEnter) {
+        entered = await behavior.onEnter({
+          task,
+          inputs,
+          ...env,
+          resolveWorkspace: async () => {
+            if (!task.repositoryId) {
+              throw new Error(`Task has no repository: ${id}`);
+            }
+            const repo = await this.findRepository(task.repositoryId, config);
+            const binding = await this.deps.bindings.getBindingForTask(id);
+            return {
+              repo,
+              ...(binding?.worktreePath
+                ? { worktreePath: binding.worktreePath }
+                : {}),
+            };
+          },
+          worktrees: this.deps.worktrees,
+          pullRequests: this.deps.pullRequests,
+        });
+      }
+    }
+    const record: StageRecord = behavior
+      ? behavior.recordFor(task, inputs, env, {
+          ...(options?.environmentId
+            ? { environmentId: options.environmentId }
+            : {}),
+        })
+      : {};
+    return this.landInStage(id, stage, record, touch, entered);
+  }
+
+  /**
+   * Write the move onto the task as persisted now, not the snapshot read
+   * before it (a behavior's action takes a while, and a concurrent refresh's
+   * PR patch must never be overwritten): validated under the lock.
+   */
+  private async landInStage(
+    id: string,
+    stage: StageDefinition,
+    record: StageRecord,
+    touch: boolean,
+    entered: StageBehaviorEnterResult = {},
+  ): Promise<Task> {
     const now = this.deps.clock.now().toISOString();
-    // Validated and written against the task as persisted under the lock,
-    // so a concurrent refresh's PR patch is never overwritten.
     const next = await this.deps.tasks.patchTask(id, (task) => {
-      assertAllowedTransition(task.state, state);
-      assertMayReturnToWorking(task.state, task.awaiting, state);
-      const stateChanged = task.state !== state;
-      const moved: Task = {
-        ...task,
-        state,
-        updatedAt: now,
-        stateChangedAt: stateChanged ? now : task.stateChangedAt,
-        ...(state === "done" ? { completedAt: task.completedAt ?? now } : {}),
-        ...((task.state === "backlog" || task.state === "done") &&
-        state === "working"
-          ? { startedAt: task.startedAt ?? now }
-          : {}),
-      };
-      if (state === "awaiting" && options?.awaiting) {
-        moved.awaiting = options.awaiting;
-      } else {
-        delete moved.awaiting;
+      assertAllowedTransition(task.phase, stage.phase);
+      assertMayReturnToInProgress(
+        task.phase,
+        task.environment !== undefined,
+        stage.phase,
+      );
+      const moved = placedInStage(task, stage, now, record);
+      if (entered.pullRequest) {
+        moved.pr = toTaskPullRequest(
+          entered.pullRequest,
+          entered.targetBranch,
+          task.pr?.role,
+        );
+      }
+      if (
+        (task.phase === "backlog" || task.phase === "done") &&
+        stage.phase === "in-progress"
+      ) {
+        moved.startedAt = task.startedAt ?? now;
       }
       // Leaving done reopens the task in place (same as `reopenTask`'s
       // bookkeeping): it is no longer completed, nor archived.
-      if (task.state === "done" && state !== "done") {
+      if (task.phase === "done" && stage.phase !== "done") {
         delete moved.completedAt;
         delete moved.archivedAt;
         // Back in play: the app-owned Done cleanup stops (a pending retry
@@ -2197,107 +2451,212 @@ export class CoreManager implements CoreCommands {
     return { root, orphans, ...(warning ? { warning } : {}) };
   }
 
-  async listAwaitingKinds(taskId?: string): Promise<AwaitingKindOption[]> {
-    const task = taskId ? await this.requireTask(taskId) : undefined;
-    const env = task
-      ? { stages: this.deploymentStages(task, await this.deps.config.load()) }
-      : { stages: [] };
-    return builtinAwaitingKinds.map((kind) =>
-      describeAwaitingKind(kind, task, env),
-    );
-  }
-
-  toAwait(
-    taskId: string,
-    kindId: AwaitingKindId,
-    options?: ToAwaitOptions,
-  ): Promise<Task> {
-    return this.toAwaitCore(taskId, kindId, options, true);
-  }
-
-  /** `toAwait`; `touch: false` for a rule's move. */
-  private async toAwaitCore(
-    taskId: string,
-    kindId: AwaitingKindId,
-    options: ToAwaitOptions | undefined,
-    touch: boolean,
-  ): Promise<Task> {
-    const kind = findAwaitingKind(kindId);
-    if (!kind) throw new Error(`Unknown awaiting kind: ${kindId}`);
+  async listStageOptions(taskId: string): Promise<StageOption[]> {
     const task = await this.requireTask(taskId);
-    assertAllowedTransition(task.state, "awaiting");
+    const type = this.requireTaskType(task.type);
     const config = await this.deps.config.load();
-    const env = { stages: this.deploymentStages(task, config) };
-    const assessment = kind.assess(task, env);
-    if (!assessment.available) {
+    const env = { environments: this.deploymentEnvironments(task, config) };
+    const options = type.stages.map((stage): StageOption => {
+      const option = describeStageOption(type, stage, task, env);
+      if (!option.available) return option;
+      if (stage.phase === "done") {
+        return {
+          ...option,
+          available: false,
+          unavailableReason: "finish the task with Done or Drop instead",
+        };
+      }
+      try {
+        assertAllowedTransition(task.phase, stage.phase);
+      } catch {
+        return {
+          ...option,
+          available: false,
+          unavailableReason: `it is in ${task.phase}; move it to In progress first`,
+        };
+      }
+      return option;
+    });
+    // The picker preselects the first available stage after the current one
+    // (a Done task: its first in-progress stage, i.e. Reopen).
+    const currentIndex = type.stages.findIndex((s) => s.id === task.stage);
+    const after =
+      task.phase === "done"
+        ? options.filter((option) => option.phase === "in-progress")
+        : options.slice(currentIndex + 1);
+    const suggestedId = (
+      task.phase === "done"
+        ? after[0]
+        : after.find(
+            (option) => option.available && option.stageId !== task.stage,
+          )
+    )?.stageId;
+    return options.map((option) => ({
+      ...option,
+      ...(option.stageId === suggestedId ? { suggested: true } : {}),
+      ...(option.stageId === task.stage ? { current: true } : {}),
+    }));
+  }
+
+  async changeTaskType(
+    taskId: string,
+    typeId: TaskTypeId,
+    options?: ChangeTaskTypeOptions,
+  ): Promise<Task | ChangeTaskTypeRefusal> {
+    const task = await this.requireTask(taskId);
+    const type = this.requireTaskType(typeId);
+    if (task.type === type.id) return task;
+    // A task that has not started can always change type (C8); a started one
+    // only when it already has what the new type needs (A15).
+    if (task.phase !== "backlog") {
+      const binding = await this.deps.bindings.getBindingForTask(taskId);
+      const missing = unmetNeed(
+        type.needs,
+        taskNeedFacts(task, Boolean(binding?.worktreePath)),
+      );
+      if (missing) {
+        return {
+          refused: true,
+          reason: `${type.label} needs ${missing}; this task has none.`,
+          canContinueAs: true,
+        };
+      }
+    }
+    const stage = stageForTypeChange(type, task.phase, options?.stageId);
+    if (!stage) {
       throw new Error(
-        `Cannot await ${kind.label.toLowerCase()}: ${assessment.reason ?? "not available for this task"}`,
+        options?.stageId
+          ? `No stage "${options.stageId}" in type "${type.id}"`
+          : `Type "${type.id}" has no stage for phase "${task.phase}"`,
       );
     }
-    const inputs = normalizeAwaitingInputs(kind, options?.inputs);
-    const entered = kind.onEnter
-      ? await kind.onEnter({
-          task,
-          inputs,
-          ...env,
-          resolveWorkspace: async () => {
-            if (!task.repositoryId) {
-              throw new Error(`Task has no repository: ${taskId}`);
-            }
-            const repo = await this.findRepository(task.repositoryId, config);
-            const binding = await this.deps.bindings.getBindingForTask(taskId);
-            return {
-              repo,
-              ...(binding?.worktreePath
-                ? { worktreePath: binding.worktreePath }
-                : {}),
-            };
-          },
-          worktrees: this.deps.worktrees,
-          pullRequests: this.deps.pullRequests,
-        })
-      : {};
-    const awaiting = kind.awaitingFor(task, inputs, env);
     const now = this.deps.clock.now().toISOString();
-    // The action (push, PR creation, merge) takes a while: apply the move
-    // to the task as persisted now, not the snapshot read before it.
     const next = await this.deps.tasks.patchTask(taskId, (fresh) => {
-      assertAllowedTransition(fresh.state, "awaiting");
-      const awaited: Task = {
+      if (fresh.type === type.id) return undefined;
+      const changed: Task = {
         ...fresh,
-        ...(entered.pullRequest
-          ? {
-              pr: toTaskPullRequest(
-                entered.pullRequest,
-                entered.targetBranch,
-                fresh.pr?.role,
-              ),
-            }
-          : {}),
-        state: "awaiting",
-        awaiting,
+        type: type.id,
+        phase: stage.phase,
+        stage: stage.id,
         updatedAt: now,
-        stateChangedAt: fresh.state !== "awaiting" ? now : fresh.stateChangedAt,
+        stateChangedAt: now,
       };
-      return touch ? withTouch(awaited, now) : awaited;
+      // The stage's own record survives only when the stage id does.
+      if (fresh.stage !== stage.id) {
+        delete changed.stageInputs;
+        delete changed.environment;
+      }
+      if (stage.phase !== "done") delete changed.outcome;
+      return withTouch(changed, now);
     });
-    if (!next) throw new Error(`Task not found: ${taskId}`);
+    if (!next) return this.requireTask(taskId);
     await this.publishTaskChange(next);
     return next;
   }
 
-  /** The task's repository's effective deployment stages (empty without a pipeline). */
-  private deploymentStages(
+  async continueAsType(taskId: string, typeId: TaskTypeId): Promise<Task> {
+    const source = await this.requireTask(taskId);
+    const type = this.requireTaskType(typeId);
+    const stage = initialStage(type, false);
+    const config = await this.deps.config.load();
+    const binding = await this.deps.bindings.getBindingForTask(taskId);
+    const now = this.deps.clock.now().toISOString();
+    const id = this.deps.ids.next();
+
+    // The new type's default folder setup, on what the source task owns.
+    let repo: RepositoryInfo | undefined;
+    let folderPath: string | undefined;
+    let pr: TaskPullRequest | undefined;
+    let branch: string | undefined;
+    const sourceRepo = source.repositoryId
+      ? await this.findRepository(source.repositoryId, config)
+      : source.folderPath
+        ? await this.repositoryOfFolder(source.folderPath, config)
+        : undefined;
+    if (type.folder === "worktree") {
+      if (!sourceRepo) {
+        throw new Error(
+          `${type.label} needs a git repository; "${source.title}" has none`,
+        );
+      }
+      repo = sourceRepo;
+    } else if (type.folder === "pr-checkout") {
+      if (!sourceRepo || !source.pr || !source.branch) {
+        throw new Error(
+          `${type.label} needs a pull request; "${source.title}" has none`,
+        );
+      }
+      repo = sourceRepo;
+      branch = source.branch;
+      pr = { ...source.pr, role: "reviewer" };
+    } else if (source.repositoryId) {
+      // In place: the repository's own checkout, no worktree.
+      folderPath = sourceRepo?.root;
+    } else {
+      folderPath = source.folderPath;
+    }
+
+    const forkFrom = binding?.sessionPath;
+    const task: Task = {
+      id,
+      kind: repo ? "task" : "temp_task",
+      phase: stage.phase,
+      type: type.id,
+      stage: stage.id,
+      title: source.title,
+      // The conversation is forked in: nothing to replay as a first prompt.
+      initialPrompt: "",
+      initialPromptDeliveredAt: now,
+      ...(repo ? { repositoryId: repo.id } : {}),
+      ...(folderPath ? { folderPath } : {}),
+      ...(branch ? { branch } : {}),
+      ...(repo ? { targetBranch: repo.defaultBranch } : {}),
+      ...(pr ? { pr } : {}),
+      ...agentFields(
+        {
+          ...(source.model ? { model: source.model } : {}),
+          ...(source.thinking ? { thinking: source.thinking } : {}),
+        },
+        source.harness ?? DEFAULT_HARNESS_ID,
+      ),
+      launchedFromTaskId: source.id,
+      ...(forkFrom
+        ? { continuedFrom: { taskId: source.id, sessionPath: forkFrom } }
+        : {}),
+      createdAt: now,
+      updatedAt: now,
+      stateChangedAt: now,
+    };
+    await this.deps.tasks.createTask(task);
+    await this.publishTaskChange(task);
+    return task;
+  }
+
+  /** The repository a plain folder is a checkout of, if any (never registers the folder). */
+  private async repositoryOfFolder(
+    folderPath: string,
+    config: GlobalConfig,
+  ): Promise<RepositoryInfo | undefined> {
+    const known = (await this.allRepositories(config)).find(
+      (repo) => repo.root === folderPath,
+    );
+    if (known) return known;
+    return this.deps.repositories
+      .resolveRepository(folderPath)
+      .catch(() => undefined);
+  }
+
+  /** The task's repository's effective deploy environments (empty without a pipeline). */
+  private deploymentEnvironments(
     task: Task,
     config: GlobalConfig,
   ): readonly DeploymentStageConfig[] {
-    return (
-      effectivePipeline(
-        task.repositoryId
-          ? config.repositories?.[task.repositoryId]?.deployment
-          : undefined,
-        this.rules?.knownSourceIds() ?? new Set<string>(),
-      )?.stages ?? []
+    // Only ids and labels matter here (a hook naming an unknown source
+    // degrades to a manual gate for automations, not for entering one).
+    return environmentsOf(
+      task.repositoryId
+        ? config.repositories?.[task.repositoryId]?.deployment
+        : undefined,
     );
   }
 
@@ -2310,7 +2669,7 @@ export class CoreManager implements CoreCommands {
     options?: ToDoneOptions,
   ): Promise<ToDoneResult> {
     const task = await this.requireTask(taskId);
-    if (task.state !== "done") return this.completeTask(taskId, options, true);
+    if (task.phase !== "done") return this.completeTask(taskId, options, true);
     if (task.archivedAt) return { task };
     // Nothing else happens to a Done task (no lines), but archiving always
     // asks once, whatever the task's state.
@@ -2319,7 +2678,7 @@ export class CoreManager implements CoreCommands {
     }
     const now = this.deps.clock.now().toISOString();
     const next = await this.deps.tasks.patchTask(taskId, (fresh) => {
-      if (fresh.state !== "done" || fresh.archivedAt) return undefined;
+      if (fresh.phase !== "done" || fresh.archivedAt) return undefined;
       return withTouch({ ...fresh, archivedAt: now, updatedAt: now }, now);
     });
     if (!next) return { task: await this.requireTask(taskId) };
@@ -2338,14 +2697,15 @@ export class CoreManager implements CoreCommands {
     archive: boolean,
   ): Promise<ToDoneResult> {
     const task = await this.requireTask(taskId);
-    assertAllowedTransition(task.state, "done");
+    assertAllowedTransition(task.phase, "done");
+    const outcome = options?.outcome ?? "completed";
     const force = options?.force ?? {};
     const protectedPaths = options?.protectedPaths ?? [];
     // A task with active tasks anywhere below it asks first (they are never
     // touched here; a frontend that stops their agents does so itself): it is about other tasks, so it stays its own question.
     if (!force.leaveChildren) {
       const active = (await this.listDescendants(task.id)).filter(
-        (descendant) => descendant.state !== "done",
+        (descendant) => descendant.phase !== "done",
       );
       if (active.length > 0) {
         return {
@@ -2370,6 +2730,7 @@ export class CoreManager implements CoreCommands {
       task,
       protectedPaths,
       archive,
+      outcome,
     );
     if (!landed) throw new Error(`Task not found: ${taskId}`);
     const usage = await this.usage.update(task.id, {
@@ -2383,7 +2744,7 @@ export class CoreManager implements CoreCommands {
     options?: RefreshOptions,
   ): Promise<Task> {
     const task = await this.requireTask(taskId);
-    if (task.state !== "done" || !task.cleanup) {
+    if (task.phase !== "done" || !task.cleanup) {
       throw new Error(`${task.title} has no pending cleanup`);
     }
     if (task.cleanup.mode !== "forced" || task.cleanup.completedAt) {
@@ -2481,10 +2842,15 @@ export class CoreManager implements CoreCommands {
     if (input.baseBranch === "parent" && input.baseRef) {
       throw new Error('baseBranch "parent" and baseRef are mutually exclusive');
     }
+    // A chat-like type (its default folder is in place) implies `inPlace`.
+    const requestedType =
+      input.type !== undefined ? this.requireTaskType(input.type) : undefined;
+    const inPlace =
+      input.inPlace === true || requestedType?.folder === "in-place";
     if (input.pullRequest !== undefined) {
       // A PR task works on the PR's own head branch: nothing to base it on,
       // and never in place.
-      if (input.inPlace) {
+      if (inPlace) {
         throw new Error("A pull-request task cannot run in place (chat)");
       }
       if (input.baseBranch === "parent" || input.baseRef) {
@@ -2494,17 +2860,18 @@ export class CoreManager implements CoreCommands {
       }
     }
 
-    const where = await this.resolveWhere(
-      input.repository,
-      config,
-      input.inPlace,
-    );
+    const where = await this.resolveWhere(input.repository, config, inPlace);
     const repo = where.kind === "repository" ? where.repo : undefined;
     const hasRepository = where.kind === "repository";
     const bound =
       input.pullRequest !== undefined
         ? await this.resolvePullRequestTask(repo, input.pullRequest, input.role)
         : undefined;
+    const type = this.typeForNewTask(input.type, {
+      pr: bound?.pr,
+      where: where.kind,
+    });
+    const stage = initialStage(type, true);
 
     let baseRef: string | undefined = repo
       ? input.baseRef?.trim() || undefined
@@ -2576,7 +2943,9 @@ export class CoreManager implements CoreCommands {
     const task: Task = {
       id,
       kind: hasRepository ? "task" : "temp_task",
-      state: "working",
+      phase: stage.phase,
+      type: type.id,
+      stage: stage.id,
       title: input.title,
       initialPrompt,
       ...(repo ? { repositoryId: repo.id } : {}),
@@ -2778,8 +3147,8 @@ export class CoreManager implements CoreCommands {
     const candidates = tasks.filter(
       (task) =>
         task.kind === "task" &&
-        task.state !== "backlog" &&
-        task.state !== "done" &&
+        task.phase !== "backlog" &&
+        task.phase !== "done" &&
         Boolean(task.repositoryId) &&
         Boolean(task.branch),
     );
@@ -2931,8 +3300,8 @@ export class CoreManager implements CoreCommands {
       let applied = false;
       const patched = await this.deps.tasks.patchTask(task.id, (fresh) => {
         if (
-          fresh.state === "done" ||
-          fresh.state === "backlog" ||
+          fresh.phase === "done" ||
+          fresh.phase === "backlog" ||
           fresh.branch !== task.branch
         ) {
           return undefined;
@@ -3171,58 +3540,100 @@ export class CoreManager implements CoreCommands {
     };
   }
 
-  /** Execute a rule's winning move; `stayed` when auto-landing was refused. */
+  /**
+   * The stage an automation's resolved move targets, as the manager needs
+   * it. Today this adapts the rules engine's `ResolvedMove` (a legacy
+   * state / awaiting-kind pair) onto the task's type; the automations
+   * engine resolves `StageMoveActionInput.to` itself (docs/automations.md A7).
+   */
+  private ruleMoveTarget(
+    task: Task,
+    move: ResolvedMove,
+  ): {
+    stageId: string;
+    done: boolean;
+    inputs?: Record<string, string>;
+    environmentId?: string;
+    enter: boolean;
+  } {
+    const type = this.requireTaskType(task.type);
+    if (move.state === "done") {
+      return { stageId: this.doneStageIdOf(task), done: true, enter: false };
+    }
+    if (move.state === "working") {
+      return {
+        stageId: this.inProgressStageIdOf(task),
+        done: false,
+        enter: false,
+      };
+    }
+    const kind = move.kind ?? move.awaiting?.kind ?? "review";
+    const stage = type.stages.find(
+      (candidate) =>
+        candidate.phase === "waiting" &&
+        (candidate.behavior === kind || candidate.id === kind),
+    );
+    if (!stage) {
+      throw new Error(`no stage for "${kind}" in type "${type.id}"`);
+    }
+    const environmentId =
+      move.awaiting?.kind === "deploy" ? move.awaiting.stageId : undefined;
+    return {
+      stageId: stage.id,
+      done: false,
+      enter: move.enter,
+      ...(move.inputs ? { inputs: move.inputs } : {}),
+      ...(environmentId ? { environmentId } : {}),
+    };
+  }
+
+  /** Execute an automation's winning move; `stayed` when auto-landing was refused. */
   private async executeRuleMove(
     task: Task,
     move: ResolvedMove,
     protectedPaths: readonly string[],
     warnings: string[],
   ): Promise<ActionResult> {
-    switch (move.state) {
-      case "working":
-        await this.moveTaskCore(task.id, "working", undefined, false);
-        return { outcome: "applied" };
-      case "awaiting":
-        if (move.enter && move.kind) {
-          await this.toAwaitCore(
-            task.id,
-            move.kind,
-            { ...(move.inputs ? { inputs: move.inputs } : {}) },
-            false,
-          );
-        } else {
-          await this.moveTaskCore(
-            task.id,
-            "awaiting",
-            { ...(move.awaiting ? { awaiting: move.awaiting } : {}) },
-            false,
-          );
-        }
-        return { outcome: "applied" };
-      case "done": {
-        const result = await this.executeSafeDone(task, protectedPaths);
-        if (result.stayed) {
-          // pi-home: auto-landing never overrides a cleanup refusal; the
-          // task stays where it is until the user marks it Done.
-          warnings.push(
-            `${task.title}: deployed and ready to land — mark it Done (${result.warning})`,
-          );
-          return {
-            outcome: "stayed",
-            detail: result.warning ?? "",
-            ...(result.reason ? { reason: result.reason } : {}),
-          };
-        }
-        if (result.warning) warnings.push(`${task.title}: ${result.warning}`);
-        return { outcome: "applied" };
-      }
-      default:
-        return {
-          outcome: "skipped",
-          detail: `cannot move to ${move.state}`,
-          reason: "move not supported",
-        };
+    let target: ReturnType<CoreManager["ruleMoveTarget"]>;
+    try {
+      target = this.ruleMoveTarget(task, move);
+    } catch (error) {
+      return {
+        outcome: "skipped",
+        detail: describeError(error),
+        reason: "move not supported",
+      };
     }
+    if (!target.done) {
+      await this.moveTaskCore(
+        task.id,
+        target.stageId,
+        {
+          enter: target.enter,
+          ...(target.inputs ? { inputs: target.inputs } : {}),
+          ...(target.environmentId
+            ? { environmentId: target.environmentId }
+            : {}),
+        },
+        false,
+      );
+      return { outcome: "applied" };
+    }
+    const result = await this.executeSafeDone(task, protectedPaths);
+    if (result.stayed) {
+      // pi-home: auto-landing never overrides a cleanup refusal; the
+      // task stays where it is until the user marks it Done.
+      warnings.push(
+        `${task.title}: deployed and ready to land — mark it Done (${result.warning})`,
+      );
+      return {
+        outcome: "stayed",
+        detail: result.warning ?? "",
+        ...(result.reason ? { reason: result.reason } : {}),
+      };
+    }
+    if (result.warning) warnings.push(`${task.title}: ${result.warning}`);
+    return { outcome: "applied" };
   }
 
   /**
@@ -3237,6 +3648,7 @@ export class CoreManager implements CoreCommands {
   private async executeSafeDone(
     task: Task,
     protectedPaths: readonly string[],
+    outcome: TaskOutcome = "completed",
   ): Promise<{
     task?: Task;
     warning?: string;
@@ -3268,7 +3680,7 @@ export class CoreManager implements CoreCommands {
       .getBindingForTask(task.id)
       .catch(() => undefined);
     try {
-      result = await this.executeSafeDoneSteps(task, protectedPaths);
+      result = await this.executeSafeDoneSteps(task, protectedPaths, outcome);
     } catch (error) {
       failed(logErrorMessage(error));
       throw error;
@@ -3295,6 +3707,7 @@ export class CoreManager implements CoreCommands {
   private async executeSafeDoneSteps(
     task: Task,
     protectedPaths: readonly string[],
+    outcome: TaskOutcome,
   ): Promise<{
     task?: Task;
     warning?: string;
@@ -3368,7 +3781,7 @@ export class CoreManager implements CoreCommands {
         }
       }
     }
-    const next = await this.landInDone(task.id);
+    const next = await this.landInDone(task.id, undefined, false, outcome);
     return { ...(next ? { task: next } : {}), ...(warning ? { warning } : {}) };
   }
 
@@ -3382,20 +3795,24 @@ export class CoreManager implements CoreCommands {
     taskId: string,
     cleanup?: TaskCleanup,
     archive = false,
+    outcome: TaskOutcome = "completed",
   ): Promise<Task | undefined> {
     const now = this.deps.clock.now().toISOString();
     const next = await this.deps.tasks.patchTask(taskId, (fresh) => {
-      assertAllowedTransition(fresh.state, "done");
+      assertAllowedTransition(fresh.phase, "done");
       const landed: Task = {
         ...fresh,
-        state: "done",
+        phase: "done",
+        stage: this.doneStageIdOf(fresh),
+        outcome,
         updatedAt: now,
         stateChangedAt: now,
         completedAt: fresh.completedAt ?? now,
         ...(cleanup ? { cleanup } : {}),
         ...(archive ? { archivedAt: fresh.archivedAt ?? now } : {}),
       };
-      delete landed.awaiting;
+      delete landed.stageInputs;
+      delete landed.environment;
       // A manual Done (it carries a cleanup record) is the user's action; a rule's landing is not.
       return cleanup ? withTouch(landed, now) : landed;
     });
@@ -3479,6 +3896,7 @@ export class CoreManager implements CoreCommands {
     task: Task,
     protectedPaths: readonly string[],
     archive: boolean,
+    outcome: TaskOutcome,
   ): Promise<Task | undefined> {
     const binding = await this.deps.bindings
       .getBindingForTask(task.id)
@@ -3505,6 +3923,7 @@ export class CoreManager implements CoreCommands {
           worktreePath: binding.worktreePath,
         },
         archive,
+        outcome,
       );
     }
     const repoBacked = Boolean(task.repositoryId && task.branch);
@@ -3523,7 +3942,7 @@ export class CoreManager implements CoreCommands {
           }
         : { completedAt: now }),
     };
-    const landed = await this.landInDone(task.id, cleanup, archive);
+    const landed = await this.landInDone(task.id, cleanup, archive, outcome);
     if (!landed || !repoBacked) return landed;
     return (await this.runForcedCleanup(task.id, protectedPaths)) ?? landed;
   }
@@ -3660,7 +4079,7 @@ export class CoreManager implements CoreCommands {
     try {
       const task = await this.deps.tasks.getTask(taskId);
       if (
-        task?.state !== "done" ||
+        task?.phase !== "done" ||
         task.cleanup?.mode !== "forced" ||
         task.cleanup.completedAt
       ) {
@@ -3710,7 +4129,7 @@ export class CoreManager implements CoreCommands {
       const now = this.deps.clock.now();
       const next = await this.deps.tasks.patchTask(taskId, (fresh) => {
         if (
-          fresh.state !== "done" ||
+          fresh.phase !== "done" ||
           fresh.cleanup?.mode !== "forced" ||
           fresh.cleanup.completedAt
         ) {
@@ -3821,14 +4240,14 @@ export class CoreManager implements CoreCommands {
     let bindingsByTask: Map<string, WorkspaceBinding> | undefined;
     const now = this.deps.clock.now();
     for (const task of tasks) {
-      if (task.state === "done" && task.cleanup) {
+      if (task.phase === "done" && task.cleanup) {
         if (isForcedCleanupDue(task.cleanup, now)) {
           await this.runForcedCleanup(task.id, protectedPaths);
         }
         continue;
       }
       if (
-        task.state !== "done" ||
+        task.phase !== "done" ||
         task.kind !== "task" ||
         !task.repositoryId ||
         !task.branch
@@ -3872,7 +4291,7 @@ export class CoreManager implements CoreCommands {
       // Narrow the race with a concurrent reopen (which reuses this very
       // worktree): only clean up a task that is still done right now.
       const fresh = await this.deps.tasks.getTask(task.id);
-      if (fresh?.state !== "done") continue;
+      if (fresh?.phase !== "done") continue;
       let failure: string | undefined;
       try {
         await this.deps.worktrees.removeWorktree(
@@ -3993,10 +4412,16 @@ export class CoreManager implements CoreCommands {
         }
       : { sessionId: session.sessionId, sessionPath: session.sessionPath };
     const branch = repo ? candidate.branch : undefined;
+    // docs/language.md C10: a linked worktree is Development (External); a
+    // main checkout or plain folder is a Chat.
+    const type = this.requireTaskType(repo ? "development" : "chat");
+    const stage = initialStage(type, true);
     const task: Task = {
       id,
       kind: repo ? "task" : "temp_task",
-      state: "working",
+      phase: stage.phase,
+      type: type.id,
+      stage: stage.id,
       title: spec.title,
       initialPrompt: "",
       initialPromptDeliveredAt: now,
@@ -4105,7 +4530,7 @@ export class CoreManager implements CoreCommands {
         `${task.title} is not an imported worktree Harbormaster can remove`,
       );
     }
-    if (task.state !== "done") {
+    if (task.phase !== "done") {
       throw new Error(`Mark ${task.title} Done before removing its worktree`);
     }
     const path = binding.worktreePath;
@@ -4177,7 +4602,10 @@ export class CoreManager implements CoreCommands {
         return {
           id: task.id,
           title: task.title,
-          state: task.state,
+          phase: task.phase,
+          stage: task.stage,
+          stageLabel: this.stageLabelOf(task),
+          type: task.type,
           ...(task.repositoryId ? { repositoryId: task.repositoryId } : {}),
           ...(task.branch ? { branch: task.branch } : {}),
           ...(task.pr ? { prNumber: task.pr.number } : {}),
@@ -4917,7 +5345,7 @@ export class CoreManager implements CoreCommands {
     const { messages } = this.requireMessaging();
     if (decided.sender.kind !== "task") return;
     const sender = await this.deps.tasks.getTask(decided.sender.taskId);
-    if (!sender || sender.state === "done" || sender.state === "backlog")
+    if (!sender || sender.phase === "done" || sender.phase === "backlog")
       return;
     if (!(await this.harnessFor(sender)).messaging.receive) return;
     const outcome =
@@ -4967,7 +5395,7 @@ export class CoreManager implements CoreCommands {
 
   private async publishTaskChange(task: Task): Promise<void> {
     // Every route into Done (moveTask, toDone, rules) lands here.
-    if (task.state === "done") await this.endPairGrants(task.id);
+    if (task.phase === "done") await this.endPairGrants(task.id);
     this.deps.events.emit("task-changed", { task });
     await this.publishBoard();
   }
@@ -5115,7 +5543,7 @@ export class CoreManager implements CoreCommands {
     // Only while the task still sits where landing failed (not Done yet).
     return stayed.filter((entry) => {
       const task = tasks.get(entry.taskId);
-      return !!task && task.state !== "done";
+      return !!task && task.phase !== "done";
     });
   }
 
@@ -5159,9 +5587,12 @@ export class CoreManager implements CoreCommands {
       input.role === "reviewer" || input.role === "author"
         ? input.role
         : undefined;
+    // `type` (docs/automations.md A9: "Create review task" with `type: review`).
+    const type = (input as { type?: unknown }).type;
     return this.createTask({
       title: input.title.trim(),
       initialPrompt: typeof input.prompt === "string" ? input.prompt : "",
+      ...(typeof type === "string" && type ? { type } : {}),
       ...(repositoryId ? { repositoryId } : {}),
       ...(pullRequest !== undefined ? { pullRequest } : {}),
       ...(role ? { role } : {}),
@@ -5738,8 +6169,8 @@ function probeError(outcome: ProbeOutcome, notFound: string): string {
 function sameObservation(current: Task, snapshot: Task): boolean {
   return (
     current.kind === "task" &&
-    current.state !== "backlog" &&
-    current.state !== "done" &&
+    current.phase !== "backlog" &&
+    current.phase !== "done" &&
     current.repositoryId === snapshot.repositoryId &&
     current.branch === snapshot.branch
   );
@@ -5828,10 +6259,10 @@ function isProtectedPath(
 
 /** Why a task can't receive messages (Done/Backlog), or `undefined` when it can. */
 function undeliverableReason(task: Task): string | undefined {
-  if (task.state === "done") {
+  if (task.phase === "done") {
     return `Task ${task.id} is Done; messages can't be delivered.`;
   }
-  if (task.state === "backlog") {
+  if (task.phase === "backlog") {
     return `Task ${task.id} is in Backlog and has no session yet; messages can't be delivered.`;
   }
   return undefined;

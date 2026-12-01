@@ -192,7 +192,7 @@ describe("report_status tells the parent", () => {
 
   it("a Done parent is not notified, and the report still succeeds", async () => {
     const { p, k } = await parentAndChild();
-    await c().moveTask(p, "done");
+    await c().toDone(p, { force: { confirmed: true, leaveChildren: true } });
     const result = await c().reportTaskOutcome(k, {
       status: "done",
       note: "finished",

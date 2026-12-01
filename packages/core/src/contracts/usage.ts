@@ -4,7 +4,7 @@
 // `SessionUsage`; core sums a task's sessions into the persisted
 // `TaskUsage` (engines/usage.ts) and frontends only read task state.
 
-import type { TaskState } from "./model.js";
+import type { TaskPhase } from "./stages.js";
 
 export interface TokenBuckets {
   input: number;
@@ -107,7 +107,7 @@ export interface TaskUsageRow {
   /** `Task.repositoryId`, else the folder path, else `""` (a scratch task). */
   repository: string;
   harness: string;
-  state: TaskState;
+  phase: TaskPhase;
   completedAt?: string;
   usage: TaskUsage;
   /** Present on a parent whose children (`parentTaskId`) have ready usage. */

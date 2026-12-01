@@ -71,7 +71,9 @@ const stamp = "2026-01-01T00:00:00.000Z";
 const doneTask = (i: number): Task => ({
   id: `task-${i}`,
   kind: "task",
-  state: "done",
+  phase: "done",
+  stage: "done",
+  type: "development",
   title: `Done ${i}`,
   initialPrompt: "",
   repositoryId: REPO.id,

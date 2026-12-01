@@ -588,21 +588,21 @@ describe("selectRemoteProbes", () => {
   const repos = ["a", "b", "c", "d", "e", "f", "g"].map((id) => ({ id }));
   const task = (
     repositoryId: string | undefined,
-    state: string,
+    phase: string,
     updatedAt: string,
-  ) => ({ repositoryId, state, updatedAt });
+  ) => ({ repositoryId, phase, updatedAt });
 
   it("active-task repositories, newest task first, capped at 5", () => {
     const scope = selectRemoteProbes(repos, [
-      task("a", "working", "2026-01-01T00:00:01Z"),
-      task("b", "awaiting", "2026-01-01T00:00:07Z"),
-      task("c", "working", "2026-01-01T00:00:03Z"),
-      task("b", "working", "2026-01-01T00:00:02Z"),
-      task("d", "working", "2026-01-01T00:00:04Z"),
-      task("e", "awaiting", "2026-01-01T00:00:05Z"),
-      task("f", "working", "2026-01-01T00:00:06Z"),
+      task("a", "in-progress", "2026-01-01T00:00:01Z"),
+      task("b", "waiting", "2026-01-01T00:00:07Z"),
+      task("c", "in-progress", "2026-01-01T00:00:03Z"),
+      task("b", "in-progress", "2026-01-01T00:00:02Z"),
+      task("d", "in-progress", "2026-01-01T00:00:04Z"),
+      task("e", "waiting", "2026-01-01T00:00:05Z"),
+      task("f", "in-progress", "2026-01-01T00:00:06Z"),
       task("g", "done", "2026-01-01T00:00:09Z"),
-      task("zz", "working", "2026-01-01T00:00:09Z"),
+      task("zz", "in-progress", "2026-01-01T00:00:09Z"),
     ]);
     expect(scope.probe.map((repo) => repo.id)).toEqual([
       "b",
@@ -955,10 +955,10 @@ describe("doctor runtime: repos.remote scope and network probes", () => {
     remoteUrl: `https://${host}/acme/${name}.git`,
     checkouts: [],
   });
-  const task = (repositoryId: string, state: string, updatedAt: string) => ({
+  const task = (repositoryId: string, phase: string, updatedAt: string) => ({
     id: `t-${repositoryId}-${updatedAt}`,
     repositoryId,
-    state,
+    phase,
     updatedAt,
   });
 
@@ -1020,7 +1020,7 @@ describe("doctor runtime: repos.remote scope and network probes", () => {
     const report = await runtime({
       repositories: [repo("alpha"), repo("beta"), repo("gamma")],
       tasks: [
-        task("github.com/acme/beta", "working", "2026-01-01T00:00:02Z"),
+        task("github.com/acme/beta", "in-progress", "2026-01-01T00:00:02Z"),
         task("github.com/acme/gamma", "done", "2026-01-01T00:00:09Z"),
       ],
       probes: {
@@ -1099,8 +1099,8 @@ describe("doctor runtime: repos.remote scope and network probes", () => {
     const report = await runtime({
       repositories: [repo("alpha"), repo("own", "git.example.com")],
       tasks: [
-        task("github.com/acme/alpha", "working", "2026-01-01T00:00:01Z"),
-        task("git.example.com/acme/own", "awaiting", "2026-01-01T00:00:02Z"),
+        task("github.com/acme/alpha", "in-progress", "2026-01-01T00:00:01Z"),
+        task("git.example.com/acme/own", "waiting", "2026-01-01T00:00:02Z"),
       ],
       probes: {
         githubAuthStatus: async () => timedOut,
@@ -1129,8 +1129,8 @@ describe("doctor runtime: repos.remote scope and network probes", () => {
     const report = await runtime({
       repositories: [repo("slow"), repo("gone")],
       tasks: [
-        task("github.com/acme/slow", "working", "2026-01-01T00:00:01Z"),
-        task("github.com/acme/gone", "working", "2026-01-01T00:00:02Z"),
+        task("github.com/acme/slow", "in-progress", "2026-01-01T00:00:01Z"),
+        task("github.com/acme/gone", "in-progress", "2026-01-01T00:00:02Z"),
       ],
       probes: {
         remoteReachable: async (root) =>

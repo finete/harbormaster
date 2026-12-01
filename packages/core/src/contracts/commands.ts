@@ -40,15 +40,12 @@ import type {
   TaskSearchResult,
 } from "./messaging.js";
 import type {
-  AwaitingKind,
-  AwaitingKindId,
   BoardColumn,
   CustomAgentConfig,
   PullRequestRole,
   ReviewSupport,
   Task,
   TaskKind,
-  TaskState,
   TaskWorkspace,
   ThinkingLevel,
   WorktreeStatus,
@@ -70,6 +67,7 @@ import type {
   RulesListing,
 } from "./rules.js";
 import type { SettingsPatch, SettingsSnapshot } from "./settings.js";
+import type { BoardView, StageCommandsContract } from "./stages.js";
 import type { TaskUsage, TaskUsageQuery, TaskUsageRow } from "./usage.js";
 import type { RepositoryInfo } from "./workspace.js";
 
@@ -315,45 +313,6 @@ export interface RefreshOptions {
   protectedPaths?: string[];
 }
 
-export interface MoveTaskOptions {
-  /** Required when moving to "awaiting"; the reason the task is blocked. */
-  awaiting?: AwaitingKind;
-}
-
-/** One free-text input an awaiting kind accepts (e.g. Slack's permalink). */
-export interface AwaitingKindField {
-  /** Key of this field's value in `ToAwaitOptions.inputs`. */
-  id: string;
-  label: string;
-  placeholder?: string;
-  optional: boolean;
-}
-
-/**
- * One registered awaiting kind as a picker shows it, resolved for a
- * specific task (see `CoreCommands.listAwaitingKinds`): what it is, which
- * inputs it takes, whether it applies to that task, and what entering it
- * will do. Plain data so any frontend can render the same picker.
- */
-export interface AwaitingKindOption {
-  id: AwaitingKindId;
-  label: string;
-  /** One-line explanation of the wait. */
-  description: string;
-  fields: AwaitingKindField[];
-  /** Whether `toAwait(taskId, id)` can currently succeed for the task. */
-  available: boolean;
-  /** Why it is unavailable, when `available` is false. */
-  unavailableReason?: string;
-  /** The side effect entering it will have for this task (e.g. "Squash-merges PR #12 …"), if any. */
-  notice?: string;
-}
-
-export interface ToAwaitOptions {
-  /** Values for the kind's `AwaitingKindField`s, keyed by field id; blank values are ignored. */
-  inputs?: Record<string, string>;
-}
-
 export interface DeleteTaskOptions {
   /**
    * Leave the task's worktree (and branch) on disk. By default delete also
@@ -492,8 +451,15 @@ export interface LaunchSettings {
 }
 
 /** The typed command surface frontends call. No frontend touches state files. */
-export interface CoreCommands {
-  listBoard(): Promise<BoardColumn[]>;
+export interface CoreCommands extends StageCommandsContract {
+  /**
+   * The board for a view (docs/language.md C4, C5; docs/automations.md A14):
+   * `{ kind: "all" }` (default) = the four phase columns with stage groups
+   * (type tag + stage label) then repository; `{ kind: "type", typeId }` =
+   * one column per stage of that type, groups by repository (a deploy stage:
+   * by environment, then repository).
+   */
+  listBoard(view?: BoardView): Promise<BoardColumn[]>;
   getTask(id: string): Promise<Task | undefined>;
   /**
    * Repositories discoverable under the configured `codeRoot` (see
@@ -608,25 +574,6 @@ export interface CoreCommands {
   /** Current effective launch settings (`GlobalConfig.launch`, defaulted), for a frontend to show/enforce the concurrency cap without touching config files. */
   getLaunchSettings(repositoryId?: string): Promise<LaunchSettings>;
   /**
-   * Start a parked backlog task: for a repository-backed task without a
-   * worktree binding, create its branch + worktree + binding now (same
-   * derivation and rollback guarantees as `createTask` starting now), then
-   * move it to `working`. Tasks without a repository (or already bound) simply
-   * move to `working`. Rejects for tasks not in `backlog`; on any failure the
-   * task stays in `backlog` with no orphan worktree.
-   */
-  startTask(taskId: string): Promise<Task>;
-  /**
-   * Move a task to a different board column, validated against allowed
-   * transitions. Moving to "awaiting" requires `options.awaiting`; moving out
-   * of "awaiting" clears the task's stored reason.
-   */
-  moveTask(
-    id: string,
-    state: TaskState,
-    options?: MoveTaskOptions,
-  ): Promise<Task>;
-  /**
    * Hand out the task's `initialPrompt` exactly once, for the first harness
    * session a frontend launches for it: returns the prompt and stamps
    * `initialPromptDeliveredAt`, or `undefined` when the prompt is empty or
@@ -707,31 +654,9 @@ export interface CoreCommands {
   updateTaskState(id: string, patch: UpdateTaskInput): Promise<Task>;
   deleteTask(id: string, options?: DeleteTaskOptions): Promise<void>;
   /**
-   * The registered awaiting kinds in picker order (the default kind,
-   * `review`, first), each resolved against `taskId` when given:
-   * availability and the side-effect notice. Without a task every kind is
-   * reported available with no notice.
-   */
-  listAwaitingKinds(taskId?: string): Promise<AwaitingKindOption[]>;
-  /**
-   * The one "await" verb: move a task to `awaiting` with the given kind,
-   * running that kind's `onEnter` action first (see
-   * `engines/awaiting-kinds.ts`). Built-ins: `review` pushes the branch and
-   * creates or reuses its PR (draft→ready) for a repository-backed task (a
-   * repository-less task simply waits); `slack` stores the optional
-   * `permalink` input; `deploy` squash-merges a still-open PR and enters the
-   * repository's first deployment stage (or the stage-less production wait
-   * when it has no pipeline). A failing action leaves the task unmoved.
-   * Unknown kinds and illegal transitions reject.
-   */
-  toAwait(
-    taskId: string,
-    kindId: AwaitingKindId,
-    options?: ToAwaitOptions,
-  ): Promise<Task>;
-  /**
-   * Move a task to `done`; "Done" is final and the worktree housekeeping
-   * is the app's. A task with any non-done task anywhere below it
+   * Finish a task: move it to the type's done stage with `options.outcome`
+   * (`completed` = Done, `dropped` = Drop; default completed). "Done" is
+   * final and the worktree housekeeping is the app's. A task with any non-done task anywhere below it
    * (`listDescendants`) asks first (`requiresConfirmation:
    * "activeChildren"`, naming them all in `activeTasks`) unless
    * `options.force.leaveChildren` is set; core never touches those tasks

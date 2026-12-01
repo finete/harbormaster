@@ -298,7 +298,7 @@ export class JsonConfigAccess implements ConfigAccess {
       } catch {
         before = undefined;
       }
-      const next = applyPatch(structuredClone(raw), patch);
+      const next = syncDeploymentKeys(applyPatch(structuredClone(raw), patch));
       const config = this.parse(next);
       const text = await writeJsonAtomic(this.path, next);
       this.wrote(text, next, config, before);
@@ -428,6 +428,27 @@ function applyPatch(
   for (const [key, value] of Object.entries(patch.set ?? {})) {
     if (value === null || value === undefined) removeKeyPath(raw, key);
     else setKeyPath(raw, key, value);
+  }
+  return raw;
+}
+
+/**
+ * The transition write of docs/automations.md A13: every repository's
+ * `deployment` carries `environments` (the key) and `stages` (the legacy
+ * name, equal to it) so an older build on another Mac still finds its
+ * pipeline. A file that only has `stages` gains `environments`.
+ */
+function syncDeploymentKeys(
+  raw: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!isRecord(raw.repositories)) return raw;
+  for (const entry of Object.values(raw.repositories)) {
+    if (!isRecord(entry) || !isRecord(entry.deployment)) continue;
+    const deployment = entry.deployment;
+    const environments = deployment.environments ?? deployment.stages;
+    if (environments === undefined) continue;
+    deployment.environments = environments;
+    deployment.stages = structuredClone(environments);
   }
   return raw;
 }
@@ -621,12 +642,16 @@ function normalizeDeployment(
   ) {
     throw new Error(`${at}.releaseBranch must be a non-empty string`);
   }
-  if (!Array.isArray(value.stages) || value.stages.length === 0) {
-    throw new Error(`${at}.stages must be a non-empty array`);
+  // A13: `environments` is the key; `stages` is read as the fallback (the
+  // other Mac may still write it) and kept equal on write.
+  const key = value.environments !== undefined ? "environments" : "stages";
+  const list = value[key];
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new Error(`${at}.${key} must be a non-empty array`);
   }
   const seen = new Set<string>();
-  const stages = value.stages.map((stage, index): DeploymentStageConfig => {
-    const stageAt = `${at}.stages[${index}]`;
+  const environments = list.map((stage, index): DeploymentStageConfig => {
+    const stageAt = `${at}.${key}[${index}]`;
     if (!isRecord(stage)) throw new Error(`${stageAt} must be an object`);
     if (
       typeof stage.id !== "string" ||
@@ -635,7 +660,7 @@ function normalizeDeployment(
       throw new Error(`${stageAt}.id must be an alphanumeric identifier`);
     }
     if (seen.has(stage.id)) {
-      throw new Error(`${at}.stages has a duplicate id "${stage.id}"`);
+      throw new Error(`${at}.${key} has a duplicate id "${stage.id}"`);
     }
     seen.add(stage.id);
     if (
@@ -673,7 +698,9 @@ function normalizeDeployment(
     ...(value.releaseBranch
       ? { releaseBranch: value.releaseBranch.trim() }
       : {}),
-    stages,
+    environments,
+    // The legacy alias: the same array, so a save writes both keys.
+    stages: environments,
   };
 }
 
@@ -715,6 +742,15 @@ function normalizeLaunch(value: unknown): GlobalConfig["launch"] | undefined {
       throw new Error("launch.defaultModel must be a non-empty string");
     }
     launch.defaultModel = value.defaultModel.trim();
+  }
+  if (value.defaultType !== undefined) {
+    if (
+      typeof value.defaultType !== "string" ||
+      !/^[a-z0-9][a-z0-9_-]*$/i.test(value.defaultType.trim())
+    ) {
+      throw new Error("launch.defaultType must be a task type id");
+    }
+    launch.defaultType = value.defaultType.trim();
   }
   if (value.defaultHarness !== undefined) {
     launch.defaultHarness = normalizeHarnessId(

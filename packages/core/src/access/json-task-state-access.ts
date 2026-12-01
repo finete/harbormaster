@@ -9,9 +9,21 @@ import { dirname } from "node:path";
 import type { CoreLogger } from "../contracts/logger.js";
 import type { Task } from "../contracts/model.js";
 import type { TaskStateAccess } from "../contracts/services.js";
+import type { TaskPhase } from "../contracts/stages.js";
+import { TASK_PHASES } from "../contracts/stages.js";
 import { writeJsonAtomic } from "../utilities/atomic-json.js";
 import { withFileLock } from "../utilities/file-lock.js";
 import { JsonFileCache } from "../utilities/json-file-cache.js";
+import {
+  legacyFieldsFor,
+  migrateLegacyTaskFields,
+} from "../utilities/legacy-task-state.js";
+
+export {
+  legacyFieldsFor,
+  legacyTaskType,
+  migrateLegacyTaskFields,
+} from "../utilities/legacy-task-state.js";
 
 interface TaskStateFile {
   version: 1;
@@ -25,8 +37,9 @@ export class JsonTaskStateAccess implements TaskStateAccess {
   readonly lockPath: string;
   /** Parse cache: unchanged files skip read+parse+validate (see utilities/json-file-cache.ts). */
   private readonly cache: JsonFileCache<TaskStateFile>;
-  /** The last migration reported (task ids), so one file content logs once. */
+  /** The last migrations reported (task ids), so one file content logs once. */
   private reportedMigration = "";
+  private reportedLegacyFill = "";
 
   constructor(
     statePath: string,
@@ -40,6 +53,7 @@ export class JsonTaskStateAccess implements TaskStateAccess {
       emptyState,
       (value) => {
         this.reportMigration(migrateRetiredTaskStates(value));
+        this.reportLegacyFill(migrateLegacyTaskFields(value));
         this.validate(value);
       },
     );
@@ -58,6 +72,23 @@ export class JsonTaskStateAccess implements TaskStateAccess {
     this.logger.info(
       "state",
       `migrated ${migrated.length} task(s) dev→working in ${this.statePath}`,
+      { file: this.statePath, count: migrated.length },
+    );
+  }
+
+  /**
+   * `[core:state] migrated N task(s) to phase/stage fields in <file>`, once
+   * per file content (the first write persists the new fields next to the
+   * legacy ones, so the same migration is never re-logged).
+   */
+  private reportLegacyFill(migrated: string[]): void {
+    if (migrated.length === 0 || !this.logger) return;
+    const key = migrated.join("\u0000");
+    if (key === this.reportedLegacyFill) return;
+    this.reportedLegacyFill = key;
+    this.logger.info(
+      "state",
+      `migrated ${migrated.length} task(s) to phase/stage fields in ${this.statePath}`,
       { file: this.statePath, count: migrated.length },
     );
   }
@@ -126,7 +157,7 @@ export class JsonTaskStateAccess implements TaskStateAccess {
       const queued = state.tasks
         .filter(
           (task) =>
-            task.state === "working" && task.launch?.status === "queued",
+            task.phase === "in-progress" && task.launch?.status === "queued",
         )
         .sort((a, b) =>
           (a.launch?.requestedAt ?? "").localeCompare(
@@ -177,7 +208,10 @@ export class JsonTaskStateAccess implements TaskStateAccess {
   private async write(state: TaskStateFile): Promise<void> {
     this.cache.invalidate();
     try {
-      await writeJsonAtomic(this.statePath, state);
+      // Dual-write (docs/automations.md A12): the legacy `state` / `awaiting`
+      // go next to the new fields, so a previous release on another Mac still
+      // reads the file (an unknown `state` is what emptied the board in v0.2.3).
+      await writeJsonAtomic(this.statePath, withLegacyFields(state));
     } finally {
       this.cache.invalidate();
     }
@@ -230,6 +264,24 @@ export function migrateRetiredTaskStates(value: unknown): string[] {
   return migrated;
 }
 
+/** `state` with every task's legacy `state` / `awaiting` written next to its new fields (the dual-write). */
+function withLegacyFields(state: TaskStateFile): TaskStateFile {
+  return {
+    ...state,
+    tasks: state.tasks.map((task) => {
+      const { id, kind, state: _state, awaiting: _awaiting, ...rest } = task;
+      const legacy = legacyFieldsFor(task);
+      return {
+        id,
+        kind,
+        state: legacy.state,
+        ...rest,
+        ...(legacy.awaiting ? { awaiting: legacy.awaiting } : {}),
+      } as Task;
+    }),
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -256,15 +308,17 @@ function isValidPr(value: unknown): boolean {
   );
 }
 
-function isValidAwaiting(value: unknown): boolean {
+function isValidStageInputs(value: unknown): boolean {
   if (value === undefined) return true;
-  if (!isRecord(value)) return false;
-  if (value.kind === "review" || value.kind === "author-response") return true;
-  if (value.kind === "slack") return isOptionalString(value.permalink);
-  if (value.kind === "deploy") {
-    return isString(value.stageId) && isString(value.stageLabel);
-  }
-  return false;
+  return (
+    isRecord(value) &&
+    Object.values(value).every((entry) => typeof entry === "string")
+  );
+}
+
+function isValidEnvironment(value: unknown): boolean {
+  if (value === undefined) return true;
+  return isRecord(value) && isString(value.id) && isString(value.label);
 }
 
 function isValidLaunch(value: unknown): boolean {
@@ -286,9 +340,14 @@ function validTask(value: unknown): value is Task {
   return (
     isString(value.id) &&
     (value.kind === "task" || value.kind === "temp_task") &&
-    ["backlog", "working", "awaiting", "done"].includes(
-      value.state as string,
-    ) &&
+    TASK_PHASES.includes(value.phase as TaskPhase) &&
+    isString(value.type) &&
+    isString(value.stage) &&
+    isValidStageInputs(value.stageInputs) &&
+    isValidEnvironment(value.environment) &&
+    (value.outcome === undefined ||
+      value.outcome === "completed" ||
+      value.outcome === "dropped") &&
     isString(value.title) &&
     typeof value.initialPrompt === "string" &&
     isOptionalString(value.initialPromptDeliveredAt) &&
@@ -304,7 +363,6 @@ function validTask(value: unknown): value is Task {
     isOptionalString(value.issueRef) &&
     isOptionalString(value.pihomeIssueId) &&
     isValidPr(value.pr) &&
-    isValidAwaiting(value.awaiting) &&
     isOptionalString(value.parentTaskId) &&
     isOptionalString(value.launchedFromTaskId) &&
     isValidLaunch(value.launch) &&

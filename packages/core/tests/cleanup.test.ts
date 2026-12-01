@@ -21,7 +21,9 @@ function doneTask(overrides: Partial<Task> = {}): Task {
   return {
     id: "t1",
     kind: "task",
-    state: "done",
+    phase: "done",
+    stage: "done",
+    type: "development",
     title: "t",
     initialPrompt: "p",
     createdAt: "2026-01-01T00:00:00Z",
@@ -47,7 +49,11 @@ describe("shouldArchive", () => {
     const now = new Date("2026-02-01T00:00:00Z");
     expect(
       shouldArchive(
-        doneTask({ state: "working", completedAt: undefined }),
+        doneTask({
+          phase: "in-progress",
+          stage: "in-progress",
+          completedAt: undefined,
+        }),
         now,
       ),
     ).toBe(false);
@@ -213,9 +219,13 @@ describe("forced cleanup backoff", () => {
     const abandoned = failing(5);
     if (abandoned.cleanup) abandoned.cleanup.mode = "abandoned";
     expect(cleanupNeedsAttention(abandoned)).toBe(false);
-    expect(cleanupNeedsAttention({ ...failing(5), state: "working" })).toBe(
-      false,
-    );
+    expect(
+      cleanupNeedsAttention({
+        ...failing(5),
+        phase: "in-progress",
+        stage: "in-progress",
+      }),
+    ).toBe(false);
   });
 });
 
