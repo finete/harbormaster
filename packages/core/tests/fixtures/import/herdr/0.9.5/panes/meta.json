@@ -1,0 +1,17 @@
+{
+  "herdr": "0.9.5",
+  "recordedAt": "2026-12-01T12:06:39.028Z",
+  "panes": {
+    "codex": "w1:p1",
+    "claude": "w2:p1",
+    "piDuo": "w3:p1",
+    "piSolo": "w4:p1",
+    "subshell": "w5:p1"
+  },
+  "duoPidsAfterClose": {
+    "alive": [],
+    "afterMs": 6
+  },
+  "agents": ["pi", "claude", "codex"],
+  "note": "temp XDG_CONFIG_HOME / PI_CODING_AGENT_DIR / CODEX_HOME; paths rewritten to __ROOT__ / __HOME__; sessions: panes (integration), plain (none)"
+}

@@ -1,0 +1,25 @@
+{
+  "sessions": [
+    {
+      "default": true,
+      "name": "default",
+      "running": false,
+      "session_dir": "__ROOT__/cfg/herdr",
+      "socket_path": "__ROOT__/cfg/herdr/herdr.sock"
+    },
+    {
+      "default": false,
+      "name": "panes",
+      "running": false,
+      "session_dir": "__ROOT__/cfg/herdr/sessions/panes",
+      "socket_path": "__ROOT__/cfg/herdr/sessions/panes/herdr.sock"
+    },
+    {
+      "default": false,
+      "name": "plain",
+      "running": true,
+      "session_dir": "__ROOT__/cfg/herdr/sessions/plain",
+      "socket_path": "__ROOT__/cfg/herdr/sessions/plain/herdr.sock"
+    }
+  ]
+}

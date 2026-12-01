@@ -29,6 +29,9 @@ export interface PiSessionsReaderOptions extends ImportReaderOptions {
   agentDir?: string;
 }
 
+/** `"message":{"role":"assistant"` near the start of a Pi message line. */
+const ASSISTANT_START = /"message":\{"role":"assistant"/;
+
 export class PiSessionsReader implements ImportSourceReader {
   readonly id = "pi" as const;
   readonly label = "Pi";
@@ -80,6 +83,7 @@ async function parsePiSession(
   let header: { id?: string; cwd?: string; timestamp?: string } | undefined;
   let title: string | undefined;
   let userPrompts = 0;
+  let agentReplies = 0;
   let first = true;
   try {
     await streamLines(path, (line) => {
@@ -100,13 +104,16 @@ async function parsePiSession(
           const name = JSON.parse(line)?.name;
           if (typeof name === "string") title = name.trim() || undefined;
         } catch {}
-      } else if (
-        line.includes('"role":"user"') &&
-        line.includes('"type":"message"')
-      ) {
-        try {
-          if (JSON.parse(line)?.message?.role === "user") userPrompts += 1;
-        } catch {}
+      } else if (line.startsWith('{"type":"message"')) {
+        // Pi writes the role within the line's first ~150 characters; an
+        // assistant line (the biggest ones) is counted from its start,
+        // never parsed. Text that merely quotes one is escaped inside a string.
+        if (ASSISTANT_START.test(line.slice(0, 300))) agentReplies += 1;
+        else if (line.includes('"role":"user"')) {
+          try {
+            if (JSON.parse(line)?.message?.role === "user") userPrompts += 1;
+          } catch {}
+        }
       }
       return true;
     });
@@ -129,6 +136,7 @@ async function parsePiSession(
     ...(startedAt ? { startedAt } : {}),
     lastActiveAt: isoOr(lastActiveAt) ?? new Date(info.mtimeMs).toISOString(),
     userPrompts,
+    agentReplies,
     ...(title ? { title } : {}),
   };
 }

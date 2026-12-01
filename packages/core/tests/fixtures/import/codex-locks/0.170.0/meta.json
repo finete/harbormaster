@@ -1,0 +1,8 @@
+{
+  "codex": "0.170.0",
+  "threadId": "01a23180-b4eb-7c41-9369-78bfdd967a73",
+  "holderPid": 92470,
+  "deadPid": 92595,
+  "recordedAt": "2026-12-01T12:07:30.899Z",
+  "note": "codex app-server --listen ws:// in a temp CODEX_HOME; thread/start over its WebSocket; paths rewritten to __CODEX_HOME__ / __CWD__"
+}

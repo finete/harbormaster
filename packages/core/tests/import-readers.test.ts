@@ -35,6 +35,7 @@ describe("Pi reader", () => {
       cwd: `${root}/wt`,
       title: "Import fixture session",
       userPrompts: 3,
+      agentReplies: 3,
     });
     expect(session?.sessionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(session?.sessionPath).toMatch(/\.jsonl$/);
@@ -101,6 +102,7 @@ describe("Claude Code reader", () => {
       // the fixture holds `ai-title: ONE` and a later `custom-title` from /rename
       title: "reply-with-number-words",
       userPrompts: 3,
+      agentReplies: 3,
       branch: "import-fixture",
     });
     expect(reading.sessions[0]?.startedAt).toMatch(/^2026-11-24T16:4/);
@@ -199,6 +201,7 @@ describe("Codex reader", () => {
       // the index holds the auto name "Reply with ONE", then our /rename
       title: "Import fixture thread",
       userPrompts: 3,
+      agentReplies: 3,
       branch: "import-fixture",
     });
     expect(reading.sessions[0]?.sessionPath).toMatch(/rollout-.*\.jsonl$/);
@@ -268,6 +271,7 @@ describe("Cursor reader", () => {
       cwd: `${root}/wt`,
       title: "Word One",
       userPrompts: 3,
+      agentReplies: 3,
     });
     expect(reading.sessions[0]?.sessionPath).toContain("/chats/");
     expect(reading.sessions[0]?.lastActiveAt).toBe(
@@ -296,5 +300,125 @@ describe("Cursor reader", () => {
     expect(
       (await new CursorChatsReader({ home }).read(ALL)).sessions,
     ).toHaveLength(1);
+  });
+});
+
+describe("agentReplies (docs/import.md R6, F17)", () => {
+  // The recorded sessions each hold 3 prompts answered once (asserted above).
+  // The cases below write small stores of their own: our counting rules, not
+  // behavior of the real CLIs.
+  it("Pi counts assistant messages only, not text that merely looks like one", async () => {
+    const { home, root } = fixture("pi");
+    const dir = join(home, ".pi/agent/sessions/--x--");
+    mkdirSync(dir, { recursive: true });
+    const lines = [
+      {
+        type: "session",
+        id: "p1",
+        cwd: `${root}/wt`,
+        timestamp: "2026-11-24T16:00:00Z",
+      },
+      { type: "message", message: { role: "user", content: "hi" } },
+      { type: "message", message: { role: "assistant", content: "a" } },
+      // a tool result quoting an assistant message: escaped inside a string
+      {
+        type: "message",
+        message: {
+          role: "toolResult",
+          content: '{"type":"message","message":{"role":"assistant"}}',
+        },
+      },
+      { type: "message", message: { role: "assistant", content: "b" } },
+    ];
+    writeFileSync(
+      join(dir, "p1.jsonl"),
+      `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`,
+    );
+    const reading = await new PiSessionsReader({ home }).read(ALL);
+    expect(reading.sessions.find((s) => s.sessionId === "p1")).toMatchObject({
+      userPrompts: 1,
+      agentReplies: 2,
+    });
+  });
+
+  it("Claude Code counts main-chain assistant entries (one per content block), not sidechain ones", async () => {
+    const { home, root } = fixture("claude-code");
+    const dir = join(home, ".claude/projects/-z");
+    mkdirSync(dir, { recursive: true });
+    const base = {
+      cwd: `${root}/wt`,
+      sessionId: "c1",
+      timestamp: "2026-11-24T16:00:00Z",
+    };
+    const lines = [
+      { ...base, type: "user", message: { role: "user", content: "go" } },
+      { ...base, type: "assistant", message: { content: [{ type: "text" }] } },
+      {
+        ...base,
+        type: "assistant",
+        message: { content: [{ type: "tool_use" }] },
+      },
+      {
+        ...base,
+        type: "assistant",
+        isSidechain: true,
+        message: { content: [{ type: "text" }] },
+      },
+      { ...base, type: "assistant", message: { content: [{ type: "text" }] } },
+    ];
+    writeFileSync(
+      join(dir, "c1.jsonl"),
+      `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`,
+    );
+    const reading = await new ClaudeSessionsReader({ home }).read(ALL);
+    expect(reading.sessions.find((s) => s.sessionId === "c1")).toMatchObject({
+      userPrompts: 1,
+      agentReplies: 3,
+    });
+  });
+
+  it("Codex counts assistant messages and the agent's tool calls, not developer/user items", async () => {
+    const { home } = fixture("codex");
+    const [recorded] = (await new CodexSessionsReader({ home }).read(ALL))
+      .sessions;
+    const { readFileSync } = await import("node:fs");
+    const original = readFileSync(recorded?.sessionPath as string, "utf8");
+    const extra = [
+      { type: "function_call" },
+      { type: "function_call_output" },
+      { type: "message", role: "developer" },
+      { type: "custom_tool_call" },
+    ].map((payload) =>
+      JSON.stringify({
+        timestamp: "2026-11-24T17:00:00.000Z",
+        type: "response_item",
+        payload,
+      }),
+    );
+    writeFileSync(
+      recorded?.sessionPath as string,
+      `${original.trimEnd()}\n${extra.join("\n")}\n`,
+    );
+    const [after] = (await new CodexSessionsReader({ home }).read(ALL))
+      .sessions;
+    expect(after?.agentReplies).toBe(5); // 3 recorded + function_call + custom_tool_call
+  });
+
+  it("Cursor counts the transcript's assistant lines; a chat without a transcript has 0", async () => {
+    const { home } = fixture("cursor");
+    const root = join(home, ".cursor");
+    const [recorded] = (await new CursorChatsReader({ home }).read(ALL))
+      .sessions;
+    expect(recorded?.agentReplies).toBe(3);
+    const { readdirSync } = await import("node:fs");
+    const projects = join(root, "projects");
+    for (const project of readdirSync(projects)) {
+      rmSync(join(projects, project, "agent-transcripts"), {
+        recursive: true,
+        force: true,
+      });
+    }
+    const [bare] = (await new CursorChatsReader({ home }).read(ALL)).sessions;
+    expect(bare?.agentReplies).toBe(0);
   });
 });

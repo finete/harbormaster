@@ -1,0 +1,29 @@
+{
+  "id": "cli:pane:process_info",
+  "result": {
+    "process_info": {
+      "foreground_process_group_id": 87292,
+      "foreground_processes": [
+        {
+          "argv": ["caffeinate", "-i", "-t", "300"],
+          "argv0": "caffeinate",
+          "cmdline": "caffeinate -i -t 300",
+          "cwd": "__ROOT__/worktrees/claude-work",
+          "name": "caffeinate",
+          "pid": 87467
+        },
+        {
+          "argv": ["claude"],
+          "argv0": "claude",
+          "cmdline": "claude",
+          "cwd": "__ROOT__/worktrees/claude-work",
+          "name": "2.1.326",
+          "pid": 87292
+        }
+      ],
+      "pane_id": "w2:p1",
+      "shell_pid": 87226
+    },
+    "type": "pane_process_info"
+  }
+}

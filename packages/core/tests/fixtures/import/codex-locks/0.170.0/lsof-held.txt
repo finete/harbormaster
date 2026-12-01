@@ -1,0 +1,4 @@
+p92470
+f41
+n__CODEX_HOME__/thread-writer-locks/01a23180-b4eb-7c41-9369-78bfdd967a73.lock
+# exit 1
