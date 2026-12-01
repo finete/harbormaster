@@ -80,6 +80,7 @@ async function parsePiSession(
   let header: { id?: string; cwd?: string; timestamp?: string } | undefined;
   let title: string | undefined;
   let userPrompts = 0;
+  let agentReplies = 0;
   let first = true;
   try {
     await streamLines(path, (line) => {
@@ -101,11 +102,13 @@ async function parsePiSession(
           if (typeof name === "string") title = name.trim() || undefined;
         } catch {}
       } else if (
-        line.includes('"role":"user"') &&
-        line.includes('"type":"message"')
+        line.includes('"type":"message"') &&
+        (line.includes('"role":"user"') || line.includes('"role":"assistant"'))
       ) {
         try {
-          if (JSON.parse(line)?.message?.role === "user") userPrompts += 1;
+          const role = JSON.parse(line)?.message?.role;
+          if (role === "user") userPrompts += 1;
+          else if (role === "assistant") agentReplies += 1;
         } catch {}
       }
       return true;
@@ -129,6 +132,7 @@ async function parsePiSession(
     ...(startedAt ? { startedAt } : {}),
     lastActiveAt: isoOr(lastActiveAt) ?? new Date(info.mtimeMs).toISOString(),
     userPrompts,
+    agentReplies,
     ...(title ? { title } : {}),
   };
 }

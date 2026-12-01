@@ -144,6 +144,7 @@ async function parseRollout(
     | undefined;
   let first = true;
   let userPrompts = 0;
+  let agentReplies = 0;
   try {
     await streamLines(path, (line) => {
       if (first) {
@@ -155,6 +156,28 @@ async function parseRollout(
         } catch {
           return false;
         }
+        return true;
+      }
+      // Agent replies: assistant messages and the agent's tool calls (the
+      // `response_item`s it wrote), as Claude counts one per content block.
+      if (
+        line.includes('"response_item"') &&
+        (line.includes('"role":"assistant"') ||
+          line.includes('"function_call"') ||
+          line.includes('"custom_tool_call"') ||
+          line.includes('"local_shell_call"'))
+      ) {
+        try {
+          const payload = JSON.parse(line)?.payload;
+          if (
+            payload?.type === "function_call" ||
+            payload?.type === "custom_tool_call" ||
+            payload?.type === "local_shell_call" ||
+            (payload?.type === "message" && payload.role === "assistant")
+          ) {
+            agentReplies += 1;
+          }
+        } catch {}
         return true;
       }
       if (line.includes('"UserMessage"') && line.includes('"item_completed"')) {
@@ -195,6 +218,7 @@ async function parseRollout(
     ...(startedAt ? { startedAt } : {}),
     lastActiveAt,
     userPrompts,
+    agentReplies,
     ...(branch ? { branch } : {}),
   };
 }

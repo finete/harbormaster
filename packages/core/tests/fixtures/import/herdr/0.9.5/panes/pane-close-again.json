@@ -1,0 +1,5 @@
+{
+  "stdout": "",
+  "stderr": "{\"error\":{\"code\":\"pane_not_found\",\"message\":\"pane w3:p1 not found\"},\"id\":\"cli:pane:close\"}\n",
+  "status": 1
+}

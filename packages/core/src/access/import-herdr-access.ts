@@ -9,6 +9,19 @@
 // with the workspace's `custom_name` and the agent sessions herdr recorded
 // (`agent_session`, written by herdr's agent integration).
 //
+// Per-pane info (docs/import.md R2, R3, F14): every pane that has an agent is
+// an `ImportOrchestratorPane` of the record of ITS folder: live panes from
+// `herdr api snapshot` (folder = the pane's `foreground_cwd`, the agent
+// process's own directory; the saved `cwd` is the shell's and can differ,
+// verified with a subshell), saved panes from `session.json` (stopped server:
+// `agent_session`, or only `managed_agent_kind` without the integration).
+// A pane key of `session.json` maps to its public id through the
+// workspace's `public_pane_numbers` (`w1` + key 1 → `w1:p1`).
+//
+// The class is also the `ImportPaneControl`: `inspectPane` (`api snapshot` +
+// `pane process-info`) and `closePane` (`pane close`), through herdr's own
+// CLI only.
+//
 // Only the snapshot format herdr 0.9 writes (version 3) is read; any other
 // version is an `error` on the reading, never a throw. Live state comes from
 // `herdr session list --json` and `herdr api snapshot` (short timeout); a
@@ -19,13 +32,18 @@ import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type {
+  ImportOrchestratorPane,
   ImportOrchestratorRecord,
   ImportOrchestratorSessionRef,
+  ImportPaneAgentStatus,
+  ImportPaneControl,
+  ImportPaneState,
+  ImportPaneTarget,
   ImportReadOptions,
   ImportSourceReader,
   ImportSourceReading,
 } from "../contracts/import.js";
-import { tryRun } from "../utilities/run.js";
+import { runOutcome, tryRun } from "../utilities/run.js";
 
 /** The snapshot version herdr 0.9.x writes, the only one read. */
 export const HERDR_SNAPSHOT_VERSION = 3;
@@ -116,6 +134,9 @@ function parseSnapshot(
     if (!isObject(workspace)) continue;
     const workspaceId = str(workspace.id);
     const workspaceName = str(workspace.custom_name);
+    const numbers = isObject(workspace.public_pane_numbers)
+      ? workspace.public_pane_numbers
+      : {};
     const byCwd = new Map<string, ImportOrchestratorRecord>();
     const recordFor = (cwd: string): ImportOrchestratorRecord => {
       let record = byCwd.get(cwd);
@@ -128,6 +149,7 @@ function parseSnapshot(
           cwd,
           sessions: [],
           running: false,
+          panes: [],
         };
         byCwd.set(cwd, record);
         records.push(record);
@@ -136,10 +158,26 @@ function parseSnapshot(
     };
     for (const tab of Array.isArray(workspace.tabs) ? workspace.tabs : []) {
       if (!isObject(tab) || !isObject(tab.panes)) continue;
-      for (const pane of Object.values(tab.panes)) {
+      for (const [key, pane] of Object.entries(tab.panes)) {
         const cwd = isObject(pane) ? str(pane.cwd) : undefined;
         if (!cwd || !isObject(pane)) continue;
-        addRef(recordFor(cwd).sessions, sessionRef(pane.agent_session));
+        const record = recordFor(cwd);
+        const ref = sessionRef(pane.agent_session);
+        addRef(record.sessions, ref);
+        const agent = ref?.agent ?? str(pane.managed_agent_kind);
+        const number = numbers[key];
+        if (agent && workspaceId && typeof number === "number") {
+          const saved: ImportOrchestratorPane = {
+            paneId: `${workspaceId}:p${number}`,
+            agent,
+            ...(HARNESS_BY_HERDR_AGENT[agent]
+              ? { harness: HARNESS_BY_HERDR_AGENT[agent] }
+              : {}),
+            ...(ref ? { session: ref } : {}),
+            live: false,
+          };
+          record.panes = [...(record.panes ?? []), saved];
+        }
       }
     }
     const identityCwd = str(workspace.identity_cwd);
@@ -148,7 +186,56 @@ function parseSnapshot(
   return { records };
 }
 
-export class ImportHerdrAccess implements ImportSourceReader {
+const PANE_STATUSES: readonly ImportPaneAgentStatus[] = [
+  "idle",
+  "working",
+  "blocked",
+  "done",
+  "unknown",
+];
+
+/** herdr's `agent_status`; anything it may add later reads as `unknown` (never as ready). */
+function paneStatus(value: unknown): ImportPaneAgentStatus {
+  return PANE_STATUSES.find((status) => status === value) ?? "unknown";
+}
+
+/** The `--session <name>` prefix of a herdr call (none for the default session). */
+const sessionArgs = (name: string): string[] =>
+  name === "default" ? [] : ["--session", name];
+
+/** The text of a herdr error: its JSON `error.message` (stdout), else the raw output. */
+function herdrErrorText(stdout: string, stderr: string): string {
+  for (const text of [stdout, stderr]) {
+    try {
+      const raw: unknown = JSON.parse(text);
+      if (isObject(raw) && isObject(raw.error)) {
+        const message = str(raw.error.message) ?? str(raw.error.code);
+        if (message) return message;
+      }
+    } catch {}
+  }
+  return stderr.trim() || stdout.trim() || "no output";
+}
+
+/** The `pane_not_found` error code in a herdr answer (it prints its JSON error on stderr). */
+function isPaneNotFound(...texts: string[]): boolean {
+  return texts.some((text) => {
+    try {
+      const raw: unknown = JSON.parse(text);
+      return (
+        isObject(raw) &&
+        isObject(raw.error) &&
+        raw.error.code === "pane_not_found"
+      );
+    } catch {
+      return false;
+    }
+  });
+}
+
+export class ImportHerdrAccess
+  implements ImportSourceReader, ImportPaneControl
+{
   readonly id = "herdr" as const;
   readonly label = "herdr";
 
@@ -205,8 +292,12 @@ export class ImportHerdrAccess implements ImportSourceReader {
         errors.push(`herdr session "${session.name}": ${parsed.error}`);
         continue;
       }
-      if (running.has(session.name)) {
-        await this.markLive(session.name, parsed.records);
+      const serverRunning = running?.has(session.name);
+      if (serverRunning) await this.markLive(session.name, parsed.records);
+      if (serverRunning !== undefined) {
+        for (const record of parsed.records) {
+          record.serverRunning = serverRunning;
+        }
       }
       orchestrations.push(...parsed.records);
     }
@@ -225,55 +316,210 @@ export class ImportHerdrAccess implements ImportSourceReader {
     });
   }
 
-  /** Names of the herdr sessions whose server runs (`session list --json`); empty when herdr cannot answer. */
-  private async runningSessions(): Promise<Set<string>> {
+  /** Names of the herdr sessions whose server runs (`session list --json`); `undefined` when herdr cannot answer. */
+  private async runningSessions(): Promise<Set<string> | undefined> {
     const out = await this.herdr(["session", "list", "--json"]);
+    if (out === undefined) return undefined;
     const names = new Set<string>();
     try {
-      const raw: unknown = out === undefined ? undefined : JSON.parse(out);
+      const raw: unknown = JSON.parse(out);
       const list =
         isObject(raw) && Array.isArray(raw.sessions) ? raw.sessions : [];
       for (const entry of list) {
         const name = isObject(entry) ? str(entry.name) : undefined;
         if (name && isObject(entry) && entry.running === true) names.add(name);
       }
-    } catch {}
+    } catch {
+      return undefined;
+    }
     return names;
   }
 
+  /** `herdr api snapshot` of one session: its panes, or `undefined` when the server cannot answer. */
+  private async snapshotPanes(
+    sessionName: string,
+  ): Promise<Json[] | undefined> {
+    const out = await this.herdr([
+      ...sessionArgs(sessionName),
+      "api",
+      "snapshot",
+    ]);
+    if (out === undefined) return undefined;
+    try {
+      const raw: unknown = JSON.parse(out);
+      const snapshot =
+        isObject(raw) && isObject(raw.result) ? raw.result.snapshot : undefined;
+      if (isObject(snapshot) && Array.isArray(snapshot.panes)) {
+        return snapshot.panes.filter(isObject);
+      }
+    } catch {}
+    return undefined;
+  }
+
   /**
-   * Marks a record running when a live pane in the same workspace and folder
-   * has an agent (`herdr api snapshot`): its process holds the session, even
-   * after a finished turn (`agent_status: "done"`), so this is conservative.
+   * Replaces the saved panes of a running server with its live ones
+   * (`herdr api snapshot`): each pane with an agent joins the record of its
+   * own folder (`foreground_cwd`, else `cwd`; created when no saved pane
+   * lives there) and its session ref stays with that pane. A record is
+   * `running` while one of its live panes has an agent, even a finished one
+   * (`agent_status: "done"`); the engine decides what that marks (R2). When
+   * the snapshot cannot be read the saved panes stay (not live).
    */
   private async markLive(
     sessionName: string,
     records: ImportOrchestratorRecord[],
   ): Promise<void> {
-    const args =
-      sessionName === "default"
-        ? ["api", "snapshot"]
-        : ["--session", sessionName, "api", "snapshot"];
-    const out = await this.herdr(args);
-    let panes: unknown[] = [];
-    try {
-      const raw: unknown = out === undefined ? undefined : JSON.parse(out);
-      const snapshot =
-        isObject(raw) && isObject(raw.result) ? raw.result.snapshot : undefined;
-      if (isObject(snapshot) && Array.isArray(snapshot.panes)) {
-        panes = snapshot.panes;
-      }
-    } catch {}
+    const panes = await this.snapshotPanes(sessionName);
+    if (!panes) return;
+    for (const record of records) record.panes = [];
     for (const pane of panes) {
-      if (!isObject(pane) || !str(pane.agent)) continue;
-      const record = records.find(
+      const agent = str(pane.agent);
+      const paneId = str(pane.pane_id);
+      const workspaceId = str(pane.workspace_id);
+      const cwd = str(pane.foreground_cwd) ?? str(pane.cwd);
+      if (!agent || !paneId || !cwd) continue;
+      let record = records.find(
         (candidate) =>
-          candidate.cwd === str(pane.cwd) &&
-          candidate.workspaceId === str(pane.workspace_id),
+          candidate.cwd === cwd && candidate.workspaceId === workspaceId,
       );
-      if (!record) continue;
+      if (!record) {
+        const sibling = records.find(
+          (candidate) => candidate.workspaceId === workspaceId,
+        );
+        record = {
+          source: "herdr",
+          orchestratorSession: sessionName,
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(sibling?.workspaceName
+            ? { workspaceName: sibling.workspaceName }
+            : {}),
+          cwd,
+          sessions: [],
+          running: false,
+          panes: [],
+        };
+        records.push(record);
+      }
       record.running = true;
-      addRef(record.sessions, sessionRef(pane.agent_session));
+      const ref = sessionRef(pane.agent_session);
+      addRef(record.sessions, ref);
+      const harness = HARNESS_BY_HERDR_AGENT[agent];
+      record.panes = [
+        ...(record.panes ?? []),
+        {
+          paneId,
+          agent,
+          ...(harness ? { harness } : {}),
+          ...(ref ? { session: ref } : {}),
+          live: true,
+          agentStatus: paneStatus(pane.agent_status),
+        },
+      ];
     }
+  }
+
+  async inspectPane(
+    target: ImportPaneTarget,
+  ): Promise<ImportPaneState | undefined> {
+    const prefix = sessionArgs(target.orchestratorSession);
+    const panes = await this.snapshotPanes(target.orchestratorSession);
+    const pane = panes?.find(
+      (candidate) => candidate.pane_id === target.paneId,
+    );
+    if (!panes || !pane) return undefined;
+    const info = await runOutcome(
+      this.binary,
+      [...prefix, "pane", "process-info", "--pane", target.paneId],
+      {
+        timeoutMs: this.timeoutMs,
+        unsetEnv: this.unsetEnv,
+        env: this.spawnEnv,
+      },
+    );
+    if (!info.ok) {
+      if (isPaneNotFound(info.stdout, info.stderr)) return undefined;
+      // The pane exists but its processes are unknown: never read that as "none".
+      throw new Error(
+        `herdr pane process-info ${target.paneId} failed: ${
+          info.notFound
+            ? "herdr not found"
+            : info.timedOut
+              ? "timed out"
+              : herdrErrorText(info.stdout, info.stderr)
+        }`,
+      );
+    }
+    const pids = processIds(info.stdout);
+    if (!pids) {
+      throw new Error(
+        `herdr pane process-info ${target.paneId}: unreadable answer`,
+      );
+    }
+    const ref = sessionRef(pane.agent_session);
+    const agent = str(pane.agent);
+    const inWorkspace = panes.filter(
+      (candidate) => candidate.workspace_id === pane.workspace_id,
+    );
+    return {
+      ...(agent ? { agent } : {}),
+      ...(agent ? { agentStatus: paneStatus(pane.agent_status) } : {}),
+      ...(ref ? { session: ref } : {}),
+      pids,
+      lastInWorkspace: inWorkspace.length === 1,
+    };
+  }
+
+  async closePane(target: ImportPaneTarget): Promise<void> {
+    const result = await runOutcome(
+      this.binary,
+      [
+        ...sessionArgs(target.orchestratorSession),
+        "pane",
+        "close",
+        target.paneId,
+      ],
+      {
+        timeoutMs: this.timeoutMs,
+        unsetEnv: this.unsetEnv,
+        env: this.spawnEnv,
+      },
+    );
+    if (result.ok) return;
+    throw new Error(
+      `herdr pane close ${target.paneId} failed: ${
+        result.notFound
+          ? "herdr not found"
+          : result.timedOut
+            ? "timed out"
+            : herdrErrorText(result.stdout, result.stderr)
+      }`,
+    );
+  }
+}
+
+/** Pids of `herdr pane process-info`: the foreground process group and every foreground process (the agent is the foreground group; the shell is not included); `undefined` when unreadable. */
+function processIds(text: string): number[] | undefined {
+  try {
+    const raw: unknown = JSON.parse(text);
+    const info =
+      isObject(raw) && isObject(raw.result)
+        ? raw.result.process_info
+        : undefined;
+    if (!isObject(info)) return undefined;
+    const pids = new Set<number>();
+    const add = (value: unknown): void => {
+      if (typeof value === "number" && Number.isInteger(value) && value > 0) {
+        pids.add(value);
+      }
+    };
+    add(info.foreground_process_group_id);
+    for (const entry of Array.isArray(info.foreground_processes)
+      ? info.foreground_processes
+      : []) {
+      if (isObject(entry)) add(entry.pid);
+    }
+    return [...pids];
+  } catch {
+    return undefined;
   }
 }

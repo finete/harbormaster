@@ -1,0 +1,291 @@
+{
+  "id": "cli:api:snapshot",
+  "result": {
+    "snapshot": {
+      "agents": [
+        {
+          "agent": "codex",
+          "agent_session": {
+            "agent": "codex",
+            "kind": "id",
+            "source": "herdr:codex",
+            "value": "01a2317e-b5e8-7563-ba4b-8f1e26dd3d06"
+          },
+          "agent_status": "blocked",
+          "cwd": "__ROOT__/worktrees/codex-work",
+          "focused": true,
+          "foreground_cwd": "__ROOT__/worktrees/codex-work",
+          "interactive_ready": true,
+          "name": "codex-w1-p1",
+          "pane_id": "w1:p1",
+          "revision": 2,
+          "state_change_seq": 3,
+          "tab_id": "w1:t1",
+          "terminal_id": "term_661915a9e743b1",
+          "terminal_title": "codex resume 01a2317e-b5e8-7563-ba4b-8f1e26dd3d06",
+          "terminal_title_stripped": "codex resume 01a2317e-b5e8-7563-ba4b-8f1e26dd3d06",
+          "workspace_id": "w1"
+        },
+        {
+          "agent": "claude",
+          "agent_session": {
+            "agent": "claude",
+            "kind": "id",
+            "source": "herdr:claude",
+            "value": "8ae21d37-1a31-4b1f-b986-db0e3794dd21"
+          },
+          "agent_status": "idle",
+          "cwd": "__ROOT__/worktrees/claude-work",
+          "focused": false,
+          "foreground_cwd": "__ROOT__/worktrees/claude-work",
+          "interactive_ready": true,
+          "name": "claude-w2-p1",
+          "pane_id": "w2:p1",
+          "revision": 3,
+          "state_change_seq": 4,
+          "tab_id": "w2:t1",
+          "terminal_id": "term_661915a9e74562",
+          "terminal_title": "✳ Reply with OK",
+          "terminal_title_stripped": "Reply with OK",
+          "workspace_id": "w2"
+        }
+      ],
+      "focused_pane_id": "w1:p1",
+      "focused_tab_id": "w1:t1",
+      "focused_workspace_id": "w1",
+      "layouts": [
+        {
+          "area": { "height": 40, "width": 120, "x": 0, "y": 0 },
+          "focused_pane_id": "w1:p1",
+          "panes": [
+            {
+              "focused": true,
+              "pane_id": "w1:p1",
+              "rect": { "height": 40, "width": 120, "x": 0, "y": 0 }
+            }
+          ],
+          "splits": [],
+          "tab_id": "w1:t1",
+          "workspace_id": "w1",
+          "zoomed": false
+        },
+        {
+          "area": { "height": 40, "width": 120, "x": 0, "y": 0 },
+          "focused_pane_id": "w2:p1",
+          "panes": [
+            {
+              "focused": true,
+              "pane_id": "w2:p1",
+              "rect": { "height": 40, "width": 120, "x": 0, "y": 0 }
+            }
+          ],
+          "splits": [],
+          "tab_id": "w2:t1",
+          "workspace_id": "w2",
+          "zoomed": false
+        },
+        {
+          "area": { "height": 40, "width": 120, "x": 0, "y": 0 },
+          "focused_pane_id": "w3:p2",
+          "panes": [
+            {
+              "focused": true,
+              "pane_id": "w3:p2",
+              "rect": { "height": 40, "width": 120, "x": 0, "y": 0 }
+            }
+          ],
+          "splits": [],
+          "tab_id": "w3:t1",
+          "workspace_id": "w3",
+          "zoomed": false
+        },
+        {
+          "area": { "height": 40, "width": 120, "x": 0, "y": 0 },
+          "focused_pane_id": "w5:p1",
+          "panes": [
+            {
+              "focused": true,
+              "pane_id": "w5:p1",
+              "rect": { "height": 40, "width": 120, "x": 0, "y": 0 }
+            }
+          ],
+          "splits": [],
+          "tab_id": "w5:t1",
+          "workspace_id": "w5",
+          "zoomed": false
+        }
+      ],
+      "panes": [
+        {
+          "agent": "codex",
+          "agent_session": {
+            "agent": "codex",
+            "kind": "id",
+            "source": "herdr:codex",
+            "value": "01a2317e-b5e8-7563-ba4b-8f1e26dd3d06"
+          },
+          "agent_status": "blocked",
+          "cwd": "__ROOT__/worktrees/codex-work",
+          "focused": true,
+          "foreground_cwd": "__ROOT__/worktrees/codex-work",
+          "pane_id": "w1:p1",
+          "revision": 2,
+          "scroll": {
+            "max_offset_from_bottom": 0,
+            "offset_from_bottom": 0,
+            "viewport_rows": 40
+          },
+          "tab_id": "w1:t1",
+          "terminal_id": "term_661915a9e743b1",
+          "terminal_title": "codex resume 01a2317e-b5e8-7563-ba4b-8f1e26dd3d06",
+          "terminal_title_stripped": "codex resume 01a2317e-b5e8-7563-ba4b-8f1e26dd3d06",
+          "workspace_id": "w1"
+        },
+        {
+          "agent": "claude",
+          "agent_session": {
+            "agent": "claude",
+            "kind": "id",
+            "source": "herdr:claude",
+            "value": "8ae21d37-1a31-4b1f-b986-db0e3794dd21"
+          },
+          "agent_status": "idle",
+          "cwd": "__ROOT__/worktrees/claude-work",
+          "focused": false,
+          "foreground_cwd": "__ROOT__/worktrees/claude-work",
+          "pane_id": "w2:p1",
+          "revision": 3,
+          "scroll": {
+            "max_offset_from_bottom": 0,
+            "offset_from_bottom": 0,
+            "viewport_rows": 40
+          },
+          "tab_id": "w2:t1",
+          "terminal_id": "term_661915a9e74562",
+          "terminal_title": "✳ Reply with OK",
+          "terminal_title_stripped": "Reply with OK",
+          "workspace_id": "w2"
+        },
+        {
+          "agent_status": "unknown",
+          "cwd": "__ROOT__/worktrees/pi-duo",
+          "focused": false,
+          "foreground_cwd": "__ROOT__/worktrees/pi-duo",
+          "pane_id": "w3:p2",
+          "revision": 1,
+          "scroll": {
+            "max_offset_from_bottom": 0,
+            "offset_from_bottom": 0,
+            "viewport_rows": 40
+          },
+          "tab_id": "w3:t1",
+          "terminal_id": "term_661915a9e7ca03",
+          "terminal_title": "user@host:__ROOT__/worktrees/pi-duo",
+          "terminal_title_stripped": "user@host:__ROOT__/worktrees/pi-duo",
+          "workspace_id": "w3"
+        },
+        {
+          "agent_status": "unknown",
+          "cwd": "__ROOT__/worktrees/subshell",
+          "focused": false,
+          "foreground_cwd": "__ROOT__/worktrees/subshell",
+          "pane_id": "w5:p1",
+          "revision": 1,
+          "scroll": {
+            "max_offset_from_bottom": 0,
+            "offset_from_bottom": 0,
+            "viewport_rows": 40
+          },
+          "tab_id": "w5:t1",
+          "terminal_id": "term_661915a9e82f54",
+          "terminal_title": "user@host:__ROOT__/worktrees/subshell",
+          "terminal_title_stripped": "user@host:__ROOT__/worktrees/subshell",
+          "workspace_id": "w5"
+        }
+      ],
+      "protocol": 22,
+      "tabs": [
+        {
+          "agent_status": "blocked",
+          "focused": true,
+          "label": "1",
+          "number": 1,
+          "pane_count": 1,
+          "tab_id": "w1:t1",
+          "workspace_id": "w1"
+        },
+        {
+          "agent_status": "idle",
+          "focused": false,
+          "label": "1",
+          "number": 1,
+          "pane_count": 1,
+          "tab_id": "w2:t1",
+          "workspace_id": "w2"
+        },
+        {
+          "agent_status": "unknown",
+          "focused": false,
+          "label": "1",
+          "number": 1,
+          "pane_count": 1,
+          "tab_id": "w3:t1",
+          "workspace_id": "w3"
+        },
+        {
+          "agent_status": "unknown",
+          "focused": false,
+          "label": "1",
+          "number": 1,
+          "pane_count": 1,
+          "tab_id": "w5:t1",
+          "workspace_id": "w5"
+        }
+      ],
+      "version": "0.9.5",
+      "workspaces": [
+        {
+          "active_tab_id": "w1:t1",
+          "agent_status": "blocked",
+          "focused": true,
+          "label": "Codex work",
+          "number": 1,
+          "pane_count": 1,
+          "tab_count": 1,
+          "workspace_id": "w1"
+        },
+        {
+          "active_tab_id": "w2:t1",
+          "agent_status": "idle",
+          "focused": false,
+          "label": "Claude work",
+          "number": 2,
+          "pane_count": 1,
+          "tab_count": 1,
+          "workspace_id": "w2"
+        },
+        {
+          "active_tab_id": "w3:t1",
+          "agent_status": "unknown",
+          "focused": false,
+          "label": "Pi duo",
+          "number": 3,
+          "pane_count": 1,
+          "tab_count": 1,
+          "workspace_id": "w3"
+        },
+        {
+          "active_tab_id": "w5:t1",
+          "agent_status": "unknown",
+          "focused": false,
+          "label": "Subshell",
+          "number": 4,
+          "pane_count": 1,
+          "tab_count": 1,
+          "workspace_id": "w5"
+        }
+      ]
+    },
+    "type": "session_snapshot"
+  }
+}
