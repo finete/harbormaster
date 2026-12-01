@@ -26,7 +26,9 @@ import { ImportHerdrAccess } from "../src/access/import-herdr-access.js";
 import type {
   ImportOrchestratorRecord,
   ImportPaneControl,
+  ImportSessionRecord,
 } from "../src/contracts/import.js";
+import { buildImportCandidates } from "../src/engines/import.js";
 
 const RECORDED = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -567,5 +569,101 @@ describe("herdr restart (F15, recorded)", () => {
     expect(
       last.result.snapshot.workspaces.map((w: { label?: string }) => w.label),
     ).not.toContain("Pi solo");
+  });
+});
+
+// The access and the engine together on the recordings (docs/import.md R2,
+// R3): what the user who reported "greyed out" sees now. The sessions are
+// those the recorded panes name, plus one Claude Code session that ran in a
+// herdr folder outside herdr (never touched by a Pi pane without its ref).
+describe("herdr recordings through the engine (R2, R3)", () => {
+  const session = (
+    harness: string,
+    cwd: string,
+    ref: { sessionId?: string; sessionPath?: string },
+    sessionId = ref.sessionId ?? `${harness}-${cwd}`,
+  ): ImportSessionRecord => ({
+    harness,
+    sessionId,
+    sessionPath: ref.sessionPath ?? `/store/${sessionId}.jsonl`,
+    cwd,
+    lastActiveAt: "2026-12-01T10:00:00.000Z",
+    userPrompts: 5,
+  });
+
+  async function listing(snapshot = "api-snapshot-panes.json") {
+    const { orchestrations } = await reader(
+      fakeHerdr({
+        snapshots: { panes: snapshot, plain: "api-snapshot-plain.json" },
+      }),
+    ).read(READ);
+    const sessions: ImportSessionRecord[] = [];
+    for (const record of orchestrations) {
+      for (const pane of record.panes ?? []) {
+        if (pane.harness && pane.session) {
+          sessions.push(session(pane.harness, record.cwd, pane.session));
+        }
+      }
+    }
+    const plainPi = folder(orchestrations, "plain", "plain-pi");
+    sessions.push(session("claude-code", plainPi.cwd, {}, "claude-outside"));
+    sessions.push(session("pi", plainPi.cwd, {}, "pi-older"));
+    const groups = buildImportCandidates({
+      sessions,
+      orchestrations,
+      running: [],
+      canonical: (path) => path,
+      facts: () => ({ exists: true, kind: "folder" }),
+      board: {
+        folders: new Map(),
+        sessionIds: new Map(),
+        sessionPaths: new Map(),
+      },
+      pullRequest: () => undefined,
+      canFork: () => true,
+      now: new Date("2026-12-01T12:00:00.000Z"),
+      moveEnabled: true,
+    });
+    const bySession = new Map(
+      groups
+        .flatMap((group) => group.candidates)
+        .flatMap((candidate) => candidate.sessions)
+        .map((entry) => [entry.sessionId, entry]),
+    );
+    return { orchestrations, bySession };
+  }
+
+  it("idle/done agents with a session offer Move here; a mid-turn one does not", async () => {
+    const { orchestrations, bySession } = await listing();
+    const codexRef = folder(orchestrations, "panes", "codex-work").panes?.[0]
+      ?.session?.sessionId as string;
+    const claudeRef = folder(orchestrations, "panes", "claude-work").panes?.[0]
+      ?.session?.sessionId as string;
+    expect(bySession.get(codexRef)?.moveHere).toMatchObject({
+      paneId: "w1:p1",
+      agentStatus: "idle",
+      confirm: expect.stringContaining("Its workspace closes with it."),
+    });
+    expect(bySession.get(claudeRef)?.moveHere).toMatchObject({
+      paneId: "w2:p1",
+      agentStatus: "done",
+    });
+    const working = await listing("api-snapshot-working.json");
+    const solo = folder(working.orchestrations, "panes", "pi-solo").panes?.[0];
+    const soloSession = [...working.bySession.values()].find(
+      (entry) => entry.sessionPath === solo?.session?.sessionPath,
+    );
+    expect(soloSession?.running?.where).toBe("herdr");
+    expect(soloSession?.moveHere).toBeUndefined();
+  });
+
+  it("a pane without the integration marks its harness in its folder only, never another agent's session", async () => {
+    const { bySession } = await listing();
+    expect(bySession.get("pi-older")?.running).toMatchObject({
+      where: "herdr",
+      precision: "folder",
+    });
+    expect(bySession.get("pi-older")?.moveHere).toBeUndefined();
+    expect(bySession.get("claude-outside")?.running).toBeUndefined();
   });
 });
