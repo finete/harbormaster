@@ -27,7 +27,11 @@ import type {
   CreateTaskActionInput,
   CreateTaskInput,
   ImportItemsInput,
+  ImportOrchestratorRecord,
+  ImportPaneControl,
+  ImportPaneState,
   ImportProcessAccess,
+  ImportSourceReader,
   InboxFormatOptions,
   InboxPriorityInput,
   LaunchTaskInput,
@@ -38,6 +42,7 @@ import type {
   MessageMode,
   ReopenTaskInput,
   ResolveInboxItemOptions,
+  ResumeSessionInput,
   RunningAgentProcess,
   SettingsPatch,
   StageMoveOptions,
@@ -437,12 +442,60 @@ function staticImportProcesses(file: string): ImportProcessAccess {
         return [];
       }
     },
+    // The fake pane's processes are never alive (nothing real was started).
+    async alivePids(): Promise<number[]> {
+      return [];
+    },
+  };
+}
+/**
+ * `HARBORMASTER_IMPORT_PANES_FILE` (e2e only): `{ orchestration, pane }`, a
+ * fake herdr pane (an `ImportOrchestratorRecord` and the `ImportPaneState`
+ * `inspectPane` returns). Closing it appends its pane id to `<file>.closed`
+ * and drops it from later listings. No real herdr is touched.
+ */
+function fakeImportPanes(file: string): {
+  reader: ImportSourceReader;
+  control: ImportPaneControl;
+} {
+  const closedFile = `${file}.closed`;
+  const closed = (): boolean => existsSync(closedFile);
+  const read = (): {
+    orchestration: ImportOrchestratorRecord;
+    pane: ImportPaneState;
+  } => JSON.parse(readFileSync(file, "utf8"));
+  return {
+    reader: {
+      id: "herdr",
+      label: "herdr",
+      async read() {
+        return {
+          sessions: [],
+          orchestrations: closed() ? [] : [read().orchestration],
+        };
+      },
+    },
+    control: {
+      async inspectPane() {
+        return closed() ? undefined : read().pane;
+      },
+      async closePane(target) {
+        appendFileSync(closedFile, `${target.paneId}\n`);
+      },
+    },
   };
 }
 const importHome = process.env.HARBORMASTER_IMPORT_HOME;
 const importProcessesFile = process.env.HARBORMASTER_IMPORT_PROCESSES_FILE;
+const importPanesFile = process.env.HARBORMASTER_IMPORT_PANES_FILE;
+const fakePanes = importPanesFile
+  ? fakeImportPanes(importPanesFile)
+  : undefined;
 const importOptions = {
   ...(importHome ? { home: importHome } : {}),
+  ...(fakePanes
+    ? { extraReaders: [fakePanes.reader], paneControl: fakePanes.control }
+    : {}),
   ...(importProcessesFile
     ? { processes: staticImportProcesses(importProcessesFile) }
     : {}),
@@ -1344,6 +1397,14 @@ function registerCoreIpc(): void {
     "core:listImportCandidates",
     (_event, input?: ListImportCandidatesInput) =>
       core.commands.listImportCandidates(input),
+  );
+  ipcMain.handle(
+    "core:listResumableSessions",
+    (_event, input?: ListImportCandidatesInput) =>
+      core.commands.listResumableSessions(input),
+  );
+  ipcMain.handle("core:resumeSession", (_event, input: ResumeSessionInput) =>
+    core.commands.resumeSession(input),
   );
   ipcMain.handle("core:importItems", (_event, input: ImportItemsInput) =>
     core.commands.importItems(input),

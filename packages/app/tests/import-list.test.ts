@@ -7,6 +7,7 @@ import type {
 } from "../src/preload/api";
 import {
   buildSelections,
+  cancelMove,
   EMPTY_CHOICES,
   forkInstead,
   groupState,
@@ -15,6 +16,8 @@ import {
   importButtonLabel,
   initialChoices,
   mergeChoices,
+  moveHere,
+  moveHereQuestion,
   otherSessionsLabel,
   pickSession,
   rowBlock,
@@ -266,5 +269,58 @@ describe("hidden rows and re-listing", () => {
     const merged = mergeChoices(choices, previousIds, after);
     expect([...merged.selected].sort()).toEqual(["keep", "new"]);
     expect(merged.titles.keep).toBe("Mine");
+  });
+});
+
+describe("Move here (docs/import.md R3)", () => {
+  const offer = {
+    orchestrator: "herdr" as const,
+    orchestratorSession: "default",
+    paneId: "w1:p1",
+    agentStatus: "idle" as const,
+    confirm: "This closes the pane w1:p1 in herdr.",
+  };
+  const held = candidate("held", {
+    sessions: [
+      session("held-a", { running: running("session"), moveHere: offer }),
+    ],
+    defaultSessionId: "held-a",
+    blocked: undefined,
+  });
+
+  it("stays blocked until confirmed, then is ticked with moveHere", () => {
+    expect(rowBlock(held, EMPTY_CHOICES)).toBe("running");
+    const moved = moveHere(EMPTY_CHOICES, held);
+    expect(rowBlock(held, moved)).toBeUndefined();
+    expect(moved.selected.has("held")).toBe(true);
+    expect(buildSelections(listing([group("g", [held])]), moved)).toEqual([
+      {
+        candidateId: "held",
+        sessionId: "held-a",
+        title: "Title held",
+        moveHere: true,
+      },
+    ]);
+    expect(cancelMove(moved, held).moves.has("held")).toBe(false);
+  });
+
+  it("is not offered without a moveHere offer, and excludes fork", () => {
+    const plain = candidate("plain", {
+      sessions: [session("p", { running: running() })],
+      defaultSessionId: "p",
+    });
+    expect(moveHere(EMPTY_CHOICES, plain)).toBe(EMPTY_CHOICES);
+    const forked = forkInstead(moveHere(EMPTY_CHOICES, held), held);
+    expect(forked.moves.has("held")).toBe(false);
+    expect(forked.forks.has("held")).toBe(true);
+  });
+
+  it("asks the confirmation with core's sentence", () => {
+    const question = moveHereQuestion(
+      held.sessions[0] as ImportCandidateSession,
+    );
+    expect(question.title).toBe("Move this conversation here?");
+    expect(question.message).toBe(offer.confirm);
+    expect(question.confirmLabel).toBe("Move here");
   });
 });

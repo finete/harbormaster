@@ -11,15 +11,20 @@ import type {
   ImportCandidateListing,
   ImportItemsResult,
 } from "../../../preload/api";
+import { requestConfirm } from "../confirm";
 import { describeThrown } from "../toast";
 import {
   buildSelections,
   cancelFork,
+  cancelMove,
   EMPTY_CHOICES,
   forkInstead,
   type ImportChoices,
   initialChoices,
   mergeChoices,
+  moveHere,
+  moveHereQuestion,
+  pickedSession,
   pickSession,
   selectedCount,
   setTitle,
@@ -50,6 +55,9 @@ export interface ImportListModel {
   pick(candidate: ImportCandidate, sessionId: string): void;
   fork(candidate: ImportCandidate): void;
   unfork(candidate: ImportCandidate): void;
+  /** Ask for the confirmation, then tick the row as "Move here". */
+  move(candidate: ImportCandidate): Promise<void>;
+  unmove(candidate: ImportCandidate): void;
   /** Import the ticked rows; resolves the result, or undefined when nothing was imported (an error toast is the caller's). */
   importSelected(): Promise<ImportItemsResult | undefined>;
 }
@@ -166,6 +174,12 @@ export function useImportList(enabled = true): ImportListModel {
       setChoices((c) => pickSession(c, candidate, sessionId)),
     fork: (candidate) => setChoices((c) => forkInstead(c, candidate)),
     unfork: (candidate) => setChoices((c) => cancelFork(c, candidate)),
+    move: async (candidate) => {
+      const session = pickedSession(candidate, choicesRef.current);
+      if (!(await requestConfirm(moveHereQuestion(session)))) return;
+      setChoices((c) => moveHere(c, candidate));
+    },
+    unmove: (candidate) => setChoices((c) => cancelMove(c, candidate)),
     importSelected,
   };
 }

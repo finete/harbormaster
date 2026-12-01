@@ -44,6 +44,7 @@ import type {
   ReopenTaskInput,
   RepositoryInfo,
   ResolveInboxItemResult,
+  ResumeSessionInput,
   ReviewRejectedPayload,
   ReviewRequestResult,
   ReviewSupport,
@@ -209,6 +210,10 @@ const api: HarbormasterApi = {
       ipcRenderer.invoke("core:archiveTask", taskId, options),
     listImportCandidates: (input?: ListImportCandidatesInput) =>
       ipcRenderer.invoke("core:listImportCandidates", input),
+    listResumableSessions: (input?: ListImportCandidatesInput) =>
+      ipcRenderer.invoke("core:listResumableSessions", input),
+    resumeSession: (input: ResumeSessionInput) =>
+      ipcRenderer.invoke("core:resumeSession", input),
     importItems: (input: ImportItemsInput) =>
       ipcRenderer.invoke("core:importItems", input),
     undoImport: (batchId: string) =>

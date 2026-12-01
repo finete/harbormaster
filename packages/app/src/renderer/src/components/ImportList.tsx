@@ -8,6 +8,7 @@ import type {
 import { harnessLabelFrom, useHarnessDescriptors } from "../lib/harnesses";
 import {
   canOfferFork,
+  canOfferMove,
   groupState,
   hiddenCount,
   hiddenReasonLabel,
@@ -136,6 +137,7 @@ function Row({
   const block = rowBlock(candidate, choices);
   const checked = choices.selected.has(candidate.id);
   const forking = choices.forks.has(candidate.id);
+  const moving = choices.moves.has(candidate.id);
   const labels = rowLabels(candidate);
   const harnesses = [
     session.harness,
@@ -236,6 +238,35 @@ function Row({
             >
               Check again
             </Button>
+            {canOfferMove(candidate, choices) &&
+              (moving ? (
+                <>
+                  <span
+                    data-testid={`import-moves-${candidate.id}`}
+                    className="rounded-full border border-border px-1.5 text-[11px]"
+                  >
+                    moves from herdr
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    data-testid={`import-unmove-${candidate.id}`}
+                    onClick={() => model.unmove(candidate)}
+                  >
+                    Moving: undo
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  data-testid={`import-move-${candidate.id}`}
+                  title="Close the herdr pane and continue the conversation here"
+                  onClick={() => void model.move(candidate)}
+                >
+                  Move here
+                </Button>
+              ))}
             {canOfferFork(candidate, choices) &&
               (forking ? (
                 <Button
@@ -358,6 +389,20 @@ export function ImportList({
       onKeyDown={onKeyDown}
       className={cn("flex min-h-0 flex-col", className)}
     >
+      {listing && (hidden > 0 || model.showHidden) && (
+        <div className="flex items-center gap-1.5 px-2 pb-1 text-xs text-muted-foreground">
+          <span data-testid="import-hidden-count">{hidden} hidden</span>
+          <span aria-hidden>·</span>
+          <button
+            type="button"
+            data-testid="import-hidden-toggle"
+            className="underline-offset-2 hover:text-foreground hover:underline"
+            onClick={() => model.setShowHidden(!model.showHidden)}
+          >
+            {model.showHidden ? "Hide" : "Show"}
+          </button>
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {!listing && model.loading && (
           <p className="flex items-center gap-2 px-2 py-3 text-sm text-muted-foreground">
