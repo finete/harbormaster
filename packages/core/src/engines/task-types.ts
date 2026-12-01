@@ -159,16 +159,16 @@ export function nextStage(
   return type.stages.slice(index + 1).find((stage) => stage.phase !== "done");
 }
 
-/** What a type change needs the task to have (docs/language.md C8), as a refusal reason; undefined = satisfied. */
+/** What the task lacks of a type's need (docs/language.md C8) as a noun phrase ("a git branch"); undefined = satisfied. */
 export function unmetNeed(
   need: TaskTypeNeed,
   facts: { hasBranch: boolean; hasPullRequest: boolean },
 ): string | undefined {
   if (need === "branch" && !facts.hasBranch) {
-    return "it needs a git branch of its own";
+    return "a git branch";
   }
   if (need === "pull-request" && !facts.hasPullRequest) {
-    return "it needs a pull request";
+    return "a pull request";
   }
   return undefined;
 }
@@ -232,8 +232,10 @@ export function isTaskPhase(value: unknown): value is TaskPhase {
 
 /**
  * Where a task lands on a type change (docs/automations.md A15): `stageId`
- * when given (and valid), else the new type's first stage in the task's
- * current phase. A task that is Done lands in the new done stage.
+ * when given (undefined when the type has no such stage), else the new
+ * type's first stage in the task's current phase; a type with no stage in
+ * that phase (only backlog, in-progress and done are required) falls back
+ * to its In progress, then Backlog stage.
  */
 export function stageForTypeChange(
   type: TaskTypeDefinition,
@@ -241,5 +243,9 @@ export function stageForTypeChange(
   stageId?: string,
 ): StageDefinition | undefined {
   if (stageId !== undefined) return findStage(type, stageId);
-  return firstStageOfPhase(type, phase);
+  return (
+    firstStageOfPhase(type, phase) ??
+    firstStageOfPhase(type, "in-progress") ??
+    firstStageOfPhase(type, "backlog")
+  );
 }

@@ -511,7 +511,7 @@ export interface PresenceRecord {
    * (`working`); `blocked` is "your move", `error` carries a warning.
    * These are the protocol's own state names: its `working` is what
    * Harbormaster calls a *running* agent (decision #19), unrelated to the
-   * Working column.
+   * In progress column.
    */
   status?: {
     state: "idle" | "working" | "blocked" | "done" | "error";
@@ -674,7 +674,7 @@ export interface ReviewSupport {
 }
 
 /**
- * One Working task's worktree state from the last refresh pass
+ * One In progress task's worktree state from the last refresh pass
  * (`CoreCommands.listWorktreeStatus`). `checkedAt` is when git last
  * answered: a `git status` that timed out keeps the previous entry.
  */

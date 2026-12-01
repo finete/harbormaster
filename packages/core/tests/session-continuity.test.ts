@@ -683,7 +683,9 @@ describe.skipIf(!gitAvailable)("reopenTask", () => {
     ).toHaveLength(1);
 
     // A failed reopen leaves nothing in flight: the next one runs.
-    expect((await f.manager.reopenTask(done.id)).task.phase).toBe("in-progress");
+    expect((await f.manager.reopenTask(done.id)).task.phase).toBe(
+      "in-progress",
+    );
   });
 
   it("rolls back the new worktree + branch when the binding write fails", async () => {

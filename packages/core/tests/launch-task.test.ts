@@ -695,7 +695,9 @@ describe.skipIf(!gitAvailable)("toDone: activeChildren confirmation", () => {
       expect(result.requiresConfirmation).toBe("activeChildren");
       expect(result.detail).toContain("Active child");
     }
-    expect((await f.core.commands.getTask(parent.id))?.phase).toBe("in-progress");
+    expect((await f.core.commands.getTask(parent.id))?.phase).toBe(
+      "in-progress",
+    );
 
     const forced = await f.core.commands.toDone(parent.id, {
       force: { leaveChildren: true, confirmed: true },

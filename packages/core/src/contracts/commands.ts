@@ -234,7 +234,7 @@ export interface CreateTaskInput extends TaskAgentInput {
    * the task right away: it lands in `working` and, when `repositoryId` is set,
    * its branch + worktree + binding are created now. Absent/`false` parks it
    * in `backlog` with title/prompt/repository stored but no branch or
-   * worktree created yet (see `CoreCommands.startTask`).
+   * worktree created yet (Start = `moveTask` out of the backlog).
    */
   start?: boolean;
 }
@@ -505,7 +505,7 @@ export interface CoreCommands extends StageCommandsContract {
    */
   getTaskWorkspace(taskId: string): Promise<TaskWorkspace | undefined>;
   /**
-   * Every Working task's worktree dirtiness from the last `refresh()` pass,
+   * Every In progress task's worktree dirtiness from the last `refresh()` pass,
    * by task id (tasks without a git worktree are absent). Cheap: no git
    * runs here; the refresh tick computes it once for every reader (the
    * rules' `worktree.dirty` fact, the "Ready to review" hint). Empty until
@@ -539,7 +539,7 @@ export interface CoreCommands extends StageCommandsContract {
    * `codeRoot` or a registered folder), else is cloned under
    * `GlobalConfig.codeRoot`; `{ none: true }` creates a
    * `temp_task` with a scratch-directory binding instead of a git worktree.
-   * Same rollback guarantees as `createTask`/`startTask` for the
+   * Same rollback guarantees as `createTask`/Start for the
    * repository-backed path.
    */
   launchTask(input: LaunchTaskInput): Promise<Task>;
@@ -638,7 +638,7 @@ export interface CoreCommands extends StageCommandsContract {
    * launch. If the old worktree is still on disk (cleanup was refused) it
    * is reused as-is with its session. A folder task resumes in its folder
    * and a scratch task in its scratch directory, each with its own session;
-   * one Done straight from Backlog gets the workspace `startTask` would
+   * one Done straight from Backlog gets the workspace Start would
    * have given it. Any failure rolls everything back (no branch, worktree,
    * binding, or state change survives). A missing previous conversation is
    * a `warning`, never a failure. A reopen of a task already being reopened

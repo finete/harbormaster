@@ -370,6 +370,8 @@ describe("importItems", () => {
     expect(result.skipped).toEqual([]);
     expect(task).toMatchObject({
       kind: "task",
+      // A linked worktree is a Development task (docs/language.md C10).
+      type: "development",
       phase: "in-progress",
       stage: "in-progress",
       title: "Fix login",
@@ -409,7 +411,7 @@ describe("importItems", () => {
     });
   });
 
-  it("an edited title wins; a checkout or plain folder becomes a folder task, never External", async () => {
+  it("an edited title wins; a checkout or plain folder becomes a Chat folder task, never External", async () => {
     const h = await build({
       sessions: [
         record({ cwd: "/code/app", sessionId: "c1" }),
@@ -431,6 +433,12 @@ describe("importItems", () => {
       const binding = await h.bindings.getBindingForTask(taskId);
       expect(task.repositoryId).toBeUndefined();
       expect(task.kind).toBe("temp_task");
+      // A main checkout or plain folder is a Chat (docs/language.md C10).
+      expect(task).toMatchObject({
+        type: "chat",
+        phase: "in-progress",
+        stage: "in-progress",
+      });
       expect(task.title).toMatch(/^Edited (checkout|folder)$/);
       expect(task.folderPath).toBe(binding?.worktreePath);
       expect(binding).toMatchObject({ inPlace: true });

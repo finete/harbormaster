@@ -531,12 +531,12 @@ export class CoreManager implements CoreCommands {
   /** Per task: the last 7501 reading and the last hook turn boundary (S5, `reportTurnBoundary`). */
   private readonly turnTracking = new Map<string, TurnTracking>();
   /**
-   * The last refresh pass's worktree state per Working task (see
+   * The last refresh pass's worktree state per In progress task (see
    * engines/worktree-status.ts): read by the rules' `worktree.dirty` fact
    * and `listWorktreeStatus`, so neither runs git per caller.
    */
   private worktreeStatus = new Map<string, WorktreeStatus>();
-  /** Working tasks whose worktree git could not answer for in the last pass (and had no previous value). */
+  /** In progress tasks whose worktree git could not answer for in the last pass (and had no previous value). */
   private worktreeStatusUnreadable = new Set<string>();
   /** `reviewSupport`'s probed versions, reused for `REVIEW_SUPPORT_CACHE_MS`. */
   private reviewVersions:
@@ -1062,7 +1062,7 @@ export class CoreManager implements CoreCommands {
   }
 
   /**
-   * One bounded `git status` pass over every Working task with a git
+   * One bounded `git status` pass over every In progress task with a git
    * worktree (see engines/worktree-status.ts), replacing the stored state.
    */
   private async refreshWorktreeStatus(
@@ -1237,7 +1237,9 @@ export class CoreManager implements CoreCommands {
       hasPullRequest: facts.pr !== undefined,
     });
     if (refusal) {
-      throw new Error(`A ${type.label} task can't be created here: ${refusal}`);
+      throw new Error(
+        `A ${type.label} task can't be created here: it needs ${refusal}`,
+      );
     }
     return type;
   }
@@ -4390,7 +4392,7 @@ export class CoreManager implements CoreCommands {
 
   /**
    * One imported task: the same task record `createTask` writes (a started
-   * task: Working, `startedAt`, nothing to send), with the workspace
+   * task: In progress, `startedAt`, nothing to send), with the workspace
    * provisioned through the same in-place path. A linked worktree is
    * External (`external: true`, decision I9) and registers its repository's
    * main checkout when unknown (I16); a checkout or plain folder is a
