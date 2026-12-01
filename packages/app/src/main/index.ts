@@ -1160,8 +1160,10 @@ function registerCoreIpc(): void {
   ipcMain.handle("core:listBoard", (_event, view?: BoardView) => {
     // A window that fetched the board itself may now hold a snapshot newer
     // than the last push; never let the watcher's unchanged-board skip
-    // (see `pushBoardToWindows`) suppress the next push against it.
-    lastPushedBoardJson = undefined;
+    // (see `pushBoardToWindows`) suppress the next push against it. Only the
+    // All tasks listing is what pushes replace: a type's view is a separate
+    // fetch the renderer re-runs on every push.
+    if (!view || view.kind === "all") lastPushedBoardJson = undefined;
     return passTimer.run(
       "listBoard",
       () => core.commands.listBoard(view),
