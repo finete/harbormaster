@@ -256,7 +256,7 @@ export function claudePromptArgs(prompt: string | undefined): string[] {
  * The per-session `--settings` JSON: the three inbox hooks (decision R6)
  * and SessionStart (binds the task to its transcript), each running the
  * absolute `harbormaster` CLI. The hook inherits the session's env (task
- * id, socket), so it needs no arguments beyond the mode. PostToolUse and
+ * id, socket), so it needs no arguments beyond its mode or event. PostToolUse and
  * SessionStart have no matcher (= every tool / every start source); Stop
  * and UserPromptSubmit take none.
  */

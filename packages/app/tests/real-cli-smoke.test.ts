@@ -1213,6 +1213,20 @@ describe.skipIf(!enabled)("real CLI smoke (no API key)", () => {
       expect(input?.session_id).toBe(SESSION);
     });
 
+    rowIt("claude.hook.session-start", () => {
+      const facts = C.row("claude.hook.session-start").facts;
+      const starts = hookInputs(log, facts.event);
+      const start = starts.find((input) => input.session_id === SESSION);
+      for (const key of facts.stdinKeys) expect(start).toHaveProperty(key);
+      expect(start?.source).toBe(facts.source);
+      expect(start?.transcript_path).toBe(
+        hookInputs(log, "Stop")[0]?.transcript_path,
+      );
+      expect(starts.some((input) => input.session_id === IDLE_SESSION)).toBe(
+        true,
+      );
+    });
+
     rowIt("claude.hook.stop-block", () => {
       const facts = C.row("claude.hook.stop-block").facts;
       expect(stub.seen(FOLLOW_UP)).toBe(true);
