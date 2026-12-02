@@ -261,6 +261,46 @@ describe("stage behaviors are today's awaiting kinds", () => {
     );
   });
 
+  it("review and deploy act on the pushed branch when the work went to origin under another name", async () => {
+    const pushed = task({ pushedBranch: "sergey/widget" });
+    const push = vi.fn();
+    const open = { number: 9, state: "OPEN" } as never;
+    const ensureOpen = vi.fn(async () => open);
+    const status = vi.fn(async () => open);
+    const squashMerge = vi.fn(async () => open);
+    const context: StageBehaviorEnterContext = {
+      task: pushed,
+      inputs: {},
+      ...noEnvironments,
+      resolveWorkspace: async () => ({
+        repo: {
+          id: "github.com/acme/app",
+          root: "/r",
+          remoteUrl: "git@x",
+          defaultBranch: "main",
+        } as never,
+        worktreePath: "/w",
+      }),
+      worktrees: { pushBranch: push },
+      pullRequests: { ensureOpen, status, squashMerge },
+    };
+    expect(behavior("review").assess(pushed, noEnvironments).notice).toBe(
+      "Pushes sergey/widget and opens (or reuses) its pull request",
+    );
+
+    await behavior("review").onEnter?.(context);
+    await behavior("deploy").onEnter?.(context);
+
+    expect(push).toHaveBeenCalledWith("/w", "add-widget", "sergey/widget");
+    expect(ensureOpen.mock.calls[0]?.[1]).toBe("sergey/widget");
+    expect(status).toHaveBeenCalledWith("github.com/acme/app", "sergey/widget");
+    expect(squashMerge).toHaveBeenCalledWith(
+      "github.com/acme/app",
+      9,
+      "sergey/widget",
+    );
+  });
+
   it("author-response: only a reviewer task with a PR", () => {
     const wait = behavior("author-response");
     expect(wait.assess(reviewer(), noEnvironments)).toEqual({

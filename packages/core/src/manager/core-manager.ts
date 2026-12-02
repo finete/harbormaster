@@ -2657,7 +2657,7 @@ export class CoreManager implements CoreCommands {
         );
       }
       repo = sourceRepo;
-      branch = source.branch;
+      branch = pullRequestBranch(source);
       pr = { ...source.pr, role: "reviewer" };
     } else if (source.repositoryId) {
       // In place: the repository's own checkout, no worktree.
