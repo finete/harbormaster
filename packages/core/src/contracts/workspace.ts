@@ -215,6 +215,13 @@ export interface GitWorktreeAccess {
    */
   currentBranch(path: string): Promise<string | undefined>;
   /**
+   * Origin branches whose remote-tracking ref points at the HEAD of the
+   * worktree at `path` (where a `git push origin HEAD:<name>` went); `[]`
+   * when none, unreadable, or HEAD is already on `origin/<mergedInto>` (no
+   * work of its own). Never throws.
+   */
+  remoteBranchesAtHead(path: string, mergedInto?: string): Promise<string[]>;
+  /**
    * Delete a branch. Uses a safe, non-force delete (refusing branches not
    * merged into HEAD) unless `force` is true. No-op if the branch is already
    * gone.
@@ -226,11 +233,16 @@ export interface GitWorktreeAccess {
   ): Promise<void>;
   /**
    * Push `branch` from the worktree at `path` to `origin`, setting upstream
-   * tracking. The only git-write verb the GitHub lifecycle commands need;
-   * kept here (not in GithubPrAccess) because all git I/O stays in git
+   * tracking; with `remoteBranch`, push the worktree's HEAD to that origin
+   * branch instead. The only git-write verb the GitHub lifecycle commands
+   * need; kept here (not in GithubPrAccess) because all git I/O stays in git
    * access per the accessor-separation rule.
    */
-  pushBranch(path: string, branch: string): Promise<void>;
+  pushBranch(
+    path: string,
+    branch: string,
+    remoteBranch?: string,
+  ): Promise<void>;
   /**
    * Every task-worktree directory, grouped by root: first the worktrees
    * root itself (always present, `dirs` = `<root>/<repo>/<branch>`), then

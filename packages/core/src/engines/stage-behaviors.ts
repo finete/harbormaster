@@ -30,6 +30,7 @@ import type {
   GitWorktreeAccess,
   RepositoryInfo,
 } from "../contracts/workspace.js";
+import { pullRequestBranch } from "./branch-adoption.js";
 import { firstStage, PRODUCTION_STAGE } from "./deployment.js";
 
 /** What a behavior's pure rules may know about the task's repository. */
@@ -122,7 +123,7 @@ const reviewBehavior: StageBehaviorDefinition = {
     return task.repositoryId
       ? {
           available: true,
-          notice: `Pushes ${task.branch} and opens (or reuses) its pull request`,
+          notice: `Pushes ${pullRequestBranch(task)} and opens (or reuses) its pull request`,
         }
       : { available: true };
   },
@@ -152,11 +153,11 @@ const reviewBehavior: StageBehaviorDefinition = {
     if (!worktreePath) {
       throw new Error(`No worktree bound for task: ${task.id}`);
     }
-    await worktrees.pushBranch(worktreePath, task.branch);
+    await worktrees.pushBranch(worktreePath, task.branch, task.pushedBranch);
     const targetBranch = task.targetBranch ?? repo.defaultBranch;
     const pullRequest = await pullRequests.ensureOpen(
       task.repositoryId,
-      task.branch,
+      task.pushedBranch ?? task.branch,
       worktreePath,
       task.title,
       task.initialPrompt,
@@ -267,7 +268,8 @@ const deployBehavior: StageBehaviorDefinition = {
       );
     }
     const targetBranch = task.targetBranch ?? repo.defaultBranch;
-    const fresh = await pullRequests.status(task.repositoryId, task.branch);
+    const head = task.pushedBranch ?? task.branch;
+    const fresh = await pullRequests.status(task.repositoryId, head);
     const number = fresh?.number ?? task.pr?.number;
     if (number === undefined) {
       throw new Error("Task has no pull request to merge");
@@ -279,7 +281,7 @@ const deployBehavior: StageBehaviorDefinition = {
       const merged = await pullRequests.squashMerge(
         task.repositoryId,
         number,
-        task.branch,
+        head,
       );
       return { pullRequest: merged, targetBranch };
     }

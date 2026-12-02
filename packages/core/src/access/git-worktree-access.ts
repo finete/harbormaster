@@ -426,6 +426,31 @@ export class LocalGitWorktreeAccess implements GitWorktreeAccess {
     return branch?.trim() || undefined;
   }
 
+  async remoteBranchesAtHead(
+    path: string,
+    mergedInto?: string,
+  ): Promise<string[]> {
+    const prefix = "refs/remotes/origin/";
+    const refs = await tryRun(
+      "git",
+      ["for-each-ref", "--points-at", "HEAD", "--format=%(refname)", prefix],
+      path,
+    );
+    const branches = (refs ?? "")
+      .split("\n")
+      .map((ref) => ref.trim())
+      .filter((ref) => ref.startsWith(prefix))
+      .map((ref) => ref.slice(prefix.length))
+      .filter((branch) => branch && branch !== "HEAD");
+    if (branches.length === 0 || !mergedInto) return branches;
+    const onBase = await tryRun(
+      "git",
+      ["merge-base", "--is-ancestor", "HEAD", `${prefix}${mergedInto}`],
+      path,
+    );
+    return onBase === undefined ? branches : [];
+  }
+
   async deleteBranch(
     repo: RepositoryInfo,
     branch: string,
@@ -435,10 +460,16 @@ export class LocalGitWorktreeAccess implements GitWorktreeAccess {
     await run("git", ["branch", force ? "-D" : "-d", branch], repo.root);
   }
 
-  async pushBranch(path: string, branch: string): Promise<void> {
-    await run("git", ["push", "--set-upstream", "origin", branch], path, {
-      timeoutMs: LONG_RUN_TIMEOUT_MS,
-    });
+  async pushBranch(
+    path: string,
+    branch: string,
+    remoteBranch?: string,
+  ): Promise<void> {
+    const args =
+      remoteBranch && remoteBranch !== branch
+        ? ["push", "origin", `HEAD:refs/heads/${remoteBranch}`]
+        : ["push", "--set-upstream", "origin", branch];
+    await run("git", args, path, { timeoutMs: LONG_RUN_TIMEOUT_MS });
   }
 
   async listTaskWorktreeDirs(

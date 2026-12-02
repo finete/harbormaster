@@ -72,9 +72,10 @@ export function timedWorktreeAccess(
     pushBranch: {
       scope: "git",
       op: "branch.push",
-      fields: (path: string, branch: string) => ({
+      fields: (path: string, branch: string, remoteBranch?: string) => ({
         worktreePath: path,
         branch,
+        ...(remoteBranch ? { remoteBranch } : {}),
       }),
     },
   });
