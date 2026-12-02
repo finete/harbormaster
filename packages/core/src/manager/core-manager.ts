@@ -1674,7 +1674,6 @@ export class CoreManager implements CoreCommands {
   ): Promise<AgentTitleResult> {
     const cleaned = cleanAgentTitle(title);
     if (!cleaned) throw new Error("title must not be empty");
-    await this.requireTask(taskId);
     const now = this.deps.clock.now().toISOString();
     let applied = false;
     const task = await this.deps.tasks.patchTask(taskId, (current) => {
