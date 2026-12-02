@@ -124,7 +124,7 @@ const SUBJECTS: Subject[] = [
     make: ({ cliPath, models }) =>
       new ClaudeCodeHarnessAdapter({
         presence: noPresence,
-        transcripts: { exists: () => true },
+        transcripts: { find: () => "/t/session.jsonl" },
         ...(cliPath ? { cliPath } : {}),
         ...(models ? { models } : {}),
       }),

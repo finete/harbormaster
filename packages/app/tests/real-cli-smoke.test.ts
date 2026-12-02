@@ -716,7 +716,7 @@ describe.skipIf(!enabled)("real CLI smoke (no API key)", () => {
       new ClaudeCodeHarnessAdapter({
         cliPath,
         configDir,
-        transcripts: { exists: () => true },
+        transcripts: { find: () => "/t/session.jsonl" },
       });
 
     const claudeEnv = (config = configDir): Record<string, string> => ({

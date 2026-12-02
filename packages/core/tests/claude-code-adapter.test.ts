@@ -35,7 +35,9 @@ describe("ClaudeCodeHarnessAdapter.buildLaunchSpec", () => {
   const adapter = new ClaudeCodeHarnessAdapter({
     presence: noPresence,
     cliPath: "/Applications/Harbor Master.app/bin/harbormaster",
-    transcripts: { exists: (id) => id === "persisted" },
+    transcripts: {
+      find: (id) => (id === "persisted" ? "/t/persisted.jsonl" : undefined),
+    },
   });
 
   it("launches a new task: session id, model, effort, bypass, hooks, MCP, then -- prompt", () => {
@@ -97,6 +99,17 @@ describe("ClaudeCodeHarnessAdapter.buildLaunchSpec", () => {
               {
                 type: "command",
                 command: `${cli} hook inbox --mode catch-up`,
+                timeout: 30,
+              },
+            ],
+          },
+        ],
+        SessionStart: [
+          {
+            hooks: [
+              {
+                type: "command",
+                command: `${cli} hook claude --event session-start`,
                 timeout: 30,
               },
             ],
@@ -211,11 +224,13 @@ describe("Claude Code access", () => {
   it("finds a persisted transcript in any project", () => {
     const dir = tempDir();
     const transcripts = new LocalClaudeTranscriptAccess({ configDir: dir });
-    expect(transcripts.exists("abc")).toBe(false);
+    expect(transcripts.find("abc")).toBeUndefined();
     mkdirSync(join(dir, "projects", "-w-t1"), { recursive: true });
     writeFileSync(join(dir, "projects", "-w-t1", "abc.jsonl"), "{}\n");
-    expect(transcripts.exists("abc")).toBe(true);
-    expect(transcripts.exists("../abc")).toBe(false);
+    expect(transcripts.find("abc")).toBe(
+      join(dir, "projects", "-w-t1", "abc.jsonl"),
+    );
+    expect(transcripts.find("../abc")).toBeUndefined();
   });
 });
 

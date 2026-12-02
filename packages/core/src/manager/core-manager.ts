@@ -1942,6 +1942,22 @@ export class CoreManager implements CoreCommands {
     };
   }
 
+  /** The binding's conversation file: the recorded one, else where the harness finds its pre-assigned id's file. */
+  private async sessionFileOf(
+    task: Task,
+    binding: WorkspaceBinding | undefined,
+  ): Promise<string | undefined> {
+    if (!binding?.sessionId || binding.sessionPath) return binding?.sessionPath;
+    if (!this.deps.harness && !this.deps.harnesses) return undefined;
+    try {
+      return await (await this.harnessFor(task)).locateSessionFile?.(
+        binding.sessionId,
+      );
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Whether the task's harness reports its own session ids (`capabilities.sessionId === "learned"`). */
   private async harnessLearnsSessionIds(task: Task): Promise<boolean> {
     if (!this.deps.harness && !this.deps.harnesses) return false;
@@ -2163,14 +2179,14 @@ export class CoreManager implements CoreCommands {
     // default branch; the previous conversation is forked into the new
     // session on its first launch (see claimSessionLaunch).
     let warning: string | undefined;
+    const previousFile = await this.sessionFileOf(task, previous);
     const forkFrom =
-      previous?.sessionPath &&
-      (await this.deps.sessions.exists(previous.sessionPath))
-        ? previous.sessionPath
+      previousFile && (await this.deps.sessions.exists(previousFile))
+        ? previousFile
         : undefined;
     if (!forkFrom && (previous?.sessionPath || previous?.sessionId)) {
-      warning = previous.sessionPath
-        ? `previous conversation not found (${previous.sessionPath}); the reopened task starts a fresh session`
+      warning = previousFile
+        ? `previous conversation not found (${previousFile}); the reopened task starts a fresh session`
         : "previous conversation was never recorded; the reopened task starts a fresh session";
     }
 
@@ -2197,9 +2213,7 @@ export class CoreManager implements CoreCommands {
       // legacy `--continue` path): forked into when a previous conversation
       // exists, else created fresh under this id.
       sessionId: this.deps.ids.next(),
-      ...(previous?.sessionPath
-        ? { previousSessionPath: previous.sessionPath }
-        : {}),
+      ...(previousFile ? { previousSessionPath: previousFile } : {}),
       ...(forkFrom ? { forkFromSessionPath: forkFrom } : {}),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
@@ -2662,7 +2676,7 @@ export class CoreManager implements CoreCommands {
       folderPath = source.folderPath;
     }
 
-    const forkFrom = binding?.sessionPath;
+    const forkFrom = await this.sessionFileOf(source, binding);
     const task: Task = {
       id,
       kind: repo ? "task" : "temp_task",

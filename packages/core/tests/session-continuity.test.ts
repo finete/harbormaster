@@ -31,6 +31,7 @@ import type {
 } from "../src/contracts/index.js";
 import type { PresenceAccess } from "../src/contracts/services.js";
 import {
+  ClaudeCodeHarnessAdapter,
   CodexHarnessAdapter,
   CoreEventBus,
   CoreManager,
@@ -633,6 +634,43 @@ describe.skipIf(!gitAvailable)("reopenTask", () => {
     const launch = await f.manager.claimSessionLaunch(done.id);
     expect(launch?.mode).toBe("resume");
     expect(launch && "sessionPath" in launch).toBe(false);
+  });
+
+  it("forks a Claude Code conversation whose file was never reported, found by its pre-assigned id", async () => {
+    const transcripts = new Map<string, string>();
+    const f = await fixture({
+      harness: new ClaudeCodeHarnessAdapter({
+        isAlive: () => false,
+        transcripts: { find: (id) => transcripts.get(id) },
+        models: {
+          listModels: async () => ({ models: [] }),
+          defaults: async () => ({}),
+        },
+      }),
+    });
+    const task = await startedTask(f);
+    const launch = await f.manager.claimSessionLaunch(task.id);
+    if (launch?.mode !== "new") throw new Error("expected a new session");
+    const file = await fakeSessionFile(f.root, launch.sessionId);
+    transcripts.set(launch.sessionId, file);
+    await f.manager.claimInitialPrompt(task.id);
+    const done = await f.manager.toDone(task.id, {
+      force: { confirmed: true },
+    });
+    if (isToDoneConfirmation(done)) throw new Error("unexpected question");
+    expect(
+      (await f.manager.getTaskWorkspace(task.id))?.sessionPath,
+    ).toBeUndefined();
+
+    const result = await f.manager.reopenTask(task.id);
+    expect(result.warning).toBeUndefined();
+    expect(
+      (await f.manager.getTaskWorkspace(task.id))?.previousSessionPath,
+    ).toBe(file);
+    expect(await f.manager.claimSessionLaunch(task.id)).toMatchObject({
+      mode: "fork",
+      forkFrom: file,
+    });
   });
 
   it("reuses a worktree that cleanup left in place, keeping its session", async () => {

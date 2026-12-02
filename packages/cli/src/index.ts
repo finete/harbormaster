@@ -166,6 +166,7 @@ function usage(): string {
     "Other commands:",
     "  mcp                                       MCP stdio server exposing every tool",
     "  hook inbox --mode steer|follow-up|catch-up   Claude Code hook: deliver inbox messages",
+    "  hook claude --event session-start         Claude Code hook: bind the task to its session file",
     "  hook codex --event <event>                Codex hook: session binding, turn boundaries, inbox (session-start|user-prompt-submit|post-tool-use|stop)",
     "  hook cursor --event <event>               Cursor hook: session binding, presence, usage, inbox (session-start|before-submit-prompt|post-tool-use|stop)",
     "  inbox claim --task <id> [--idle true|false]  Claim a task's inbox messages as JSON",
@@ -277,6 +278,47 @@ async function runHook(
   await (early ??
     reportTurnBoundary(socketPath, caller, hookTurnBoundary(mode, !!text)));
   io.stdout(`${JSON.stringify(inboxHookOutput(mode, text))}\n`);
+  return 0;
+}
+
+/**
+ * Claude Code's SessionStart: binds the task to the transcript Claude
+ * writes, so a reopen in a fresh worktree can fork it. Prints nothing
+ * (SessionStart stdout would reach the model as context).
+ */
+async function runClaudeHook(
+  flags: Map<string, string>,
+  socketPath: string,
+  caller: ToolCaller,
+  io: CliIo,
+): Promise<number> {
+  if (flags.get("event") !== "session-start") {
+    throw new UsageError("--event must be session-start");
+  }
+  if (!caller.taskId) return 0;
+  const started = Date.now();
+  const input = parseCodexHookInput(
+    await withDeadline(
+      (io.readStdin ?? readProcessStdin)(),
+      CODEX_HOOK_STDIN_MS,
+      "",
+    ),
+  );
+  if (
+    typeof input.session_id === "string" &&
+    typeof input.transcript_path === "string"
+  ) {
+    await withDeadline(
+      callOp(
+        socketPath,
+        "session_start",
+        { sessionId: input.session_id, sessionPath: input.transcript_path },
+        caller,
+      ),
+      CODEX_HOOK_DEADLINE_MS - (Date.now() - started),
+      undefined,
+    );
+  }
   return 0;
 }
 
@@ -1134,9 +1176,17 @@ export async function main(
           io,
         );
       }
+      if (kind === "claude") {
+        return await runClaudeHook(
+          parseFlags(flagArgs),
+          socketPath,
+          caller,
+          io,
+        );
+      }
       if (kind !== "inbox")
         throw new UsageError(
-          "usage: hook inbox --mode <mode> | hook codex --event <event> | hook cursor --event <event>",
+          "usage: hook inbox --mode <mode> | hook claude --event session-start | hook codex --event <event> | hook cursor --event <event>",
         );
       return await runHook(parseFlags(flagArgs), socketPath, caller, io);
     }
@@ -1305,7 +1355,9 @@ export function run(): void {
     // a socket the deadline already gave up on.
     if (
       process.argv[2] === "hook" &&
-      (process.argv[3] === "codex" || process.argv[3] === "cursor")
+      (process.argv[3] === "codex" ||
+        process.argv[3] === "cursor" ||
+        process.argv[3] === "claude")
     ) {
       process.stdout.write("", () => process.exit(code));
     }

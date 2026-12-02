@@ -101,6 +101,13 @@ Status-dialect notes (wave 2, claude-dialect lane):
   the last boundary of the same process is `stop`, in either arrival order;
   a later `prompt`/`tool` restores `working`. Boundaries are in-memory per
   task and reset on a new pid / `endPresence`. Pi sends none.
+- **Session file**: Claude's id is pre-assigned (`--session-id`), but its
+  transcript path is Claude's business (the project slug of the cwd). A
+  `SessionStart` hook (`harbormaster hook claude --event session-start`)
+  reports `session_id` + `transcript_path` through the `session_start` op,
+  so a reopen in a fresh worktree can fork it. A binding with an id but no
+  recorded file (tasks from before the hook) falls back to the adapter's
+  `locateSessionFile`: `<configDir>/projects/*/<id>.jsonl`.
 
 ### Codex (verified on codex-cli 0.169.0, real pty, 2026-11-17)
 

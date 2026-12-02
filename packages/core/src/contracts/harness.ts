@@ -459,6 +459,13 @@ export interface HarnessAdapter {
   ): ExpectedSessionFile | undefined;
 
   /**
+   * Where this harness wrote `sessionId`'s file, wherever it ran: for a
+   * pre-assigned id whose file was never reported (`recordTaskSession`).
+   * Optional: absent = only reported files are known.
+   */
+  locateSessionFile?(sessionId: string): Promise<string | undefined>;
+
+  /**
    * Token usage recorded in one of this harness's session files (see
    * docs/costs.md): per model, with the harness's own cost when it wrote
    * one, and the fork prefix when the session was forked. Resolves
