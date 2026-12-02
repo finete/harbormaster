@@ -376,6 +376,23 @@ export interface HarnessCapabilities {
   fork: boolean;
   /** Whether it can start a Plannotator review (`HarnessAdapter.review`). */
   review: boolean;
+  /**
+   * Its sessions' own titles (docs/task-titles.md), read by
+   * `HarnessAdapter.readSessionTitle`: `generated` = it titles every
+   * session itself; `named` = only when someone names one (core asks the
+   * agent to name the task with `set_task_title` instead); `none` = no
+   * session titles and no Harbormaster tools to set one.
+   */
+  sessionTitle: "generated" | "named" | "none";
+}
+
+/** Which session `HarnessAdapter.readSessionTitle` reads: whatever the harness needs to find it. */
+export interface SessionTitleQuery {
+  /** The folder the session runs in. */
+  cwd: string;
+  sessionId?: string;
+  /** The session's file, when known (recorded, or found where the harness writes it). */
+  sessionPath?: string;
 }
 
 /**
@@ -466,6 +483,13 @@ export interface HarnessAdapter {
    * harness has no usage reader (the task's usage is `unavailable`).
    */
   readSessionUsage?(sessionPath: string): Promise<SessionUsage | undefined>;
+
+  /**
+   * The session's own title (see `HarnessCapabilities.sessionTitle`), as
+   * the harness last wrote it; `undefined` when it has none yet or the
+   * session cannot be found. Never throws. Absent = `sessionTitle: "none"`.
+   */
+  readSessionTitle?(query: SessionTitleQuery): Promise<string | undefined>;
 
   /**
    * The files besides `sessionPath` whose changes move its usage (Claude

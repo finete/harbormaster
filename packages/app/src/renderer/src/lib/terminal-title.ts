@@ -1,7 +1,8 @@
 /**
- * Terminal tab title rules: a pi "primary" pane is prefixed
- * "π " once pi emits its own OSC title (task title), and shows bare "π"
- * before that. A plain shell defaults to its cwd's basename until the first
+ * Terminal tab title rules: the "primary" (agent session) pane is named
+ * after its task and follows the task's title (TaskWorkspace sets it; the
+ * agent's own OSC titles are ignored), showing bare "π" only until the task
+ * is known. A plain shell defaults to its cwd's basename until the first
  * OSC title arrives from the shell itself (zsh/p10k emit `cd ~/foo && ...`
  * style titles), then tracks every subsequent change verbatim.
  */
@@ -15,7 +16,7 @@ export function basenameOf(path: string | undefined): string | undefined {
   return base || undefined;
 }
 
-/** The title a terminal panel shows before its first xterm OSC title event. */
+/** A shell's title before its first xterm OSC title event; a primary pane's before its task is known. */
 export function defaultTerminalTitle(params: {
   cwd?: string | undefined;
   primary?: boolean | undefined;
@@ -24,11 +25,12 @@ export function defaultTerminalTitle(params: {
   return basenameOf(params.cwd) ?? "Shell";
 }
 
-/** The title a primary (pi) pane shows once pi has emitted an OSC title. */
-export function piTerminalTitle(title: string): string {
-  // pi's own OSC title already starts with "π - …"; don't stack prefixes.
-  if (title.trimStart().startsWith("π")) return title;
-  return `π ${title}`;
+/** The title a primary (agent session) pane shows: its task's. */
+export function sessionTabTitle(
+  taskTitle: string | undefined,
+  cwd?: string | undefined,
+): string {
+  return taskTitle?.trim() || defaultTerminalTitle({ cwd, primary: true });
 }
 
 /** Truncates to `max` chars with an ellipsis; the full string is always kept elsewhere (tab `title` attribute) for the hover tooltip. */

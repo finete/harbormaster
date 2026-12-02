@@ -119,9 +119,9 @@ export function writeStatusPi(dir: string): string {
  * A stand-in `pi` (a node script) that behaves like an agent using the
  * Harbormaster tools: it reports `idle` over OSC 7501, starts the MCP
  * server its launch spec describes (`HARBORMASTER_MCP_SERVER`), lists the
- * tools and calls find_tasks / launch_task / send_to_task / report_status
- * through it, runs the `harbormaster` CLI (`HARBORMASTER_CLI`) once, and
- * writes every result as JSON to `logFile`. Only the first pane that starts
+ * tools and calls find_tasks / set_task_title / launch_task / send_to_task /
+ * report_status through it, runs the `harbormaster` CLI (`HARBORMASTER_CLI`)
+ * once, and writes its arguments and every result as JSON to `logFile`. Only the first pane that starts
  * runs the script (an atomic `mkdir` lock next to the log); later ones (the
  * launched child) just idle.
  */
@@ -141,7 +141,7 @@ const LOG = ${JSON.stringify(logFile)};
 process.stdout.write("\x1b]7501;${READY.firstReport}\x07fake pi ready\r\n");
 setInterval(() => {}, 1 << 30);
 try { mkdirSync(LOG + ".lock"); } catch { await new Promise(() => {}); }
-const log = { tools: [], calls: [], cli: null, error: null };
+const log = { argv: process.argv.slice(2), tools: [], calls: [], cli: null, error: null };
 try {
   const config = JSON.parse(process.env.${server.env} ?? "null");
   if (!config) throw new Error("no ${server.env}");
@@ -187,6 +187,7 @@ try {
   const listed = await rpc("tools/list", {});
   log.tools = listed.result.tools.map((tool) => tool.name);
   await call("find_tasks", { query: "Agent tools parent" });
+  await call("set_task_title", { title: "Named by the agent" });
   const launched = await call("launch_task", {
     relation: "child",
     title: "MCP child",

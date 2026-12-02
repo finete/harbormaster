@@ -224,6 +224,37 @@ const reportStatus: ToolDefinition = {
   },
 };
 
+const setTaskTitle: ToolDefinition = {
+  name: "set_task_title",
+  title: "Harbormaster set task title",
+  description:
+    "Name this Harbormaster task: a short title (3-6 words) that says what the work is, shown on the board, in the sidebar and on its session's tab. Call it once when Harbormaster asks you to name the task. A title the user wrote is kept (the result says so). Only valid inside a Harbormaster task session.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      title: {
+        type: "string",
+        description: "The task's new title: a few words, no trailing period",
+      },
+    },
+    required: ["title"],
+    additionalProperties: false,
+  },
+  async handler(args, { commands, caller }) {
+    const taskId = requireTaskCaller(caller, "set_task_title");
+    const result = await commands.setTaskTitleFromAgent(
+      taskId,
+      readString(args, "title", true),
+    );
+    return {
+      text: result.applied
+        ? `Task renamed to "${result.title}".`
+        : `Kept the title "${result.title}": the user named this task.`,
+      details: result,
+    };
+  },
+};
+
 const launchTask: ToolDefinition = {
   name: "launch_task",
   title: "Harbormaster launch task",
@@ -914,6 +945,7 @@ const importUndo: ToolDefinition = {
 /** Every tool, in display order. The MCP server and the CLI enumerate exactly this. */
 export const TOOL_CATALOG: readonly ToolDefinition[] = [
   reportStatus,
+  setTaskTitle,
   launchTask,
   reviewPullRequest,
   subtaskStatus,

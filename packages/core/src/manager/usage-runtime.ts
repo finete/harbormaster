@@ -401,28 +401,37 @@ export class UsageRuntime {
     add(binding?.previousSessionPath);
     if (binding?.sessionPath) add(binding.sessionPath);
     else if (binding?.sessionId) {
-      add(await this.resolveSessionFile(task, binding, adapter));
+      add(await boundSessionFile(task, binding, adapter, this.deps.sessions));
     }
     return paths;
   }
+}
 
-  private async resolveSessionFile(
-    task: Task,
-    binding: WorkspaceBinding,
-    adapter: HarnessAdapter,
-  ): Promise<string | undefined> {
-    const sessionId = binding.sessionId;
-    const { findSessionFile } = this.deps.sessions;
-    if (!sessionId || !adapter.expectedSessionFile || !findSessionFile) {
-      return undefined;
-    }
-    const cwd =
-      binding.worktreePath ?? task.cleanup?.worktreePath ?? task.folderPath;
-    if (!cwd) return undefined;
-    const expected = adapter.expectedSessionFile(cwd, sessionId);
-    if (!expected) return undefined;
-    return findSessionFile
-      .call(this.deps.sessions, expected.dir, expected.fileSuffix)
-      .catch(() => undefined);
+/** The folder a task's session ran in: its worktree (also after a Done parked it), else its in-place folder. */
+export function sessionCwd(
+  task: Task,
+  binding: WorkspaceBinding | undefined,
+): string | undefined {
+  return binding?.worktreePath ?? task.cleanup?.worktreePath ?? task.folderPath;
+}
+
+/** The bound session id's file, found where the harness writes it. */
+export async function boundSessionFile(
+  task: Task,
+  binding: WorkspaceBinding,
+  adapter: HarnessAdapter,
+  sessions: SessionFileAccess,
+): Promise<string | undefined> {
+  const sessionId = binding.sessionId;
+  const { findSessionFile } = sessions;
+  if (!sessionId || !adapter.expectedSessionFile || !findSessionFile) {
+    return undefined;
   }
+  const cwd = sessionCwd(task, binding);
+  if (!cwd) return undefined;
+  const expected = adapter.expectedSessionFile(cwd, sessionId);
+  if (!expected) return undefined;
+  return findSessionFile
+    .call(sessions, expected.dir, expected.fileSuffix)
+    .catch(() => undefined);
 }

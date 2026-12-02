@@ -45,6 +45,7 @@ import {
   resolveCursorCommand,
 } from "../access/cursor-code-access.js";
 import { CursorSessionUsageAccess } from "../access/cursor-session-usage-access.js";
+import { CursorSessionTitleAccess } from "../access/session-title-access.js";
 import type {
   HarnessTurnUsage,
   HookPresenceEvent,
@@ -60,6 +61,7 @@ import type {
   LaunchSpec,
   PresenceStatus,
   SessionLaunch,
+  SessionTitleQuery,
 } from "../contracts/harness.js";
 import { PTY_TYPING_CHANNEL } from "../contracts/harness.js";
 import type { HarnessMessagingCapabilities } from "../contracts/messaging.js";
@@ -156,6 +158,7 @@ export const CURSOR_CAPABILITIES: HarnessCapabilities = {
   trustPrompt: false,
   fork: false,
   review: false,
+  sessionTitle: "generated",
 };
 
 /** Text only: attachments travel as the copies' paths in the text. */
@@ -323,6 +326,8 @@ export interface CursorHarnessAdapterOptions extends PresenceReaderOptions {
   resolveCommand?: (env: NodeJS.ProcessEnv) => string[] | undefined;
   /** Cursor's data dir (`projects/`); defaults to `$CURSOR_DATA_DIR` or `~/.cursor`. */
   dataDir?: string;
+  /** Cursor's config dir (`chats/`); defaults to `$CURSOR_CONFIG_DIR`, `$XDG_CONFIG_HOME/cursor` or `~/.cursor`. */
+  configDir?: string;
   /** Per-turn token ledger; injectable for tests. */
   usage?: CursorSessionUsageAccess;
 }
@@ -345,9 +350,13 @@ export class CursorHarnessAdapter implements HarnessAdapter {
   ) => string[] | undefined;
   private readonly dataDir: string | undefined;
   private readonly usage: CursorSessionUsageAccess;
+  private readonly titles: CursorSessionTitleAccess;
 
   constructor(options: CursorHarnessAdapterOptions = {}) {
     this.readPresence = createPresenceReader(options);
+    this.titles = new CursorSessionTitleAccess(
+      () => options.configDir ?? cursorConfigDir(),
+    );
     this.resolveCommand =
       options.resolveCommand ??
       ((env) => resolveCursorCommand(env, isTerminalShim));
@@ -384,6 +393,17 @@ export class CursorHarnessAdapter implements HarnessAdapter {
 
   recordTurnUsage(usage: HarnessTurnUsage): Promise<void> {
     return this.usage.record(usage);
+  }
+
+  /** The chat's title in its `meta.json` (Cursor titles every chat). */
+  async readSessionTitle({
+    sessionId,
+    sessionPath,
+  }: SessionTitleQuery): Promise<string | undefined> {
+    const id =
+      sessionId ??
+      (sessionPath ? cursorSessionIdFromPath(sessionPath) : undefined);
+    return id ? this.titles.read(id) : undefined;
   }
 
   expectedSessionFile(

@@ -17,6 +17,7 @@ import type {
   SourceStateAccess,
 } from "../contracts/automations.js";
 import type {
+  AgentTitleResult,
   CoreCommands,
   CreateTaskInput,
   DeleteTaskOptions,
@@ -104,6 +105,7 @@ import type {
   CustomAgentConfig,
   DeploymentStageConfig,
   GlobalConfig,
+  PresenceRecord,
   PullRequestRole,
   ReviewSupport,
   Task,
@@ -255,6 +257,12 @@ import {
   reparentRefusal,
 } from "../engines/task-nesting.js";
 import {
+  agentTitleMayReplace,
+  asksAgentForTitle,
+  cleanAgentTitle,
+  TITLE_REQUEST,
+} from "../engines/task-title.js";
+import {
   assertAllowedTransition,
   assertMayReturnToInProgress,
 } from "../engines/task-transitions.js";
@@ -281,6 +289,7 @@ import {
 import { deriveTaskBranch } from "../engines/task-workspace.js";
 import { awaitsUsageBackfill, buildTaskUsageRows } from "../engines/usage.js";
 import { collectWorktreeStatus } from "../engines/worktree-status.js";
+import { leadingCommand } from "../harness/adapter-common.js";
 import { harnessDescriptorInfo } from "../harness/descriptor.js";
 import {
   hookPresenceBoundary,
@@ -315,6 +324,7 @@ import {
   SettingsRuntime,
   type SettingsSourceListing,
 } from "./settings-runtime.js";
+import { TitleRuntime } from "./title-runtime.js";
 import { UsageRuntime } from "./usage-runtime.js";
 
 export interface CoreManagerDependencies {
@@ -533,6 +543,8 @@ export class CoreManager implements CoreCommands {
   private readonly sessionFiles: SessionFileWatch;
   /** Per-task token usage (see usage-runtime.ts, docs/costs.md). */
   private readonly usage: UsageRuntime;
+  /** Tasks named by their agent session's own title (see title-runtime.ts, docs/task-titles.md). */
+  private readonly titles: TitleRuntime;
   /** Settings reads/writes and config change reactions (see settings-runtime.ts). */
   private readonly settings: SettingsRuntime;
   /** Import existing work (see import-runtime.ts, docs/import.md). */
@@ -569,6 +581,18 @@ export class CoreManager implements CoreCommands {
       clock: deps.clock,
       logger: this.log,
       adapterFor: (task) => this.usageAdapterFor(task),
+      bindingFor: (taskId) => deps.bindings.getBindingForTask(taskId),
+      publish: (task) => this.publishTaskChange(task),
+    });
+    this.titles = new TitleRuntime({
+      tasks: deps.tasks,
+      sessions: deps.sessions,
+      clock: deps.clock,
+      logger: this.log,
+      adapterFor: async (task) => {
+        const adapter = await this.usageAdapterFor(task);
+        return adapter === "unsupported" ? undefined : adapter;
+      },
       bindingFor: (taskId) => deps.bindings.getBindingForTask(taskId),
       publish: (task) => this.publishTaskChange(task),
     });
@@ -1194,6 +1218,7 @@ export class CoreManager implements CoreCommands {
       type: type.id,
       stage: stage.id,
       title: input.title,
+      ...(input.titleSource === "prompt" ? { titleSource: "prompt" } : {}),
       initialPrompt: await this.adoptAttachments(
         id,
         input.initialPrompt,
@@ -1630,7 +1655,41 @@ export class CoreManager implements CoreCommands {
       initialPromptDeliveredAt: now,
       updatedAt: now,
     });
-    return task.initialPrompt;
+    // A leading `/command` takes the rest of the prompt as its arguments.
+    if (
+      task.titleSource !== "prompt" ||
+      leadingCommand(task.initialPrompt.trimStart())
+    ) {
+      return task.initialPrompt;
+    }
+    const adapter = await this.harnessFor(task).catch(() => undefined);
+    return adapter && asksAgentForTitle(task, adapter.capabilities.sessionTitle)
+      ? `${task.initialPrompt}\n\n${TITLE_REQUEST}`
+      : task.initialPrompt;
+  }
+
+  async setTaskTitleFromAgent(
+    taskId: string,
+    title: string,
+  ): Promise<AgentTitleResult> {
+    const cleaned = cleanAgentTitle(title);
+    if (!cleaned) throw new Error("title must not be empty");
+    await this.requireTask(taskId);
+    const now = this.deps.clock.now().toISOString();
+    let applied = false;
+    const task = await this.deps.tasks.patchTask(taskId, (current) => {
+      if (!agentTitleMayReplace(current.titleSource)) return undefined;
+      applied = true;
+      return {
+        ...current,
+        title: cleaned,
+        titleSource: "agent",
+        updatedAt: now,
+      };
+    });
+    if (!task) throw new Error(`Task not found: ${taskId}`);
+    if (applied) await this.publishTaskChange(task);
+    return { applied, title: task.title };
   }
 
   async releaseInitialPrompt(taskId: string): Promise<boolean> {
@@ -2402,6 +2461,9 @@ export class CoreManager implements CoreCommands {
     const task = await this.requireTask(id);
     const now = this.deps.clock.now().toISOString();
     const merged: Task = { ...task, ...patch, updatedAt: now };
+    if (patch.title !== undefined && patch.title !== task.title) {
+      delete merged.titleSource;
+    }
     // The app reporting a launch error is not the user changing the task.
     const onlyError = Object.keys(patch).every((key) => key === "lastError");
     const next: Task = onlyError ? merged : withTouch(merged, now);
@@ -3013,6 +3075,7 @@ export class CoreManager implements CoreCommands {
       type: type.id,
       stage: stage.id,
       title: input.title,
+      ...(input.titleSource === "prompt" ? { titleSource: "prompt" } : {}),
       initialPrompt,
       ...(repo ? { repositoryId: repo.id } : {}),
       ...(where.kind === "folder" ? { folderPath: where.path } : {}),
@@ -4856,7 +4919,7 @@ export class CoreManager implements CoreCommands {
   }
 
   async reportPresence(taskId: string, report: PresenceReport): Promise<void> {
-    const presence = this.requirePresence();
+    this.requirePresence();
     // The task's harness may give its own reports a different meaning
     // (Claude Code's "working" while only background work runs).
     const task = await this.deps.tasks.getTask(taskId).catch(() => undefined);
@@ -4879,7 +4942,7 @@ export class CoreManager implements CoreCommands {
       interpreted,
       tracking.lastBoundary,
     );
-    await presence.applyReport(taskId, (current) =>
+    await this.applyPresenceReport(taskId, (current) =>
       applyProgramStatus(current, {
         taskId,
         pid: report.pid,
@@ -4888,6 +4951,22 @@ export class CoreManager implements CoreCommands {
         at: report.at ?? this.deps.clock.now().toISOString(),
       }),
     );
+  }
+
+  /** Records a presence report; a turn it ends lets the session name the task (docs/task-titles.md). */
+  private async applyPresenceReport(
+    taskId: string,
+    next: (current: PresenceRecord | undefined) => PresenceRecord,
+  ): Promise<void> {
+    let wasRunning = false;
+    const record = await this.requirePresence().applyReport(
+      taskId,
+      (current) => {
+        wasRunning = current?.runningTurn === true;
+        return next(current);
+      },
+    );
+    if (wasRunning && !record.runningTurn) void this.titles.sync(taskId);
   }
 
   async reportTurnBoundary(
@@ -4912,7 +4991,7 @@ export class CoreManager implements CoreCommands {
     const record = await presence.read(taskId);
     if (!record || record.ended || record.pid !== pid) return;
     const at = boundary.at ?? this.deps.clock.now().toISOString();
-    await presence.applyReport(taskId, (current) =>
+    await this.applyPresenceReport(taskId, (current) =>
       current && (current.ended || current.pid !== pid)
         ? current
         : applyProgramStatus(current, {
@@ -4953,7 +5032,7 @@ export class CoreManager implements CoreCommands {
     if (!reading) return;
     const at = report.at ?? this.deps.clock.now().toISOString();
     const pid = record.pid;
-    await presence.applyReport(taskId, (current) =>
+    await this.applyPresenceReport(taskId, (current) =>
       current && (current.ended || current.pid !== pid)
         ? current
         : applyProgramStatus(current, {
@@ -4994,6 +5073,7 @@ export class CoreManager implements CoreCommands {
     );
     // The agent finished: snapshot its usage (docs/costs.md).
     await this.usage.update(taskId);
+    void this.titles.sync(taskId);
   }
 
   async reportTaskOutcome(

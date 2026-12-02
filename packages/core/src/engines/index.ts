@@ -18,6 +18,7 @@ export * from "./settings.js";
 export * from "./sources/index.js";
 export * from "./stage-behaviors.js";
 export * from "./task-nesting.js";
+export * from "./task-title.js";
 export * from "./task-transitions.js";
 export * from "./task-tree.js";
 export * from "./task-types.js";

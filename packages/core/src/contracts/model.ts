@@ -170,6 +170,15 @@ export interface CustomAgentConfig {
 }
 
 /**
+ * Where a task's title came from (docs/task-titles.md): `prompt` = the
+ * prompt's first line, standing in until a better one arrives; `session` =
+ * the agent session's own title (Claude Code's AI title, Codex's thread
+ * name, Cursor's chat title, Pi's session name); `agent` = the agent named
+ * it with the `set_task_title` tool. A user-written title has none.
+ */
+export type TaskTitleSource = "prompt" | "session" | "agent";
+
+/**
  * One unit of work on the board. Permanent (`"task"`) and scratch
  * (`"temp_task"`) work share a shape in phase 1; pi-home's richer
  * WorkspaceBinding/TemporaryWorkspace split (issue linkage, PR state,
@@ -199,6 +208,8 @@ export interface Task {
   /** How a Done task ended; set on entering Done, cleared on leaving it. */
   outcome?: import("./stages.js").TaskOutcome;
   title: string;
+  /** Who wrote `title` (docs/task-titles.md); absent = the user (never replaced automatically). */
+  titleSource?: TaskTitleSource;
   initialPrompt: string;
   /**
    * When `initialPrompt` was handed to the task's first harness session

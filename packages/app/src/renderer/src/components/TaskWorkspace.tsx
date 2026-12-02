@@ -3,6 +3,7 @@ import {
   type DockviewGroupPanel,
   DockviewReact,
   type DockviewReadyEvent,
+  type IDockviewPanel,
 } from "dockview-react";
 import type { JSX } from "react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -20,7 +21,7 @@ import {
   taskUrls,
   useTaskUrls,
 } from "../lib/task-urls";
-import { defaultTerminalTitle } from "../lib/terminal-title";
+import { defaultTerminalTitle, sessionTabTitle } from "../lib/terminal-title";
 import { cn } from "../lib/utils";
 import { firstPane } from "../lib/workspace-first-pane";
 import {
@@ -125,6 +126,8 @@ export const TaskWorkspace = memo(function TaskWorkspace({
     () => flattenBoard(columns).find((row) => row.task.id === taskId)?.task,
     [columns, taskId],
   );
+  const taskTitleRef = useRef(task?.title);
+  taskTitleRef.current = task?.title;
 
   // Re-resolved whenever the task changes column: a parked backlog task
   // has no binding yet, and Start creates one as it moves to In progress.
@@ -175,10 +178,7 @@ export const TaskWorkspace = memo(function TaskWorkspace({
         id: `${taskId}-terminal-${nextPanelId++}`,
         component: "terminal",
         tabComponent: "terminal",
-        // Initial title only — TerminalPane overwrites this on mount via
-        // dockview's panel api as soon as it knows pi's launch outcome, and
-        // tracks live OSC title changes after that (see lib/terminal-title).
-        title: defaultTerminalTitle({ cwd, primary: true }),
+        title: sessionTabTitle(taskTitleRef.current, cwd),
         params: { cwd, taskId, primary: true },
       });
       return;
@@ -193,11 +193,27 @@ export const TaskWorkspace = memo(function TaskWorkspace({
         id: `${taskId}-terminal-${nextPanelId++}`,
         component: "terminal",
         tabComponent: "terminal",
-        title: defaultTerminalTitle({ cwd, primary: true }),
+        title: sessionTabTitle(taskTitleRef.current, cwd),
         params: { cwd, taskId, primary: true },
       });
     }
   }, [api, first, cwd, taskId]);
+
+  // The agent session's tab is named after the task and follows its title
+  // (docs/task-titles.md), restored layouts included.
+  const taskTitle = task?.title;
+  useEffect(() => {
+    if (!api || !taskTitle) return;
+    const name = (panel: IDockviewPanel) => {
+      const params = panel.params as { primary?: boolean } | undefined;
+      if (params?.primary && panel.title !== taskTitle) {
+        panel.api.setTitle(taskTitle);
+      }
+    };
+    for (const panel of api.panels) name(panel);
+    const added = api.onDidAddPanel(name);
+    return () => added.dispose();
+  }, [api, taskTitle]);
 
   // Live layout persistence (task A item 3): every panel add/remove/move
   // (splits, tab drags, closes) re-saves this task's full dockview layout,

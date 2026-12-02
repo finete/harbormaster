@@ -197,6 +197,8 @@ export interface CreateTaskInput extends TaskAgentInput {
   /** The task's type (docs/language.md C2); default derived from the input (reviewer PR → review, in place → chat, else development). */
   type?: import("./stages.js").TaskTypeId;
   title: string;
+  /** `prompt`: `title` was derived from the prompt, so the agent's own title may replace it (docs/task-titles.md). Absent = the user's. */
+  titleSource?: "prompt";
   initialPrompt: string;
   kind?: TaskKind;
   repositoryId?: string;
@@ -242,7 +244,14 @@ export interface CreateTaskInput extends TaskAgentInput {
   start?: boolean;
 }
 
+/** `CoreCommands.setTaskTitleFromAgent`: whether the title changed, and the task's title now. */
+export interface AgentTitleResult {
+  applied: boolean;
+  title: string;
+}
+
 export interface UpdateTaskInput {
+  /** A new title is the user's: the agent's own titles never replace it (docs/task-titles.md). */
   title?: string;
   initialPrompt?: string;
   lastError?: string;
@@ -381,6 +390,8 @@ export interface LaunchTaskInput {
   /** Required for `relation: "child"`; optional provenance for `standalone` (a non-task Pi session has none). */
   fromTaskId?: string;
   title: string;
+  /** See `CreateTaskInput.titleSource`. */
+  titleSource?: "prompt";
   /** The user's objective; the kickoff contract (see `engines/launch-kickoff.ts`) is appended automatically. */
   prompt: string;
   /**
@@ -580,9 +591,20 @@ export interface CoreCommands extends StageCommandsContract {
    * Hand out the task's `initialPrompt` exactly once, for the first harness
    * session a frontend launches for it: returns the prompt and stamps
    * `initialPromptDeliveredAt`, or `undefined` when the prompt is empty or
-   * was already claimed.
+   * was already claimed. A task still titled from its prompt, on an agent
+   * that names no session by itself, gets the `set_task_title` request
+   * appended (docs/task-titles.md).
    */
   claimInitialPrompt(taskId: string): Promise<string | undefined>;
+  /**
+   * The task's agent names the task (the `set_task_title` tool,
+   * docs/task-titles.md). Applied unless the user wrote the title; rejects
+   * an empty title.
+   */
+  setTaskTitleFromAgent(
+    taskId: string,
+    title: string,
+  ): Promise<AgentTitleResult>;
   /**
    * The launch that carried the claimed initial prompt died before its
    * conversation began (the frontend saw the agent process exit right

@@ -479,13 +479,10 @@ test.describe("perf: UI stays responsive while a pi pane floods output", () => {
     ];
 
     writeFileSync(trigger, "go");
-    // Let the flood reach steady state before sampling: the recording sets
-    // Pi's own title ("π - <folder>").
-    await expect(window.getByTestId("terminal-tab").first()).toContainText(
-      "π - ",
-      { timeout: 20_000 },
-    );
-    // Intentional fixed wait: the tab title confirms the flood started, but the
+    // Let the flood reach steady state before sampling: the recording draws
+    // Pi's footer ("escape interrupt").
+    await expect(panel).toContainText("escape interrupt", { timeout: 20_000 });
+    // Intentional fixed wait: the footer confirms the flood started, but the
     // IPC batcher needs ~1s to fill its first 64K window to steady-state
     // throughput. There is no observable signal for "batcher at peak rate".
     await window.waitForTimeout(1_500);

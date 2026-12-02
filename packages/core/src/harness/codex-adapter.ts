@@ -48,6 +48,7 @@ import {
 } from "../access/codex-code-access.js";
 import { readCodexSessionUsage } from "../access/codex-session-usage-access.js";
 import { CodexSlashCommandAccess } from "../access/local-slash-command-access.js";
+import { CodexSessionTitleAccess } from "../access/session-title-access.js";
 import type {
   BuildLaunchSpecInput,
   HarnessAdapter,
@@ -62,6 +63,7 @@ import type {
   PresenceStatus,
   ReviewTarget,
   SessionLaunch,
+  SessionTitleQuery,
   SlashCommand,
 } from "../contracts/harness.js";
 import type { HarnessMessagingCapabilities } from "../contracts/messaging.js";
@@ -154,6 +156,7 @@ export const CODEX_CAPABILITIES: HarnessCapabilities = {
   trustPrompt: true,
   fork: true,
   review: true,
+  sessionTitle: "generated",
 };
 
 /** Text only: attachments travel as the copies' paths in the text (`codex queue` takes no files). */
@@ -363,9 +366,13 @@ export class CodexHarnessAdapter implements HarnessAdapter {
   private readonly transcripts: CodexTranscriptAccess;
   private readonly slashCommands: HarnessSlashCommandAccess;
   private readonly cliPath: string | undefined;
+  private readonly titles: CodexSessionTitleAccess;
 
   constructor(options: CodexHarnessAdapterOptions = {}) {
     this.readPresence = createPresenceReader(options);
+    this.titles = new CodexSessionTitleAccess(
+      () => options.homeDir ?? codexHomeDir(),
+    );
     const access = options.homeDir ? { homeDir: options.homeDir } : {};
     this.models = options.models ?? new CodexModelCatalogAccess(access);
     this.transcripts =
@@ -386,6 +393,17 @@ export class CodexHarnessAdapter implements HarnessAdapter {
   /** Per-model tokens from the rollout (`token_usage_record` lines); no cost. */
   readSessionUsage(sessionPath: string): Promise<SessionUsage | undefined> {
     return readCodexSessionUsage(sessionPath);
+  }
+
+  /** The thread's name in `session_index.jsonl` (Codex names every thread). */
+  async readSessionTitle({
+    sessionId,
+    sessionPath,
+  }: SessionTitleQuery): Promise<string | undefined> {
+    const id =
+      sessionId ??
+      (sessionPath ? codexSessionIdFromPath(sessionPath) : undefined);
+    return id ? this.titles.read(id) : undefined;
   }
 
   async defaults(): Promise<

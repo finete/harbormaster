@@ -80,6 +80,7 @@ export function customAgentCapabilities(
     trustPrompt: false,
     fork: false,
     review: Boolean(config.reviewCommand?.trim()),
+    sessionTitle: "none",
   };
 }
 

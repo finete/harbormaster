@@ -25,6 +25,7 @@ import {
   storePrefs,
   submitBlocker,
   submitTitle,
+  submitTitleSource,
   typeFolder,
   usesPullRequest,
   WHERE_CLONE,
@@ -251,6 +252,19 @@ describe("planSubmit", () => {
         null,
       ).input,
     ).toMatchObject({ type: "spike" });
+  });
+
+  it("marks a title taken from the prompt, so the agent's own title may replace it", () => {
+    const untitled = { ...ready, title: "  " };
+    for (const action of ["start", "park", "background"] as const) {
+      expect(planSubmit(untitled, action, null).input).toMatchObject({
+        title: "look at /tmp/clipboard-1.png",
+        titleSource: "prompt",
+      });
+      expect(planSubmit(ready, action, null).input).not.toHaveProperty(
+        "titleSource",
+      );
+    }
   });
 
   it("only a background run carries the permission switch, and only when set", () => {
@@ -620,6 +634,20 @@ describe("PR URL + role (Review type, Attach a PR)", () => {
     expect(
       planSubmit({ ...draft, type: "development" }, "park", null, pr).input,
     ).not.toHaveProperty("start");
+  });
+
+  it("a PR's title is no prompt title; a prompt line standing in for an attached PR's is", () => {
+    const untitled = { ...draft, title: "", prompt: "Check the cache" };
+    expect(submitTitleSource(untitled, pr)).toBeUndefined();
+    expect(submitTitleSource({ ...untitled, type: "development" }, pr)).toBe(
+      "prompt",
+    );
+    expect(
+      submitTitleSource({ ...untitled, type: "development", prompt: "" }, pr),
+    ).toBeUndefined();
+    expect(
+      planSubmit({ ...untitled, type: "development" }, "start", null, pr).input,
+    ).toMatchObject({ title: "Check the cache", titleSource: "prompt" });
   });
 
   it("round-trips through storage (a Review draft included) and counts as content", () => {

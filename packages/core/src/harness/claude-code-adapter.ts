@@ -36,6 +36,7 @@ import {
   readClaudeSessionUsage,
 } from "../access/claude-session-usage-access.js";
 import { ClaudeSlashCommandAccess } from "../access/local-slash-command-access.js";
+import { ClaudeSessionTitleAccess } from "../access/session-title-access.js";
 import {
   type BuildLaunchSpecInput,
   type ExpectedSessionFile,
@@ -51,6 +52,7 @@ import {
   type ProgramStatusReading,
   PTY_TYPING_CHANNEL,
   type SessionLaunch,
+  type SessionTitleQuery,
   type SlashCommand,
 } from "../contracts/harness.js";
 import type { HarnessMessagingCapabilities } from "../contracts/messaging.js";
@@ -148,6 +150,7 @@ export const CLAUDE_CODE_CAPABILITIES: HarnessCapabilities = {
   trustPrompt: true,
   fork: true,
   review: true,
+  sessionTitle: "generated",
 };
 
 /** Hooks deliver text: steer (PostToolUse), followUp (Stop block), catch-up (UserPromptSubmit). No inline images: the text names the copied file. */
@@ -364,6 +367,7 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
   private readonly slashCommands: HarnessSlashCommandAccess;
   private readonly cliPath: string | undefined;
   private readonly configDir: string | undefined;
+  private readonly titles = new ClaudeSessionTitleAccess();
 
   constructor(options: ClaudeCodeHarnessAdapterOptions = {}) {
     this.readPresence = createPresenceReader(options);
@@ -404,6 +408,13 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
    */
   readSessionUsage(sessionPath: string): Promise<SessionUsage | undefined> {
     return readClaudeSessionUsage(sessionPath);
+  }
+
+  /** The transcript's `/rename` title, else Claude's AI title. */
+  async readSessionTitle({
+    sessionPath,
+  }: SessionTitleQuery): Promise<string | undefined> {
+    return sessionPath ? this.titles.read(sessionPath) : undefined;
   }
 
   /** The subagent transcripts `readSessionUsage` also counts. */
