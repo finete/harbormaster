@@ -166,7 +166,7 @@ export function StatusDot({
   );
 }
 
-function PrChip({ task }: { task: Task }): JSX.Element | null {
+export function PrChip({ task }: { task: Task }): JSX.Element | null {
   const pr = task.pr;
   if (!pr) return null;
   const url = pullRequestUrl(task);
