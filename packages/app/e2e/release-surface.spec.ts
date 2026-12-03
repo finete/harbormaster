@@ -229,6 +229,12 @@ test("a newer GitHub release, fetched through Chromium's TLS stack, shows a clos
     "Homebrew finished without installing a new version.",
   );
   expect(brewCalls()).toEqual(["update", "upgrade --cask harbormaster"]);
+  expect(
+    readFileSync(
+      path.join(stateDir, "electron-profile", "logs", "brew-update.log"),
+      "utf8",
+    ),
+  ).toContain("fake-brew upgrade --cask harbormaster");
   expect(mainOutput).not.toContain("[main] restart requested");
   rmSync(brewReleasePath);
   await expect(window.getByTestId("update-banner-command")).toHaveText(

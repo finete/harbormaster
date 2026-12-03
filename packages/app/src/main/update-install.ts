@@ -2,6 +2,15 @@
 // check that the installed app really changed (app-bundle-guard.ts) before
 // main relaunches into it.
 import { spawn } from "node:child_process";
+import {
+  appendFileSync,
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
+import { dirname } from "node:path";
 
 export const BREW_UPDATE_ARGS = ["update"];
 export const BREW_UPGRADE_ARGS = ["upgrade", "--cask", "harbormaster"];
@@ -64,29 +73,53 @@ export async function installUpdate(deps: {
   };
 }
 
-/** Runs `command args` with no stdin, so a brew prompt fails instead of hanging. */
+function readFrom(path: string, offset: number): string {
+  try {
+    return readFileSync(path)
+      .subarray(offset)
+      .toString()
+      .slice(-OUTPUT_TAIL_CHARS);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Runs `command args` with no stdin, so a brew prompt fails instead of
+ * hanging, and its output appended to `logPath` rather than piped: brew
+ * outlives an app quit mid-install, and a closed pipe would abort it
+ * halfway through swapping the app bundle.
+ */
 export function spawnBrew(
   command: string,
   args: string[],
+  logPath: string,
   timeoutMs = BREW_TIMEOUT_MS,
 ): Promise<BrewRun> {
   return new Promise((resolve) => {
-    let output = "";
-    const append = (chunk: Buffer): void => {
-      output = (output + chunk.toString()).slice(-OUTPUT_TAIL_CHARS);
-    };
-    const child = spawn(command, args, {
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: true,
-      env: {
-        ...process.env,
-        HOMEBREW_NO_AUTO_UPDATE: "1",
-        HOMEBREW_NO_ENV_HINTS: "1",
-        HOMEBREW_NO_COLOR: "1",
-      },
-    });
-    // brew's own children (curl, git) hold the output pipes open, so the
-    // whole process group goes, not just brew.
+    mkdirSync(dirname(logPath), { recursive: true });
+    appendFileSync(
+      logPath,
+      `[${new Date().toISOString()}] $ ${command} ${args.join(" ")}\n`,
+    );
+    const offset = statSync(logPath).size;
+    const fd = openSync(logPath, "a");
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(command, args, {
+        stdio: ["ignore", fd, fd],
+        detached: true,
+        env: {
+          ...process.env,
+          HOMEBREW_NO_AUTO_UPDATE: "1",
+          HOMEBREW_NO_ENV_HINTS: "1",
+          HOMEBREW_NO_COLOR: "1",
+        },
+      });
+    } finally {
+      closeSync(fd);
+    }
+    // brew's own children (curl, git) would outlive a kill of brew alone.
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -94,8 +127,6 @@ export function spawnBrew(
         if (child.pid) process.kill(-child.pid, "SIGTERM");
       } catch {}
     }, timeoutMs);
-    child.stdout.on("data", append);
-    child.stderr.on("data", append);
     child.once("error", (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
       resolve({
@@ -108,6 +139,7 @@ export function spawnBrew(
     });
     child.once("close", (code, signal) => {
       clearTimeout(timer);
+      const output = readFrom(logPath, offset);
       const run = `${command} ${args.join(" ")}`;
       if (timedOut) {
         resolve({

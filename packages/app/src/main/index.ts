@@ -6,6 +6,7 @@ import {
   type FSWatcher,
   mkdirSync,
   readFileSync,
+  rmSync,
   statSync,
   watch,
   writeFileSync,
@@ -2971,9 +2972,11 @@ let updateInstall: Promise<UpdateInstallResult> | undefined;
 
 function installUpdateAndRestart(): Promise<UpdateInstallResult> {
   updateInstall ??= (async () => {
-    console.log("[main] installing update with Homebrew");
+    const logPath = join(app.getPath("userData"), "logs", "brew-update.log");
+    console.log(`[main] installing update with Homebrew (output: ${logPath})`);
+    rmSync(logPath, { force: true });
     const result = await installUpdate({
-      run: (args) => spawnBrew(brewCommand, args),
+      run: (args) => spawnBrew(brewCommand, args, logPath),
       replaced: () => !appBundleGuard || checkInstalledUpdate() !== undefined,
     });
     if (result.ok) {

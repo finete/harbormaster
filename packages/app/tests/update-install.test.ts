@@ -1,4 +1,10 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -95,33 +101,46 @@ describe("spawnBrew", () => {
     dir = undefined;
   });
 
+  function scratch(): string {
+    dir ??= mkdtempSync(path.join(tmpdir(), "hm-brew-"));
+    return dir;
+  }
+
   function script(body: string): string {
-    dir = mkdtempSync(path.join(tmpdir(), "hm-brew-"));
-    const file = path.join(dir, "brew");
+    const file = path.join(scratch(), "brew");
     writeFileSync(file, `#!/bin/sh\n${body}\n`);
     chmodSync(file, 0o755);
     return file;
   }
 
-  it("passes args, collects stdout and stderr, gives no stdin, and sets Homebrew's quiet env", async () => {
+  it("passes args, logs stdout and stderr to the file and returns this run's part, gives no stdin, and sets Homebrew's quiet env", async () => {
     const brew = script(
       'echo "args: $*"; echo "auto: $HOMEBREW_NO_AUTO_UPDATE" >&2; read line && echo "got stdin"; exit 3',
     );
-    const result = await spawnBrew(brew, ["upgrade", "--cask", "harbormaster"]);
+    const log = path.join(scratch(), "logs", "brew-update.log");
+    await spawnBrew(brew, ["update"], log);
+    const result = await spawnBrew(
+      brew,
+      ["upgrade", "--cask", "harbormaster"],
+      log,
+    );
     expect(result.code).toBe(3);
-    expect(result.output).toContain("args: upgrade --cask harbormaster");
-    expect(result.output).toContain("auto: 1");
-    expect(result.output).not.toContain("got stdin");
+    expect(result.output).toBe("args: upgrade --cask harbormaster\nauto: 1\n");
+    const written = readFileSync(log, "utf8");
+    expect(written).toContain("args: update\n");
+    expect(written).toMatch(/\] \$ .*brew upgrade --cask harbormaster\n/);
+    expect(written).not.toContain("got stdin");
   });
 
   it("reports a missing brew and a timed-out one as failures", async () => {
-    const missing = await spawnBrew("/nonexistent/brew", ["update"]);
+    const log = path.join(scratch(), "brew-update.log");
+    const missing = await spawnBrew("/nonexistent/brew", ["update"], log);
     expect(missing).toEqual({
       code: null,
       output: "Error: Homebrew (/nonexistent/brew) was not found.",
     });
     const brew = script("sleep 30");
-    const stuck = await spawnBrew(brew, ["update"], 100);
+    const stuck = await spawnBrew(brew, ["update"], log, 100);
     expect(stuck.code).toBeNull();
     expect(brewErrorLine(stuck.output)).toBe(
       `Error: ${brew} update timed out after 0s.`,

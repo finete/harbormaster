@@ -121,7 +121,7 @@ function UpdateCard({
 
   const start = (): void => {
     setInstall({ phase: "installing" });
-    window.harbormaster.app.installUpdate().then(
+    void window.harbormaster.app.installUpdate().then(
       (result) => {
         if (!result.ok) setInstall({ phase: "failed", error: result.error });
       },
