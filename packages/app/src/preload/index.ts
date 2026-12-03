@@ -71,6 +71,7 @@ import type {
   ToDoneForce,
   ToDoneResult,
   UpdateInfo,
+  UpdateInstallResult,
   UpdateTaskInput,
   WorktreeStatus,
 } from "./api";
@@ -492,6 +493,8 @@ const api: HarbormasterApi = {
     },
     restartToUpdate: (): Promise<void> =>
       ipcRenderer.invoke("app:restartToUpdate"),
+    installUpdate: (): Promise<UpdateInstallResult> =>
+      ipcRenderer.invoke("app:installUpdate"),
     copyText: (text: string): Promise<void> =>
       ipcRenderer.invoke("app:copyText", text),
     exportDiagnostics: (): Promise<string | null> =>
