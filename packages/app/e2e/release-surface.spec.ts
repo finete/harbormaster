@@ -63,7 +63,11 @@ let brewReleasePath: string;
 const mainProcessErrors: string[] = [];
 let mainOutput = "";
 
-/** Logs each call; `upgrade` waits for `brewReleasePath` to exist, then exits 0 (the spec swaps the bundle itself). */
+/**
+ * Logs each call; `upgrade` waits for `brewReleasePath` to exist, then exits
+ * 0 (the spec swaps the bundle itself). brew runs detached, so the wait also
+ * ends with the state dir or after 60 s: a failed run must not leak it.
+ */
 function writeFakeBrew(dir: string): string {
   const file = path.join(dir, "fake-brew");
   writeFileSync(
@@ -71,7 +75,11 @@ function writeFakeBrew(dir: string): string {
     `#!/bin/sh
 printf '%s\\n' "$*" >> '${brewCallsPath}'
 if [ "$1" = "upgrade" ]; then
-  while [ ! -f '${brewReleasePath}' ]; do sleep 0.1; done
+  i=0
+  while [ ! -f '${brewReleasePath}' ] && [ -d '${dir}' ] && [ $i -lt 600 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
 fi
 `,
   );
