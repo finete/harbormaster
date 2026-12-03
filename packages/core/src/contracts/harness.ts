@@ -386,7 +386,7 @@ export interface HarnessCapabilities {
   sessionTitle: "generated" | "named" | "none";
 }
 
-/** A session's own title; `byUser` when a person gave it (Claude Code's `/rename`, Pi's `/name`), not the agent. */
+/** A session's own title; `byUser` when a person gave it (Claude Code's `/rename`), not the agent. */
 export interface SessionTitle {
   title: string;
   byUser: boolean;

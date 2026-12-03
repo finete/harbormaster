@@ -84,7 +84,7 @@ export class TitleRuntime {
       ...(binding.sessionId ? { sessionId: binding.sessionId } : {}),
       ...(sessionPath ? { sessionPath } : {}),
     });
-    const title = cleanAgentTitle(read?.title);
+    const title = read?.byUser ? read.title : cleanAgentTitle(read?.title);
     if (!read || !title) return;
     const now = this.deps.clock.now().toISOString();
     let changed = false;

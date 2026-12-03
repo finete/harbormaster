@@ -289,15 +289,17 @@ describe("the session's own title", () => {
     const task = await startedTask(manager);
     await manager.setTaskTitleFromAgent(task.id, "Agent's name");
 
-    harness.sessionTitle = { title: "Renamed in Claude", byUser: true };
+    const renamed =
+      `Renamed in Claude ${"and kept whole like a sidebar rename ".repeat(3)}`.trim();
+    harness.sessionTitle = { title: renamed, byUser: true };
     await titles.sync(task.id);
-    expect(await titleOf(task.id)).toEqual({ title: "Renamed in Claude" });
+    expect(await titleOf(task.id)).toEqual({ title: renamed });
 
     const reads = harness.queries.length;
     harness.sessionTitle = { title: "Renamed again", byUser: true };
     await titles.sync(task.id);
     expect(harness.queries).toHaveLength(reads);
-    expect(await titleOf(task.id)).toEqual({ title: "Renamed in Claude" });
+    expect(await titleOf(task.id)).toEqual({ title: renamed });
   });
 
   it("never touches a title the user wrote", async () => {

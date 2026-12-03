@@ -395,7 +395,7 @@ export class PiHarnessAdapter implements HarnessAdapter {
     return readPiSessionUsage(sessionPath);
   }
 
-  /** The session's `/name`; Pi names none by itself. */
+  /** The session's name (`/name`, `--name`, an extension's); Pi names none by itself. */
   async readSessionTitle({
     sessionPath,
   }: SessionTitleQuery): Promise<SessionTitle | undefined> {

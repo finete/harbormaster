@@ -51,13 +51,13 @@ describe("readSessionTitle on recorded sessions", () => {
     expect(await claude.readSessionTitle({ cwd: "/wt" })).toBeUndefined();
   });
 
-  it("Pi: the session's /name, always a person's", async () => {
+  it("Pi: the session's name, never told to be a person's", async () => {
     expect(
       await new PiHarnessAdapter().readSessionTitle({
         cwd: "/wt",
         sessionPath: PI_SESSION,
       }),
-    ).toEqual({ title: "Import fixture session", byUser: true });
+    ).toEqual({ title: "Import fixture session", byUser: false });
   });
 
   it("Codex: the thread's last name in session_index.jsonl", async () => {

@@ -1,11 +1,12 @@
 // Resource Access: the agents' own session titles (docs/task-titles.md),
 // read where each agent writes them (formats in docs/import.md F1-F5):
 // Claude Code's transcript (`custom-title` from `/rename`, a person's, wins
-// over `ai-title`), Pi's session file (the last `session_info` name: only
-// `/name` or an extension sets one), Codex's `session_index.jsonl` (the last
-// `thread_name` per id) and Cursor's chat `meta.json` (`title`). Codex and
-// Cursor write a rename where they write their own names, so theirs never
-// count as a person's. Read at every turn end, so the append-only files are
+// over `ai-title`), Pi's session file (the last `session_info` name),
+// Codex's `session_index.jsonl` (the last `thread_name` per id) and Cursor's
+// chat `meta.json` (`title`). Pi writes the same `session_info` for `/name`,
+// `--name` and an extension's `pi.setSessionName()`, and Codex and Cursor
+// write a rename where they write their own names, so none of theirs count
+// as a person's. Read at every turn end, so the append-only files are
 // scanned incrementally: each read parses only the lines added since the
 // previous one.
 
@@ -151,7 +152,7 @@ export class ClaudeSessionTitleAccess {
 
 const SESSION_INFO = Buffer.from('"type":"session_info"');
 
-/** Pi: the session file's last `session_info` name (`/name`). */
+/** Pi: the session file's last `session_info` name (`/name`, `--name` or an extension's `pi.setSessionName()`, not told apart). */
 export class PiSessionTitleAccess {
   private readonly scanner = new AppendedLinesScanner<{
     name: string | undefined;
@@ -168,7 +169,7 @@ export class PiSessionTitleAccess {
 
   async read(sessionPath: string): Promise<SessionTitle | undefined> {
     const state = await this.scanner.scan(sessionPath).catch(() => undefined);
-    return titled(state?.name, true);
+    return titled(state?.name, false);
   }
 }
 
