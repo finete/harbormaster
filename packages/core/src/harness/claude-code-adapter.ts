@@ -52,6 +52,7 @@ import {
   type ProgramStatusReading,
   PTY_TYPING_CHANNEL,
   type SessionLaunch,
+  type SessionTitle,
   type SessionTitleQuery,
   type SlashCommand,
 } from "../contracts/harness.js";
@@ -413,7 +414,7 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
   /** The transcript's `/rename` title, else Claude's AI title. */
   async readSessionTitle({
     sessionPath,
-  }: SessionTitleQuery): Promise<string | undefined> {
+  }: SessionTitleQuery): Promise<SessionTitle | undefined> {
     return sessionPath ? this.titles.read(sessionPath) : undefined;
   }
 

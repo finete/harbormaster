@@ -24,6 +24,7 @@ import type {
   LaunchSpec,
   PresenceStatus,
   SessionLaunch,
+  SessionTitle,
   SessionTitleQuery,
   SlashCommand,
 } from "../contracts/harness.js";
@@ -397,7 +398,7 @@ export class PiHarnessAdapter implements HarnessAdapter {
   /** The session's `/name`; Pi names none by itself. */
   async readSessionTitle({
     sessionPath,
-  }: SessionTitleQuery): Promise<string | undefined> {
+  }: SessionTitleQuery): Promise<SessionTitle | undefined> {
     return sessionPath ? this.titles.read(sessionPath) : undefined;
   }
 

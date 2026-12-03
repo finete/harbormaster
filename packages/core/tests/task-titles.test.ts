@@ -18,12 +18,14 @@ import type {
   HarnessModelCatalog,
   LaunchSpec,
   PresenceStatus,
+  SessionTitle,
   SessionTitleQuery,
 } from "../src/contracts/harness.js";
 import type { Clock, GitRepositoryAccess } from "../src/contracts/index.js";
 import { noopCoreLogger } from "../src/contracts/logger.js";
 import type { Task } from "../src/contracts/model.js";
 import {
+  adoptSessionTitle,
   asksAgentForTitle,
   cleanAgentTitle,
   MAX_AGENT_TITLE_CHARS,
@@ -62,7 +64,7 @@ class TitleHarness implements Partial<HarnessAdapter> {
   };
   readonly capabilities: Pick<HarnessCapabilities, "sessionTitle">;
   /** What the session calls itself right now. */
-  sessionTitle: string | undefined;
+  sessionTitle: SessionTitle | undefined;
   readonly queries: SessionTitleQuery[] = [];
   constructor(sessionTitle: HarnessCapabilities["sessionTitle"]) {
     this.capabilities = { sessionTitle };
@@ -190,8 +192,39 @@ describe("cleanAgentTitle", () => {
 
   it("cuts a long title at a word", () => {
     const long = cleanAgentTitle(`${"word ".repeat(40)}end`) ?? "";
-    expect(long.length).toBeLessThanOrEqual(MAX_AGENT_TITLE_CHARS);
+    expect(long.length).toBeLessThanOrEqual(MAX_AGENT_TITLE_CHARS + 1);
     expect(long.endsWith("word\u2026")).toBe(true);
+  });
+});
+
+describe("adoptSessionTitle", () => {
+  const agent = { title: "Agent title", byUser: false };
+  const person = { title: "Person title", byUser: true };
+
+  it("lets the agent's own title replace only the prompt's first line", () => {
+    expect(
+      adoptSessionTitle({ title: "p", titleSource: "prompt" }, agent),
+    ).toEqual({
+      title: "Agent title",
+      titleSource: "session",
+    });
+    for (const titleSource of ["session", "agent"] as const) {
+      expect(
+        adoptSessionTitle({ title: "t", titleSource }, agent),
+      ).toBeUndefined();
+    }
+    expect(
+      adoptSessionTitle({ title: "Agent title", titleSource: "prompt" }, agent),
+    ).toBeUndefined();
+  });
+
+  it("makes a person's rename the user's title over anything but the user's", () => {
+    for (const titleSource of ["prompt", "session", "agent"] as const) {
+      expect(adoptSessionTitle({ title: "t", titleSource }, person)).toEqual({
+        title: "Person title",
+      });
+    }
+    expect(adoptSessionTitle({ title: "Mine" }, person)).toBeUndefined();
   });
 });
 
@@ -215,7 +248,7 @@ describe("the session's own title", () => {
     const changed = vi.fn();
     events.on("task-changed", changed);
 
-    harness.sessionTitle = "Flaky login test";
+    harness.sessionTitle = { title: "Flaky login test", byUser: false };
     await manager.reportPresence(task.id, { pid: 4242, state: "working" });
     expect(harness.queries).toEqual([]);
     await manager.reportPresence(task.id, { pid: 4242, state: "idle" });
@@ -233,29 +266,55 @@ describe("the session's own title", () => {
     });
   });
 
-  it("follows a later session title, never a title the user wrote", async () => {
+  it("takes the agent's own title once: a later one never renames the task", async () => {
     const harness = new TitleHarness("generated");
     const manager = build(harness);
     const titles = runtime(harness);
     const task = await startedTask(manager);
 
-    harness.sessionTitle = "First name";
+    harness.sessionTitle = { title: "First name", byUser: false };
     await titles.sync(task.id);
-    harness.sessionTitle = "Better name";
+    harness.sessionTitle = { title: "Later name", byUser: false };
     await titles.sync(task.id);
     expect(await titleOf(task.id)).toEqual({
-      title: "Better name",
+      title: "First name",
       titleSource: "session",
     });
+  });
+
+  it("makes a person's rename in the agent the user's title, then reads no more", async () => {
+    const harness = new TitleHarness("generated");
+    const manager = build(harness);
+    const titles = runtime(harness);
+    const task = await startedTask(manager);
+    await manager.setTaskTitleFromAgent(task.id, "Agent's name");
+
+    harness.sessionTitle = { title: "Renamed in Claude", byUser: true };
+    await titles.sync(task.id);
+    expect(await titleOf(task.id)).toEqual({ title: "Renamed in Claude" });
+
+    const reads = harness.queries.length;
+    harness.sessionTitle = { title: "Renamed again", byUser: true };
+    await titles.sync(task.id);
+    expect(harness.queries).toHaveLength(reads);
+    expect(await titleOf(task.id)).toEqual({ title: "Renamed in Claude" });
+  });
+
+  it("never touches a title the user wrote", async () => {
+    const harness = new TitleHarness("generated");
+    const manager = build(harness);
+    const titles = runtime(harness);
+    const task = await startedTask(manager);
 
     await manager.updateTaskState(task.id, { title: "Mine" });
-    harness.sessionTitle = "Agent's name";
+    harness.sessionTitle = { title: "Agent's name", byUser: false };
     await titles.sync(task.id);
     expect(await titleOf(task.id)).toEqual({ title: "Mine" });
 
     const typed = await startedTask(manager, { title: "Typed" });
     await titles.sync(typed.id);
     expect(await titleOf(typed.id)).toEqual({ title: "Typed" });
+    expect(harness.queries).toEqual([]);
   });
 
   it("leaves the prompt title while the session has none", async () => {
@@ -284,7 +343,7 @@ describe("set_task_title", () => {
       { taskId: task.id },
     );
     expect(result.text).toBe('Task renamed to "Login test flake".');
-    harness.sessionTitle = "Session name";
+    harness.sessionTitle = { title: "Session name", byUser: false };
     await titles.sync(task.id);
     expect(await titleOf(task.id)).toEqual({
       title: "Login test flake",

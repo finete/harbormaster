@@ -1,9 +1,9 @@
 // Manager helper: adopts an agent session's own title as its task's title
 // (docs/task-titles.md). Triggered by CoreManager when a turn ends and when
-// the session ends; reads the title through the task's harness adapter and
-// renames a task still titled from its prompt (or from an earlier session
-// title). A title the user wrote, or the agent set with `set_task_title`,
-// is never touched. Never throws into those commands.
+// the session ends; reads the title through the task's harness adapter
+// while the task's title is not the user's: the agent's own title replaces
+// only the prompt's first line, a person's rename in the agent becomes the
+// user's title (`engines/task-title.ts`). Never throws into those commands.
 
 import type { HarnessAdapter } from "../contracts/harness.js";
 import type { CoreLogger } from "../contracts/logger.js";
@@ -14,8 +14,9 @@ import type {
   TaskStateAccess,
 } from "../contracts/services.js";
 import {
+  adoptSessionTitle,
   cleanAgentTitle,
-  sessionTitleMayReplace,
+  isUserTitle,
 } from "../engines/task-title.js";
 import { logErrorMessage } from "../utilities/timed.js";
 import { boundSessionFile, sessionCwd } from "./usage-runtime.js";
@@ -68,7 +69,7 @@ export class TitleRuntime {
 
   private async syncOnce(taskId: string): Promise<void> {
     const task = await this.deps.tasks.getTask(taskId);
-    if (!task || !sessionTitleMayReplace(task.titleSource)) return;
+    if (!task || isUserTitle(task.titleSource)) return;
     const adapter = await this.deps.adapterFor(task);
     if (!adapter?.readSessionTitle) return;
     const binding = await this.deps.bindingFor(taskId);
@@ -78,25 +79,21 @@ export class TitleRuntime {
       binding.sessionPath ??
       (await boundSessionFile(task, binding, adapter, this.deps.sessions));
     if (!binding.sessionId && !sessionPath) return;
-    const title = cleanAgentTitle(
-      await adapter.readSessionTitle({
-        cwd,
-        ...(binding.sessionId ? { sessionId: binding.sessionId } : {}),
-        ...(sessionPath ? { sessionPath } : {}),
-      }),
-    );
-    if (!title) return;
+    const read = await adapter.readSessionTitle({
+      cwd,
+      ...(binding.sessionId ? { sessionId: binding.sessionId } : {}),
+      ...(sessionPath ? { sessionPath } : {}),
+    });
+    const title = cleanAgentTitle(read?.title);
+    if (!read || !title) return;
     const now = this.deps.clock.now().toISOString();
     let changed = false;
     const renamed = await this.deps.tasks.patchTask(taskId, (current) => {
-      if (
-        current.title === title ||
-        !sessionTitleMayReplace(current.titleSource)
-      ) {
-        return undefined;
-      }
+      const next = adoptSessionTitle(current, { title, byUser: read.byUser });
+      if (!next) return undefined;
       changed = true;
-      return { ...current, title, titleSource: "session", updatedAt: now };
+      const { titleSource: _previous, ...rest } = current;
+      return { ...rest, ...next, updatedAt: now };
     });
     if (!renamed || !changed) return;
     this.deps.logger.info("session", `task ${taskId} named by its session`, {

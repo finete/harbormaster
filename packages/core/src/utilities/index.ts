@@ -2,6 +2,7 @@ export * from "./atomic-json.js";
 export * from "./canonical-path.js";
 export * from "./concurrency.js";
 export * from "./core-log.js";
+export * from "./cut-at-word.js";
 export * from "./defaults.js";
 export * from "./event-bus.js";
 export * from "./file-lock.js";

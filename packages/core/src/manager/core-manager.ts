@@ -257,9 +257,9 @@ import {
   reparentRefusal,
 } from "../engines/task-nesting.js";
 import {
-  agentTitleMayReplace,
   asksAgentForTitle,
   cleanAgentTitle,
+  isUserTitle,
   TITLE_REQUEST,
 } from "../engines/task-title.js";
 import {
@@ -1655,7 +1655,7 @@ export class CoreManager implements CoreCommands {
       initialPromptDeliveredAt: now,
       updatedAt: now,
     });
-    // A leading `/command` takes the rest of the prompt as its arguments.
+    // A leading `/command` or `$skill` takes the rest of the prompt as its arguments.
     if (
       task.titleSource !== "prompt" ||
       leadingCommand(task.initialPrompt.trimStart())
@@ -1677,7 +1677,7 @@ export class CoreManager implements CoreCommands {
     const now = this.deps.clock.now().toISOString();
     let applied = false;
     const task = await this.deps.tasks.patchTask(taskId, (current) => {
-      if (!agentTitleMayReplace(current.titleSource)) return undefined;
+      if (isUserTitle(current.titleSource)) return undefined;
       applied = true;
       return {
         ...current,

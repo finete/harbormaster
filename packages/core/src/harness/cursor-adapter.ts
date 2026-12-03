@@ -61,6 +61,7 @@ import type {
   LaunchSpec,
   PresenceStatus,
   SessionLaunch,
+  SessionTitle,
   SessionTitleQuery,
 } from "../contracts/harness.js";
 import { PTY_TYPING_CHANNEL } from "../contracts/harness.js";
@@ -399,7 +400,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
   async readSessionTitle({
     sessionId,
     sessionPath,
-  }: SessionTitleQuery): Promise<string | undefined> {
+  }: SessionTitleQuery): Promise<SessionTitle | undefined> {
     const id =
       sessionId ??
       (sessionPath ? cursorSessionIdFromPath(sessionPath) : undefined);

@@ -386,6 +386,12 @@ export interface HarnessCapabilities {
   sessionTitle: "generated" | "named" | "none";
 }
 
+/** A session's own title; `byUser` when a person gave it (Claude Code's `/rename`, Pi's `/name`), not the agent. */
+export interface SessionTitle {
+  title: string;
+  byUser: boolean;
+}
+
 /** Which session `HarnessAdapter.readSessionTitle` reads: whatever the harness needs to find it. */
 export interface SessionTitleQuery {
   /** The folder the session runs in. */
@@ -489,7 +495,9 @@ export interface HarnessAdapter {
    * the harness last wrote it; `undefined` when it has none yet or the
    * session cannot be found. Never throws. Absent = `sessionTitle: "none"`.
    */
-  readSessionTitle?(query: SessionTitleQuery): Promise<string | undefined>;
+  readSessionTitle?(
+    query: SessionTitleQuery,
+  ): Promise<SessionTitle | undefined>;
 
   /**
    * The files besides `sessionPath` whose changes move its usage (Claude

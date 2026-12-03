@@ -1,14 +1,17 @@
 // Resource Access: the agents' own session titles (docs/task-titles.md),
 // read where each agent writes them (formats in docs/import.md F1-F5):
-// Claude Code's transcript (`custom-title` from `/rename` wins over
-// `ai-title`), Pi's session file (the last `session_info` name), Codex's
-// `session_index.jsonl` (the last `thread_name` per id) and Cursor's chat
-// `meta.json` (`title`). Read at every turn end, so the append-only files
-// are scanned incrementally: each read parses only the lines added since
-// the previous one.
+// Claude Code's transcript (`custom-title` from `/rename`, a person's, wins
+// over `ai-title`), Pi's session file (the last `session_info` name: only
+// `/name` or an extension sets one), Codex's `session_index.jsonl` (the last
+// `thread_name` per id) and Cursor's chat `meta.json` (`title`). Codex and
+// Cursor write a rename where they write their own names, so theirs never
+// count as a person's. Read at every turn end, so the append-only files are
+// scanned incrementally: each read parses only the lines added since the
+// previous one.
 
 import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { SessionTitle } from "../contracts/harness.js";
 import { listDir, statOrUndefined } from "./import-reader-common.js";
 
 const CHUNK_BYTES = 1024 * 1024;
@@ -110,10 +113,17 @@ function nonEmpty(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+function titled(
+  title: string | undefined,
+  byUser: boolean,
+): SessionTitle | undefined {
+  return title ? { title, byUser } : undefined;
+}
+
 const AI_TITLE = Buffer.from('"ai-title"');
 const CUSTOM_TITLE = Buffer.from('"custom-title"');
 
-/** Claude Code: the transcript's `/rename` title, else its latest AI title. */
+/** Claude Code: the transcript's `/rename` title (a person's), else its latest AI title. */
 export class ClaudeSessionTitleAccess {
   private readonly scanner = new AppendedLinesScanner<{
     custom: string | undefined;
@@ -131,11 +141,11 @@ export class ClaudeSessionTitleAccess {
     },
   );
 
-  async read(transcriptPath: string): Promise<string | undefined> {
+  async read(transcriptPath: string): Promise<SessionTitle | undefined> {
     const state = await this.scanner
       .scan(transcriptPath)
       .catch(() => undefined);
-    return state?.custom ?? state?.ai;
+    return titled(state?.custom, true) ?? titled(state?.ai, false);
   }
 }
 
@@ -156,9 +166,9 @@ export class PiSessionTitleAccess {
     },
   );
 
-  async read(sessionPath: string): Promise<string | undefined> {
+  async read(sessionPath: string): Promise<SessionTitle | undefined> {
     const state = await this.scanner.scan(sessionPath).catch(() => undefined);
-    return state?.name;
+    return titled(state?.name, true);
   }
 }
 
@@ -178,11 +188,11 @@ export class CodexSessionTitleAccess {
 
   constructor(private readonly codexHome: () => string) {}
 
-  async read(sessionId: string): Promise<string | undefined> {
+  async read(sessionId: string): Promise<SessionTitle | undefined> {
     const names = await this.scanner
       .scan(join(this.codexHome(), "session_index.jsonl"))
       .catch(() => undefined);
-    return names?.get(sessionId);
+    return titled(names?.get(sessionId), false);
   }
 }
 
@@ -193,12 +203,12 @@ export class CursorSessionTitleAccess {
 
   constructor(private readonly configDir: () => string) {}
 
-  async read(chatId: string): Promise<string | undefined> {
+  async read(chatId: string): Promise<SessionTitle | undefined> {
     const path = await this.metaPath(chatId);
     if (!path) return undefined;
     try {
       const meta = JSON.parse(await readFile(path, "utf8"));
-      return nonEmpty(meta?.title);
+      return titled(nonEmpty(meta?.title), false);
     } catch {
       return undefined;
     }

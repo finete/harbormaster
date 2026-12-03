@@ -5,6 +5,7 @@
 // Design record: /docs/new-task-composer.md.
 
 import { builtinTaskTypes } from "@harbormaster/core/dist/engines/task-types.js";
+import { cutAtWord } from "@harbormaster/core/dist/utilities/cut-at-word.js";
 import type {
   CreateTaskInput,
   LaunchTaskInput,
@@ -277,14 +278,7 @@ export function deriveTitle(prompt: string): string {
       .split(/\r?\n/)
       .map((l) => l.trim())
       .find((l) => l.length > 0) ?? "";
-  if (line.length <= MAX_DERIVED_TITLE) return line;
-  const cut = line.slice(0, MAX_DERIVED_TITLE);
-  const lastSpace = cut.lastIndexOf(" ");
-  const base = (lastSpace > 20 ? cut.slice(0, lastSpace) : cut).replace(
-    /[\s.,;:!?-]+$/,
-    "",
-  );
-  return `${base}\u2026`;
+  return cutAtWord(line, MAX_DERIVED_TITLE);
 }
 
 /** Trimmed title, else the title derived from the prompt ("" when both are empty). */

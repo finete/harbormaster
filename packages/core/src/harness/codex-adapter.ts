@@ -63,6 +63,7 @@ import type {
   PresenceStatus,
   ReviewTarget,
   SessionLaunch,
+  SessionTitle,
   SessionTitleQuery,
   SlashCommand,
 } from "../contracts/harness.js";
@@ -399,7 +400,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
   async readSessionTitle({
     sessionId,
     sessionPath,
-  }: SessionTitleQuery): Promise<string | undefined> {
+  }: SessionTitleQuery): Promise<SessionTitle | undefined> {
     const id =
       sessionId ??
       (sessionPath ? codexSessionIdFromPath(sessionPath) : undefined);

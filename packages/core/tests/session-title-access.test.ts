@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 describe("readSessionTitle on recorded sessions", () => {
-  it("Claude Code: the AI title, then the /rename title once it is written", async () => {
+  it("Claude Code: the AI title, then the /rename title (a person's) once it is written", async () => {
     const lines = (await readFile(CLAUDE_TRANSCRIPT, "utf8")).split("\n");
     const renameAt = lines.findIndex((line) => line.includes('"custom-title"'));
     const transcript = join(dir, "session.jsonl");
@@ -39,21 +39,25 @@ describe("readSessionTitle on recorded sessions", () => {
     const claude = new ClaudeCodeHarnessAdapter();
     const query = { cwd: "/wt", sessionPath: transcript };
 
-    expect(await claude.readSessionTitle(query)).toBe("ONE");
+    expect(await claude.readSessionTitle(query)).toEqual({
+      title: "ONE",
+      byUser: false,
+    });
     await appendFile(transcript, lines.slice(renameAt).join("\n"));
-    expect(await claude.readSessionTitle(query)).toBe(
-      "reply-with-number-words",
-    );
+    expect(await claude.readSessionTitle(query)).toEqual({
+      title: "reply-with-number-words",
+      byUser: true,
+    });
     expect(await claude.readSessionTitle({ cwd: "/wt" })).toBeUndefined();
   });
 
-  it("Pi: the session's /name", async () => {
+  it("Pi: the session's /name, always a person's", async () => {
     expect(
       await new PiHarnessAdapter().readSessionTitle({
         cwd: "/wt",
         sessionPath: PI_SESSION,
       }),
-    ).toBe("Import fixture session");
+    ).toEqual({ title: "Import fixture session", byUser: true });
   });
 
   it("Codex: the thread's last name in session_index.jsonl", async () => {
@@ -65,7 +69,7 @@ describe("readSessionTitle on recorded sessions", () => {
         cwd: "/wt",
         sessionId: "01a20e76-9127-7400-ba77-672ae2f7b5a7",
       }),
-    ).toBe("Import fixture thread");
+    ).toEqual({ title: "Import fixture thread", byUser: false });
     expect(
       await codex.readSessionTitle({ cwd: "/wt", sessionId: "unknown" }),
     ).toBeUndefined();
@@ -80,7 +84,7 @@ describe("readSessionTitle on recorded sessions", () => {
         cwd: "/wt",
         sessionId: "d7b41402-dffc-44a9-a90b-b13a5782afca",
       }),
-    ).toBe("Word One");
+    ).toEqual({ title: "Word One", byUser: false });
     expect(
       await cursor.readSessionTitle({ cwd: "/wt", sessionId: "missing" }),
     ).toBeUndefined();
