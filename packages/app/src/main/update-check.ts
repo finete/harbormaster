@@ -1,8 +1,9 @@
 // "New version available" check (release plan, "Build and distribution").
 // The app is installed and upgraded only through the Homebrew cask, so the
 // check never downloads anything: it reads the latest GitHub release tag,
-// compares it with the running version, and the renderer shows the
-// `brew upgrade` command in a dismissible card.
+// compares it with the running version, and the renderer shows a
+// dismissible card whose "Install and restart" runs the `brew upgrade`
+// (update-install.ts).
 //
 // Pure helpers (`compareSemver`, `parseReleaseVersion`) are unit-tested;
 // `createUpdateChecker` takes its fetch, clock and timers injected so the

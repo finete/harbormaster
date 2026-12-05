@@ -6,6 +6,7 @@ import {
   type FSWatcher,
   mkdirSync,
   readFileSync,
+  rmSync,
   statSync,
   watch,
   writeFileSync,
@@ -240,6 +241,11 @@ import {
   DEFAULT_UPDATE_URL,
   type UpdateInfo,
 } from "./update-check";
+import {
+  installUpdate,
+  spawnBrew,
+  type UpdateInstallResult,
+} from "./update-install";
 import { createWakeLog, isWakeLogWorthy } from "./wake-log";
 import { WarmSessionCache } from "./warm-sessions";
 
@@ -2960,6 +2966,31 @@ function startInstalledUpdateWatch(): void {
   timer.unref();
 }
 
+// e2e points this at a fake brew; the app never sets it.
+const brewCommand = process.env.HARBORMASTER_BREW_COMMAND ?? "brew";
+let updateInstall: Promise<UpdateInstallResult> | undefined;
+
+function installUpdateAndRestart(): Promise<UpdateInstallResult> {
+  updateInstall ??= (async () => {
+    const logPath = join(app.getPath("userData"), "logs", "brew-update.log");
+    console.log(`[main] installing update with Homebrew (output: ${logPath})`);
+    rmSync(logPath, { force: true });
+    const result = await installUpdate({
+      run: (args) => spawnBrew(brewCommand, args, logPath),
+      replaced: () => !appBundleGuard || checkInstalledUpdate() !== undefined,
+    });
+    if (result.ok) {
+      restartIntoInstalledApp();
+    } else {
+      console.warn(`[main] update install failed: ${result.error}`);
+    }
+    return result;
+  })().finally(() => {
+    updateInstall = undefined;
+  });
+  return updateInstall;
+}
+
 function restartIntoInstalledApp(): void {
   if (process.env.HARBORMASTER_WINDOW_OFFSCREEN) {
     console.log("[main] restart requested (test instance: quit only)");
@@ -3354,6 +3385,7 @@ function registerReleaseIpc(): void {
     (): InstalledUpdate | null => checkInstalledUpdate() ?? null,
   );
   ipcMain.handle("app:restartToUpdate", () => restartIntoInstalledApp());
+  ipcMain.handle("app:installUpdate", () => installUpdateAndRestart());
   ipcMain.handle("app:copyText", (_event, text: unknown): void => {
     if (typeof text === "string") appClipboard.writeText(text);
   });

@@ -3,12 +3,13 @@
 // "Export diagnostics" from the app menu, after "Profile Main Process" saved
 // a CPU profile (the bundle must carry it, plus the runtime files: ptys,
 // agent `ps`, session files, the renderer's long frames and focus), then the
-// card's Restart once a fake app bundle is swapped under the running app,
-// which asks first while a (fake) Claude Code agent is mid-turn, as does
-// Reload's native question.
+// card's "Install and restart" through a fake brew that swaps a fake app
+// bundle under the running app; it asks first while a (fake) Claude Code
+// agent is mid-turn, as does Reload's native question meanwhile.
 // One launch covers all three seams;
-// semver comparison, redaction and the zip format are unit-tested
-// (tests/update-check.test.ts, tests/diagnostics.test.ts).
+// semver comparison, the brew steps, redaction and the zip format are
+// unit-tested (tests/update-check.test.ts, tests/update-install.test.ts,
+// tests/diagnostics.test.ts).
 //
 // The stub serves HTTPS with a self-signed certificate and the app launches
 // with Chromium's --ignore-certificate-errors: only a fetch through
@@ -18,6 +19,7 @@
 // would ever show.
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -56,8 +58,40 @@ let server: Server;
 let releaseRequests = 0;
 let savePath: string;
 let bundleDir: string;
+let brewCallsPath: string;
+let brewReleasePath: string;
 const mainProcessErrors: string[] = [];
 let mainOutput = "";
+
+/**
+ * Logs each call; `upgrade` waits for `brewReleasePath` to exist, then exits
+ * 0 (the spec swaps the bundle itself). brew runs detached, so the wait also
+ * ends with the state dir or after 60 s: a failed run must not leak it.
+ */
+function writeFakeBrew(dir: string): string {
+  const file = path.join(dir, "fake-brew");
+  writeFileSync(
+    file,
+    `#!/bin/sh
+printf '%s\\n' "$*" >> '${brewCallsPath}'
+if [ "$1" = "upgrade" ]; then
+  i=0
+  while [ ! -f '${brewReleasePath}' ] && [ -d '${dir}' ] && [ $i -lt 600 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+fi
+`,
+  );
+  chmodSync(file, 0o755);
+  return file;
+}
+
+function brewCalls(): string[] {
+  return existsSync(brewCallsPath)
+    ? readFileSync(brewCallsPath, "utf8").trim().split("\n")
+    : [];
+}
 
 function writeFakeBundle(dir: string, version: string): void {
   mkdirSync(path.join(dir, "Contents", "MacOS"), { recursive: true });
@@ -97,6 +131,8 @@ test.beforeAll(async () => {
   savePath = path.join(stateDir, "diagnostics.zip");
   bundleDir = path.join(stateDir, "Harbormaster.app");
   writeFakeBundle(bundleDir, "0.0.1");
+  brewCallsPath = path.join(stateDir, "brew-calls.log");
+  brewReleasePath = path.join(stateDir, "brew-release");
   const claudeConfig = path.join(stateDir, "claude-config");
   mkdirSync(claudeConfig, { recursive: true });
 
@@ -145,6 +181,7 @@ test.beforeAll(async () => {
       HARBORMASTER_MANUAL_PROFILE_MS: "300",
       HARBORMASTER_PRESENCE_POLL_MS: "250",
       HARBORMASTER_CLAUDE_COMMAND: writeFakeClaude(stateDir),
+      HARBORMASTER_BREW_COMMAND: writeFakeBrew(stateDir),
       CLAUDE_CONFIG_DIR: claudeConfig,
       HARBORMASTER_BUNDLE_EXECUTABLE: path.join(
         bundleDir,
@@ -175,7 +212,7 @@ test.afterAll(async () => {
   rmSync(stateDir, { recursive: true, force: true });
 });
 
-test("a newer GitHub release, fetched through Chromium's TLS stack, shows a closable upgrade card with a copy button", async () => {
+test("a newer GitHub release, fetched through Chromium's TLS stack, shows a closable card whose Install and restart, when brew installs nothing, falls back to the copyable command", async () => {
   const banner = window.getByTestId("update-banner");
   await expect(banner).toBeVisible();
   // A floating card in the bottom-right corner, not a strip.
@@ -189,8 +226,30 @@ test("a newer GitHub release, fetched through Chromium's TLS stack, shows a clos
   expect(releaseRequests).toBeGreaterThan(0);
   await expect(banner).toHaveAttribute("data-version", "999.0.0");
   await expect(banner).toContainText("Harbormaster v999.0.0 is available");
+  await expect(window.getByTestId("update-banner-command")).toHaveCount(0);
+
+  // brew "upgrades" without touching the bundle (the cask not published
+  // yet): no restart, the error and the command instead.
+  writeFileSync(brewReleasePath, "");
+  await window.getByTestId("update-banner-install").click();
+  await expect(banner).toHaveAttribute("data-phase", "failed");
+  await expect(window.getByTestId("update-banner-detail")).toContainText(
+    "Homebrew finished without installing a new version.",
+  );
+  expect(brewCalls()).toEqual(["update", "upgrade --cask harbormaster"]);
+  expect(
+    readFileSync(
+      path.join(stateDir, "electron-profile", "logs", "brew-update.log"),
+      "utf8",
+    ),
+  ).toContain("fake-brew upgrade --cask harbormaster");
+  expect(mainOutput).not.toContain("[main] restart requested");
+  rmSync(brewReleasePath);
   await expect(window.getByTestId("update-banner-command")).toHaveText(
     "brew update && brew upgrade --cask harbormaster",
+  );
+  await expect(window.getByTestId("update-banner-install")).toHaveText(
+    "Try again",
   );
 
   // Copy goes through main's clipboard (the private test one).
@@ -346,30 +405,49 @@ async function startMidTurnClaudeChat(title: string): Promise<Task> {
   return started;
 }
 
-// Last: Restart quits the app.
-test("an app replaced on disk while running turns the card into Restart, which (like Reload's native question) asks first while an agent is mid-turn, then quits", async () => {
+// Last: a successful install quits the app.
+test("Install and restart asks first while an agent is mid-turn, stays on Installing while brew swaps the app (Reload asks natively meanwhile), then quits to relaunch", async () => {
   expect(
     await window.evaluate(() => window.harbormaster.app.getInstalledUpdate()),
   ).toBeNull();
+  await window.evaluate(() =>
+    window.localStorage.removeItem("harbormaster.update.dismissedVersion"),
+  );
+  await window.reload();
+  await window.waitForLoadState("domcontentloaded");
+  const card = window.getByTestId("update-banner");
+  await expect(card).toHaveAttribute("data-phase", "idle");
   await startMidTurnClaudeChat("Mid-turn chat");
 
+  await window.getByTestId("update-banner-install").click();
+  await expect(window.getByTestId("update-banner-detail")).toHaveText(
+    "An agent is mid-turn; restarting interrupts it.",
+  );
+  expect(brewCalls()).toHaveLength(2);
+  await window.getByTestId("update-banner-confirm").click();
+  await expect(card).toHaveAttribute("data-phase", "installing");
+  await expect
+    .poll(brewCalls)
+    .toEqual([
+      "update",
+      "upgrade --cask harbormaster",
+      "update",
+      "upgrade --cask harbormaster",
+    ]);
+
   // What `brew upgrade` does: the old bundle moves out, a new one moves in.
-  // The window never gains focus here: main's periodic check finds it.
   const staged = `${bundleDir}.new`;
   writeFakeBundle(staged, "999.0.0");
   renameSync(bundleDir, `${bundleDir}.old`);
   renameSync(staged, bundleDir);
-
-  const card = window.getByTestId("restart-banner");
-  await expect(card).toBeVisible();
-  await expect(card).toHaveAttribute("data-version", "999.0.0");
-  await expect(card).toContainText("Harbormaster v999.0.0 is installed");
-  await expect(window.getByTestId("update-banner")).toHaveCount(0);
-
-  await window.getByTestId("restart-banner-restart").click();
-  await expect(card).toContainText(
-    "An agent is mid-turn; restarting interrupts it.",
-  );
+  await expect
+    .poll(() =>
+      window.evaluate(() => window.harbormaster.app.getInstalledUpdate()),
+    )
+    .toEqual({ version: "999.0.0", runningVersion: expect.any(String) });
+  // The swap is noticed, but brew is still running: no Restart card yet.
+  await expect(card).toHaveAttribute("data-phase", "installing");
+  await expect(window.getByTestId("restart-banner")).toHaveCount(0);
   expect(mainOutput).not.toContain("[main] restart requested");
 
   // Reload can't load a replaced app either, so it asks natively; Cancel
@@ -415,10 +493,13 @@ test("an app replaced on disk while running turns the card into Restart, which (
     ),
   ).toBe(true);
   expect(mainOutput).not.toContain("[main] restart requested");
+  await expect(card).toHaveAttribute("data-phase", "installing");
+  await expect(window.getByTestId("restart-banner")).toHaveCount(0);
 
   const exited = new Promise((resolve) => app.process().once("exit", resolve));
-  await window.getByTestId("restart-banner-confirm").click();
+  writeFileSync(brewReleasePath, "");
   await exited;
+  expect(mainOutput).toContain("[main] installing update with Homebrew");
   expect(mainOutput).toContain("[main] app replaced on disk (running ");
   expect(mainOutput).toContain(
     "[main] restart requested (test instance: quit only)",
