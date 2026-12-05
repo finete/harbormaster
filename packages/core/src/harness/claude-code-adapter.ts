@@ -257,21 +257,22 @@ export function claudePromptArgs(prompt: string | undefined): string[] {
 }
 
 /**
- * The per-session `--settings` JSON: the three inbox hooks (decision R6),
- * each running the absolute `harbormaster` CLI. The hook inherits the
- * session's env (task id, socket), so it needs no arguments beyond the mode.
- * PostToolUse has no matcher (= every tool); Stop and UserPromptSubmit take
- * none.
+ * The per-session `--settings` JSON: the three inbox hooks (decision R6)
+ * and SessionStart (binds the task to its transcript), each running the
+ * absolute `harbormaster` CLI. The hook inherits the session's env (task
+ * id, socket), so it needs no arguments beyond its mode or event. PostToolUse and
+ * SessionStart have no matcher (= every tool / every start source); Stop
+ * and UserPromptSubmit take none.
  */
 export function claudeHookSettings(cliPath: string): {
   hooks: Record<string, unknown[]>;
 } {
-  const hook = (mode: string) => [
+  const hook = (args: string) => [
     {
       hooks: [
         {
           type: "command",
-          command: `${shellQuote(cliPath)} hook inbox --mode ${mode}`,
+          command: `${shellQuote(cliPath)} hook ${args}`,
           timeout: 30,
         },
       ],
@@ -279,9 +280,10 @@ export function claudeHookSettings(cliPath: string): {
   ];
   return {
     hooks: {
-      PostToolUse: hook("steer"),
-      Stop: hook("follow-up"),
-      UserPromptSubmit: hook("catch-up"),
+      PostToolUse: hook("inbox --mode steer"),
+      Stop: hook("inbox --mode follow-up"),
+      UserPromptSubmit: hook("inbox --mode catch-up"),
+      SessionStart: hook("claude --event session-start"),
     },
   };
 }
@@ -402,6 +404,10 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
     };
   }
 
+  async locateSessionFile(sessionId: string): Promise<string | undefined> {
+    return this.transcripts.find(sessionId);
+  }
+
   /**
    * Per-model tokens, each request once (`requestId` / `message.id`),
    * sidechain turns and subagent transcripts included; no cost (Claude
@@ -473,7 +479,7 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
       command: harnessLaunchCommand(this),
       args: [
         ...claudeSessionArgs(input.session, (id) =>
-          this.transcripts.exists(id),
+          Boolean(this.transcripts.find(id)),
         ),
         ...(input.permissions === "bypass"
           ? ["--dangerously-skip-permissions"]

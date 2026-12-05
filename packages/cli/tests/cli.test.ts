@@ -28,7 +28,6 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type CliIo,
-  CODEX_HOOK_DEADLINE_MS,
   codexContextText,
   codexHookOutput,
   createMcpServer,
@@ -38,6 +37,7 @@ import {
   EXIT_NOT_RUNNING,
   EXIT_OPEN_URL_FAILED,
   formatDoctorOutput,
+  HOOK_DEADLINE_MS,
   hookTurnBoundary,
   inboxHookOutput,
   main,
@@ -240,6 +240,40 @@ describe("harbormaster inbox / hook", () => {
   });
 });
 
+describe("harbormaster hook claude", () => {
+  it("binds the task to the transcript SessionStart reports, printing nothing", async () => {
+    const task = await core.commands.createTask({
+      title: "Claude work",
+      initialPrompt: "",
+      start: true,
+    });
+    const launchDecision = await core.commands.claimSessionLaunch(task.id);
+    const sessionId =
+      launchDecision && "sessionId" in launchDecision
+        ? launchDecision.sessionId
+        : "";
+    const transcript = join(stateDir, `${sessionId}.jsonl`);
+    await writeFile(transcript, "{}\n");
+    const run = {
+      ...io({ HARBORMASTER_TASK_ID: task.id }),
+      readStdin: async () =>
+        JSON.stringify({
+          hook_event_name: "SessionStart",
+          session_id: sessionId,
+          transcript_path: transcript,
+          source: "startup",
+        }),
+    };
+    expect(
+      await main(["hook", "claude", "--event", "session-start"], run),
+    ).toBe(0);
+    expect(run.out()).toBe("");
+    expect((await core.commands.getTaskWorkspace(task.id))?.sessionPath).toBe(
+      transcript,
+    );
+  });
+});
+
 describe("harbormaster hook codex (X1-X3, X5)", () => {
   const codexIo = (env: NodeJS.ProcessEnv, stdin: unknown) => ({
     ...io(env),
@@ -339,7 +373,7 @@ describe("harbormaster hook codex (X1-X3, X5)", () => {
         };
         const started = Date.now();
         expect(await main(["hook", "codex", "--event", event], run)).toBe(0);
-        expect(Date.now() - started).toBeLessThan(CODEX_HOOK_DEADLINE_MS + 700);
+        expect(Date.now() - started).toBeLessThan(HOOK_DEADLINE_MS + 700);
         expect(JSON.parse(run.out())).toEqual({});
       }
     } finally {
@@ -608,7 +642,7 @@ describe("harbormaster hook cursor (C3-C5)", () => {
         };
         const started = Date.now();
         expect(await main(["hook", "cursor", "--event", event], run)).toBe(0);
-        expect(Date.now() - started).toBeLessThan(CODEX_HOOK_DEADLINE_MS + 700);
+        expect(Date.now() - started).toBeLessThan(HOOK_DEADLINE_MS + 700);
         expect(JSON.parse(run.out())).toEqual(reply);
       }
     } finally {

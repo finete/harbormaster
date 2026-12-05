@@ -115,6 +115,10 @@ notReplayed(
   "the e2e config dir never pre-trusts the scratch/worktree folders, and no T2 spec answers the dialog; the real smoke (T4) answers it",
 );
 notReplayed(
+  "claude.hook.session-start",
+  "no T2 spec reopens a Claude task; core's binding from the reported transcript is unit-tested",
+);
+notReplayed(
   "claude.trust.bypass-warning",
   "as claude.trust.folder: no T2 spec answers it; T4 runs with a config that accepted it",
 );
