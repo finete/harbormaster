@@ -188,6 +188,19 @@ describe("refresh() follows the worktree's current branch", () => {
     expect(prs.heads).toEqual(["sergey/feature"]);
   });
 
+  it("follows nothing when git can't place HEAD against the target", async () => {
+    const prs = new RecordingPullRequests({ "sergey/feature": openPr(42) });
+    const { core, task, worktree } = await fixture(prs, "release");
+    await commit(worktree, "work");
+    await git(["push", "-q", "origin", "HEAD:sergey/feature"], worktree);
+
+    await core.commands.refresh();
+
+    const found = await core.commands.getTask(task.id);
+    expect(found?.pr).toBeUndefined();
+    expect(found?.pushedBranch).toBeUndefined();
+  });
+
   it("does not follow a branch whose tip is a commit already on the target", async () => {
     const prs = new RecordingPullRequests({ release: openPr(7) });
     const { core, task, worktree } = await fixture(prs);

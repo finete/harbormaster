@@ -57,6 +57,8 @@ const NON_INTERACTIVE_GIT_ENV: Readonly<Record<string, string>> = {
   SSH_ASKPASS_REQUIRE: "never",
 };
 
+const ORIGIN_REFS = "refs/remotes/origin/";
+
 /** `git`-shelling-out implementation of {@link GitWorktreeAccess}. */
 export class LocalGitWorktreeAccess implements GitWorktreeAccess {
   /** Fetches in flight, by primary checkout: launches racing in one repository share one fetch (concurrent fetches fight over the same ref lock). */
@@ -426,29 +428,31 @@ export class LocalGitWorktreeAccess implements GitWorktreeAccess {
     return branch?.trim() || undefined;
   }
 
-  async remoteBranchesAtHead(
-    path: string,
-    mergedInto?: string,
-  ): Promise<string[]> {
-    const prefix = "refs/remotes/origin/";
+  async remoteBranchesAtHead(path: string): Promise<string[]> {
     const refs = await tryRun(
       "git",
-      ["for-each-ref", "--points-at", "HEAD", "--format=%(refname)", prefix],
+      [
+        "for-each-ref",
+        "--points-at",
+        "HEAD",
+        "--format=%(refname)",
+        ORIGIN_REFS,
+      ],
       path,
     );
-    const branches = (refs ?? "")
+    return (refs ?? "")
       .split("\n")
       .map((ref) => ref.trim())
-      .filter((ref) => ref.startsWith(prefix))
-      .map((ref) => ref.slice(prefix.length))
+      .filter((ref) => ref.startsWith(ORIGIN_REFS))
+      .map((ref) => ref.slice(ORIGIN_REFS.length))
       .filter((branch) => branch && branch !== "HEAD");
-    if (branches.length === 0 || !mergedInto) return branches;
-    const onBase = await tryRun(
-      "git",
-      ["merge-base", "--is-ancestor", "HEAD", `${prefix}${mergedInto}`],
-      path,
-    );
-    return onBase === undefined ? branches : [];
+  }
+
+  headOnRemoteBranch(
+    path: string,
+    branch: string,
+  ): Promise<boolean | undefined> {
+    return this.isAncestor(path, "HEAD", `${ORIGIN_REFS}${branch}`);
   }
 
   async deleteBranch(

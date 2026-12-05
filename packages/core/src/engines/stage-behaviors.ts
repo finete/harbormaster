@@ -139,7 +139,8 @@ const reviewBehavior: StageBehaviorDefinition = {
       );
     }
     if (!task.repositoryId) return {};
-    if (!task.branch) {
+    const head = pullRequestBranch(task);
+    if (!task.branch || !head) {
       throw new Error(
         `Review requires a repository-backed task with a branch: ${task.id}`,
       );
@@ -157,7 +158,7 @@ const reviewBehavior: StageBehaviorDefinition = {
     const targetBranch = task.targetBranch ?? repo.defaultBranch;
     const pullRequest = await pullRequests.ensureOpen(
       task.repositoryId,
-      task.pushedBranch ?? task.branch,
+      head,
       worktreePath,
       task.title,
       task.initialPrompt,
@@ -256,7 +257,8 @@ const deployBehavior: StageBehaviorDefinition = {
     if (isReviewerTask(task)) {
       throw new Error("A reviewer task never merges a pull request");
     }
-    if (!task.repositoryId || !task.branch) {
+    const head = pullRequestBranch(task);
+    if (!task.repositoryId || !head) {
       throw new Error(
         `Deployment requires a repository-backed task with a branch: ${task.id}`,
       );
@@ -268,7 +270,6 @@ const deployBehavior: StageBehaviorDefinition = {
       );
     }
     const targetBranch = task.targetBranch ?? repo.defaultBranch;
-    const head = task.pushedBranch ?? task.branch;
     const fresh = await pullRequests.status(task.repositoryId, head);
     const number = fresh?.number ?? task.pr?.number;
     if (number === undefined) {

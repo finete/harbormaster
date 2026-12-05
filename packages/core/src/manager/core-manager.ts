@@ -3577,8 +3577,9 @@ export class CoreManager implements CoreCommands {
    * A PR-less task whose work went to origin under another name (the agent
    * stayed on the task's branch and ran `git push origin HEAD:other`, e.g.
    * because `other` is checked out in another worktree): the one origin
-   * branch at the worktree's HEAD, with its PR. Only asked while the task
-   * has no PR, so it costs nothing once one is found.
+   * branch at the worktree's HEAD, with its PR, when HEAD has commits beyond
+   * the target (a HEAD git can't place follows nothing). Only asked while
+   * the task has no PR, so it costs nothing once one is found.
    */
   private async findPushedPullRequest(
     task: Task,
@@ -3588,17 +3589,22 @@ export class CoreManager implements CoreCommands {
     if (task.pr || task.pushedBranch || !task.repositoryId) return undefined;
     if (!binding?.worktreePath || binding.scratch) return undefined;
     const target = task.targetBranch ?? repo?.defaultBranch;
+    if (!target) return undefined;
     const branch = pushedBranchToFollow({
       taskBranch: task.branch,
       remoteBranchesAtHead: await this.deps.worktrees.remoteBranchesAtHead(
         binding.worktreePath,
-        target,
       ),
       targetBranch: task.targetBranch,
       defaultBranch: repo?.defaultBranch,
       baseRef: task.baseRef,
     });
     if (!branch) return undefined;
+    const onTarget = await this.deps.worktrees.headOnRemoteBranch(
+      binding.worktreePath,
+      target,
+    );
+    if (onTarget !== false) return undefined;
     const status = await this.deps.pullRequests.status(
       task.repositoryId,
       branch,

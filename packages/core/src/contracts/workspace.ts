@@ -217,10 +217,18 @@ export interface GitWorktreeAccess {
   /**
    * Origin branches whose remote-tracking ref points at the HEAD of the
    * worktree at `path` (where a `git push origin HEAD:<name>` went); `[]`
-   * when none, unreadable, or HEAD is already on `origin/<mergedInto>` (no
-   * work of its own). Never throws.
+   * when none or unreadable. Never throws.
    */
-  remoteBranchesAtHead(path: string, mergedInto?: string): Promise<string[]>;
+  remoteBranchesAtHead(path: string): Promise<string[]>;
+  /**
+   * Whether the HEAD of the worktree at `path` is already contained in
+   * `origin/<branch>`; `undefined` when git can't tell (e.g. no such ref).
+   * Never throws.
+   */
+  headOnRemoteBranch(
+    path: string,
+    branch: string,
+  ): Promise<boolean | undefined>;
   /**
    * Delete a branch. Uses a safe, non-force delete (refusing branches not
    * merged into HEAD) unless `force` is true. No-op if the branch is already
