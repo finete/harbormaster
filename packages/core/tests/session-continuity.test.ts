@@ -211,6 +211,18 @@ async function fakeSessionFile(root: string, id: string): Promise<string> {
   return file;
 }
 
+/** Claude Code whose transcripts are `transcripts` (session id → file); the harness never reports them. */
+function claudeFinding(transcripts: Map<string, string>): HarnessAdapter {
+  return new ClaudeCodeHarnessAdapter({
+    isAlive: () => false,
+    transcripts: { find: (id) => transcripts.get(id) },
+    models: {
+      listModels: async () => ({ models: [] }),
+      defaults: async () => ({}),
+    },
+  });
+}
+
 async function startedTask(f: Fixture, prompt = "Build it") {
   return f.manager.createTask({
     title: "Widget",
@@ -638,16 +650,7 @@ describe.skipIf(!gitAvailable)("reopenTask", () => {
 
   it("forks a Claude Code conversation whose file was never reported, found by its pre-assigned id", async () => {
     const transcripts = new Map<string, string>();
-    const f = await fixture({
-      harness: new ClaudeCodeHarnessAdapter({
-        isAlive: () => false,
-        transcripts: { find: (id) => transcripts.get(id) },
-        models: {
-          listModels: async () => ({ models: [] }),
-          defaults: async () => ({}),
-        },
-      }),
-    });
+    const f = await fixture({ harness: claudeFinding(transcripts) });
     const task = await startedTask(f);
     const launch = await f.manager.claimSessionLaunch(task.id);
     if (launch?.mode !== "new") throw new Error("expected a new session");
@@ -807,6 +810,29 @@ describe.skipIf(!gitAvailable)("reopenTask", () => {
     const binding = await f.manager.getTaskWorkspace(idea.id);
     expect(binding?.scratch).toBe(true);
     expect(binding?.worktreePath).toBeTruthy();
+  });
+});
+
+describe.skipIf(!gitAvailable)("continueAsType", () => {
+  it("forks a Claude Code conversation whose file was never reported, found by its pre-assigned id", async () => {
+    const transcripts = new Map<string, string>();
+    const f = await fixture({ harness: claudeFinding(transcripts) });
+    const task = await startedTask(f);
+    const launch = await f.manager.claimSessionLaunch(task.id);
+    if (launch?.mode !== "new") throw new Error("expected a new session");
+    const file = await fakeSessionFile(f.root, launch.sessionId);
+    transcripts.set(launch.sessionId, file);
+    expect(
+      (await f.manager.getTaskWorkspace(task.id))?.sessionPath,
+    ).toBeUndefined();
+
+    const next = await f.manager.continueAsType(task.id, "chat");
+    expect(next.continuedFrom).toEqual({ taskId: task.id, sessionPath: file });
+    await f.manager.moveTask(next.id, "in-progress");
+    expect(await f.manager.claimSessionLaunch(next.id)).toMatchObject({
+      mode: "fork",
+      forkFrom: file,
+    });
   });
 });
 

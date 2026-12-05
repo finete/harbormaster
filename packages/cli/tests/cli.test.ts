@@ -28,7 +28,6 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type CliIo,
-  CODEX_HOOK_DEADLINE_MS,
   codexContextText,
   codexHookOutput,
   createMcpServer,
@@ -38,6 +37,7 @@ import {
   EXIT_NOT_RUNNING,
   EXIT_OPEN_URL_FAILED,
   formatDoctorOutput,
+  HOOK_DEADLINE_MS,
   hookTurnBoundary,
   inboxHookOutput,
   main,
@@ -373,7 +373,7 @@ describe("harbormaster hook codex (X1-X3, X5)", () => {
         };
         const started = Date.now();
         expect(await main(["hook", "codex", "--event", event], run)).toBe(0);
-        expect(Date.now() - started).toBeLessThan(CODEX_HOOK_DEADLINE_MS + 700);
+        expect(Date.now() - started).toBeLessThan(HOOK_DEADLINE_MS + 700);
         expect(JSON.parse(run.out())).toEqual({});
       }
     } finally {
@@ -642,7 +642,7 @@ describe("harbormaster hook cursor (C3-C5)", () => {
         };
         const started = Date.now();
         expect(await main(["hook", "cursor", "--event", event], run)).toBe(0);
-        expect(Date.now() - started).toBeLessThan(CODEX_HOOK_DEADLINE_MS + 700);
+        expect(Date.now() - started).toBeLessThan(HOOK_DEADLINE_MS + 700);
         expect(JSON.parse(run.out())).toEqual(reply);
       }
     } finally {
