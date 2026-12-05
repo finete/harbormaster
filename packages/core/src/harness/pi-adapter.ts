@@ -10,6 +10,7 @@ import { PiSlashCommandAccess } from "../access/local-slash-command-access.js";
 import { PiModelCatalogAccess } from "../access/pi-model-catalog-access.js";
 import { readPiSessionUsage } from "../access/pi-session-usage-access.js";
 import { SessionPresenceAccess } from "../access/session-presence-access.js";
+import { PiSessionTitleAccess } from "../access/session-title-access.js";
 import type {
   BuildLaunchSpecInput,
   ExpectedSessionFile,
@@ -23,6 +24,8 @@ import type {
   LaunchSpec,
   PresenceStatus,
   SessionLaunch,
+  SessionTitle,
+  SessionTitleQuery,
   SlashCommand,
 } from "../contracts/harness.js";
 import type { HarnessMessagingCapabilities } from "../contracts/messaging.js";
@@ -330,6 +333,7 @@ export const PI_CAPABILITIES: HarnessCapabilities = {
   trustPrompt: false,
   fork: true,
   review: true,
+  sessionTitle: "named",
 };
 
 export class PiHarnessAdapter implements HarnessAdapter {
@@ -350,6 +354,7 @@ export class PiHarnessAdapter implements HarnessAdapter {
   private readonly cliPath: string | undefined;
   private readonly agentDir: string | undefined;
   private readonly slashCommands: HarnessSlashCommandAccess;
+  private readonly titles = new PiSessionTitleAccess();
 
   constructor(options: PiHarnessAdapterOptions = {}) {
     this.presenceAccess =
@@ -388,6 +393,13 @@ export class PiHarnessAdapter implements HarnessAdapter {
   /** Per-model tokens + Pi's own cost estimate (`usage.cost.total`), fork prefix from the header's `parentSession`. */
   readSessionUsage(sessionPath: string): Promise<SessionUsage | undefined> {
     return readPiSessionUsage(sessionPath);
+  }
+
+  /** The session's name (`/name`, `--name`, an extension's); Pi names none by itself. */
+  async readSessionTitle({
+    sessionPath,
+  }: SessionTitleQuery): Promise<SessionTitle | undefined> {
+    return sessionPath ? this.titles.read(sessionPath) : undefined;
   }
 
   async defaults(): Promise<

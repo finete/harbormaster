@@ -13,7 +13,9 @@ prompt box and truncated their values (`a…`, `F`, `Pi · claud…`). Now:
 - A centered column (~670px). The big borderless `Untitled task` title input
   stays on top and acts as the heading. While it is empty, its placeholder
   shows the title an empty title falls back to (the prompt's first line; in
-  Review mode the PR's title, `Review: <title>` for a reviewer).
+  Review mode the PR's title, `Review: <title>` for a reviewer). A prompt
+  line only stands in: the agent's own name for the work replaces it
+  (docs/task-titles.md).
 - Review mode (or Task mode's "Attach a PR…"): the PR block sits right under
   the title (see "Review mode").
 - The prompt box (shadcn `InputGroup`): the prompt, and a footer with

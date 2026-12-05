@@ -5,6 +5,7 @@
 // Design record: /docs/new-task-composer.md.
 
 import { builtinTaskTypes } from "@harbormaster/core/dist/engines/task-types.js";
+import { cutAtWord } from "@harbormaster/core/dist/utilities/cut-at-word.js";
 import type {
   CreateTaskInput,
   LaunchTaskInput,
@@ -277,14 +278,7 @@ export function deriveTitle(prompt: string): string {
       .split(/\r?\n/)
       .map((l) => l.trim())
       .find((l) => l.length > 0) ?? "";
-  if (line.length <= MAX_DERIVED_TITLE) return line;
-  const cut = line.slice(0, MAX_DERIVED_TITLE);
-  const lastSpace = cut.lastIndexOf(" ");
-  const base = (lastSpace > 20 ? cut.slice(0, lastSpace) : cut).replace(
-    /[\s.,;:!?-]+$/,
-    "",
-  );
-  return `${base}\u2026`;
+  return cutAtWord(line, MAX_DERIVED_TITLE);
 }
 
 /** Trimmed title, else the title derived from the prompt ("" when both are empty). */
@@ -401,6 +395,23 @@ export function submitTitle(
   return effectiveTitle(draft) || prTitle;
 }
 
+/**
+ * `"prompt"` when the submitted title is the prompt's first line (nothing
+ * typed, and no PR title stands in): the agent's own title may replace it
+ * (docs/task-titles.md).
+ */
+export function submitTitleSource(
+  draft: NewTaskDraft,
+  pr?: PullRequestPreview | null,
+  types?: TypeInfo,
+): "prompt" | undefined {
+  if (draft.title.trim()) return undefined;
+  if (pr && usesPullRequest(draft, types) && isReviewType(draft.type, types)) {
+    return undefined;
+  }
+  return deriveTitle(draft.prompt) ? "prompt" : undefined;
+}
+
 /** The default submit action: a draft with a parent runs in the background, anything else starts and opens. */
 export function defaultAction(
   draft: Pick<NewTaskDraft, "parentTaskId">,
@@ -499,11 +510,13 @@ export function planSubmit(
     const attachments = draft.attachments.filter((path) =>
       draft.prompt.includes(path),
     );
+    const titleSource = submitTitleSource(draft, pr, types);
     return {
       command: "createTask",
       input: {
         type: draft.type,
         title: submitTitle(draft, pr, types),
+        ...(titleSource ? { titleSource } : {}),
         initialPrompt: prompt ? draft.prompt : "",
         repositoryId: pr.repositoryId,
         pullRequest: pr.number,
@@ -519,6 +532,8 @@ export function planSubmit(
   }
   const where = parseWhere(draft.where);
   const title = effectiveTitle(draft);
+  const titleSource = submitTitleSource(draft, null, types);
+  const derived = titleSource ? { titleSource } : {};
   // A default Development draft on a folder or no folder at all (an in-place
   // run, a scratch directory) leaves the type to core, which derives Chat
   // there: Development needs a git branch and would refuse (docs/language.md
@@ -567,6 +582,7 @@ export function planSubmit(
         relation: parent ? "child" : "standalone",
         ...(parent ? { fromTaskId: parent.id } : {}),
         title,
+        ...derived,
         prompt,
         repository,
         ...(stacksOnParent
@@ -587,6 +603,7 @@ export function planSubmit(
     input: {
       ...typeInput,
       title,
+      ...derived,
       initialPrompt: prompt ? draft.prompt : "",
       ...(where.kind === "repository"
         ? { repositoryId: where.repositoryId }

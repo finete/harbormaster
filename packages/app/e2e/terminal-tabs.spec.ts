@@ -1,9 +1,10 @@
-// Terminal tab bar: live OSC titles (default -> first title
-// event -> every subsequent change), click-empty-tab-strip-space = new
-// shell, and per-group split buttons. Uses the same
-// HARBORMASTER_PI_COMMAND fake-binary pattern as e2e/pi-sessions.spec.ts so
-// this suite is CI-safe without a real `pi` install — the fake pi also
-// emits an OSC title escape, like the real pi setting the task title.
+// Terminal tab bar: the agent session's tab named after its task, live OSC
+// titles on shells (default -> first title event -> every subsequent
+// change), click-empty-tab-strip-space = new shell, and per-group split
+// buttons. Uses the same HARBORMASTER_PI_COMMAND fake-binary pattern as
+// e2e/pi-sessions.spec.ts so this suite is CI-safe without a real `pi`
+// install — the fake pi also emits an OSC title escape, which the agent
+// session's tab ignores.
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
@@ -139,8 +140,8 @@ test.describe("terminal tab bar: live titles, void-click new shell, split button
       }),
     );
 
-    // Fake pi: sets its own OSC title (as the real pi does, with the task
-    // title) and dumps HARBORMASTER_* env so the primary-pane pi-launch
+    // Fake pi: sets its own OSC title (as the real pi does) and dumps
+    // HARBORMASTER_* env so the primary-pane pi-launch
     // assertion from pi-sessions.spec.ts still holds here, then idles
     // instead of exiting so the pty survives the whole suite.
     fakePiPath = path.join(root, "fake-pi");
@@ -186,7 +187,7 @@ test.describe("terminal tab bar: live titles, void-click new shell, split button
     rmSync(root, { recursive: true, force: true });
   });
 
-  test("end to end: primary pane gets the π prefix, void-click opens a same-group shell with the cwd basename default, tab clicks don't, titles track OSC changes, and split buttons grow the group count", async () => {
+  test("end to end: primary pane is named after its task, void-click opens a same-group shell with the cwd basename default, tab clicks don't, titles track OSC changes, and split buttons grow the group count", async () => {
     // App.tsx auto-focuses/opens the first task of a fresh board the
     // instant it loads (see App.tsx's `autoFocusedRef` effect) — if that
     // landed on "Tab Parity Task" while it's still parked (pre-`startTask`,
@@ -221,12 +222,22 @@ test.describe("terminal tab bar: live titles, void-click new shell, split button
     const tabs = workspace.getByTestId("terminal-tab");
     const tabTitles = workspace.getByTestId("terminal-tab-title");
 
-    // --- primary (pi) pane: "π" before any title, "π <title>" after ---
+    // --- primary (agent session) pane: named after the task, never after
+    // the agent's own OSC title; it follows a rename ---
     await expect(panels).toHaveCount(1);
-    await expect(tabTitles.first()).toHaveText("π Fake Pi Task", {
-      timeout: 20_000,
-    });
-    await expect(tabs.first()).toHaveAttribute("title", "π Fake Pi Task");
+    await expect(
+      workspace.getByText(/HARBORMASTER_TASK_ID/).first(),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(tabTitles.first()).toHaveText("Tab Parity Task");
+    await expect(tabs.first()).toHaveAttribute("title", "Tab Parity Task");
+    await window.evaluate(
+      (id) =>
+        window.harbormaster.core.updateTaskState(id, {
+          title: "Renamed Parity Task",
+        }),
+      taskId,
+    );
+    await expect(tabTitles.first()).toHaveText("Renamed Parity Task");
 
     // --- group count starts at one group ---
     await expect(dockviewHost.locator(".groupview")).toHaveCount(1);

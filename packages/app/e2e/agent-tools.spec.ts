@@ -30,6 +30,7 @@ const cliBin = path.join(
 );
 
 interface McpLog {
+  argv: string[];
   tools: string[];
   calls: Array<{
     name: string;
@@ -88,29 +89,34 @@ function readLog(): McpLog | undefined {
 }
 
 test("a task session calls the catalog through MCP and the CLI; the CLI reports a stopped app", async () => {
+  // No title typed: the task is named after its prompt until the agent names it.
   await window.getByTestId("sidebar-new-task-button").click();
-  await window.getByTestId("new-task-title-input").fill("Agent tools parent");
+  await window.getByTestId("new-task-prompt-input").fill("Agent tools parent");
   await chooseWhere(window, "none");
   await window.getByTestId("new-task-submit").click();
-  const row = window
-    .locator('[data-testid^="sidebar-task-row-"]')
-    .filter({ hasText: "Agent tools parent" });
-  await expect(row).toBeVisible();
-  const parentId = (await row.getAttribute("data-testid"))?.replace(
-    "sidebar-task-row-",
-    "",
-  );
+  const parentId = (
+    await window
+      .locator('[data-testid^="sidebar-task-row-"]')
+      .filter({ hasText: "Agent tools parent" })
+      .getAttribute("data-testid")
+  )?.replace("sidebar-task-row-", "");
   if (!parentId) throw new Error("no task id");
+  const row = window.getByTestId(`sidebar-task-row-${parentId}`);
 
   await expect.poll(readLog, { timeout: 30_000 }).toBeDefined();
   const log = readLog() as McpLog;
   expect(log.error).toBeNull();
+  // Pi names no session itself, so its first prompt asks it to name the task.
+  expect(log.argv.join(" ")).toMatch(
+    /Agent tools parent[\s\S]*`set_task_title` tool once/,
+  );
   // The per-session MCP server: the absolute CLI path, identity in its env.
   expect(path.isAbsolute(log.config?.command ?? "")).toBe(true);
   expect(log.config?.args).toEqual(["mcp"]);
   expect(log.config?.env.HARBORMASTER_TASK_ID).toBe(parentId);
   expect(log.tools).toEqual([
     "report_status",
+    "set_task_title",
     "launch_task",
     "review_pull_request",
     "subtask_status",
@@ -129,6 +135,16 @@ test("a task session calls the catalog through MCP and the CLI; the CLI reports 
     `"Agent tools parent" (${parentId})`,
   );
   expect(byName("find_tasks")?.content[0]?.text).toContain("self");
+  expect(byName("set_task_title")?.content[0]?.text).toBe(
+    'Task renamed to "Named by the agent".',
+  );
+  await expect(row).toContainText("Named by the agent");
+  await expect(
+    window
+      .getByTestId(`task-workspace-${parentId}`)
+      .getByTestId("terminal-tab-title")
+      .first(),
+  ).toHaveText("Named by the agent");
   expect(byName("launch_task")?.content[0]?.text).toContain(
     'Launched "MCP child"',
   );

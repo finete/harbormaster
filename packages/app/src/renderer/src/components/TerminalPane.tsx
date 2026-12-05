@@ -22,7 +22,6 @@ import { registerTaskTerminal } from "../lib/terminal-tail";
 import {
   createTitleThrottle,
   defaultTerminalTitle,
-  piTerminalTitle,
 } from "../lib/terminal-title";
 import { TerminalContextMenu } from "./TerminalContextMenu";
 import { TerminalSearchBar } from "./TerminalSearchBar";
@@ -155,16 +154,15 @@ export function TerminalPane(props: IDockviewPanelProps): JSX.Element {
     let unsubscribeData: (() => void) | undefined;
     let unsubscribeExit: (() => void) | undefined;
 
-    // Tab title.
-    const initialTitle = defaultTerminalTitle({ cwd, primary: isPrimary });
-    props.api.setTitle(initialTitle);
+    // Tab title: a shell's; the primary pane's is its task's (TaskWorkspace).
+    const initialTitle = defaultTerminalTitle({ cwd });
+    if (!isPrimary) props.api.setTitle(initialTitle);
     const titleThrottle = createTitleThrottle(
       (title) => props.api.setTitle(title),
       { initial: initialTitle },
     );
     const titleDisposable = terminal.onTitleChange((title) => {
-      if (!title) return;
-      titleThrottle.update(isPrimary ? piTerminalTitle(title) : title);
+      if (title && !isPrimary) titleThrottle.update(title);
     });
 
     // Shared wiring for whichever path actually starts streaming (a fresh

@@ -262,6 +262,15 @@ describe.each(REGISTERED.map((adapter) => ({ name: adapter.id, adapter })))(
       expect(capabilities.review).toBe(Boolean(adapter.review));
     });
 
+    it("reads session titles exactly when it has them (docs/task-titles.md)", () => {
+      expect(["generated", "named", "none"]).toContain(
+        capabilities.sessionTitle,
+      );
+      expect(typeof adapter.readSessionTitle === "function").toBe(
+        capabilities.sessionTitle !== "none",
+      );
+    });
+
     it("declares capabilities consistent with its messaging", () => {
       expect(["preassign", "learned"]).toContain(capabilities.sessionId);
       expect(typeof capabilities.fork).toBe("boolean");
