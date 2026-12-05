@@ -818,6 +818,12 @@ describe.skipIf(!gitAvailable)("continueAsType (docs/language.md C8)", () => {
       branch: dev.branch,
       pr: { number: 9, role: "reviewer" },
     });
+    await f.store.patchTask(dev.id, (current) => ({
+      ...current,
+      pushedBranch: "sergey/pushed",
+    }));
+    const pushed = await f.core.commands.continueAsType(dev.id, "review");
+    expect(pushed.branch).toBe("sergey/pushed");
   });
 
   it("a scratch chat cannot continue as Development (no repository)", async () => {

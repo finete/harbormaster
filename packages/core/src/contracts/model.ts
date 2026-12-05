@@ -248,6 +248,12 @@ export interface Task {
   sessionModel?: string;
   /** Working branch for this task's worktree, once bound. */
   branch?: string;
+  /**
+   * The origin branch the work was pushed to when it is not `branch`
+   * (`git push origin HEAD:<other>`): the PR's head, so PR lookup, Review
+   * and Merge use it. Cleared when the task adopts a new `branch`.
+   */
+  pushedBranch?: string;
   /** Branch this task's work will land on (e.g. "main"). */
   targetBranch?: string;
   /** Pull-request linkage, once opened; kept current by `CoreCommands.refresh()`. */
