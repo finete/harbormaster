@@ -716,7 +716,7 @@ describe.skipIf(!enabled)("real CLI smoke (no API key)", () => {
       new ClaudeCodeHarnessAdapter({
         cliPath,
         configDir,
-        transcripts: { exists: () => true },
+        transcripts: { find: () => "/t/session.jsonl" },
       });
 
     const claudeEnv = (config = configDir): Record<string, string> => ({
@@ -1211,6 +1211,20 @@ describe.skipIf(!enabled)("real CLI smoke (no API key)", () => {
       for (const key of facts.stdinKeys) expect(input).toHaveProperty(key);
       expect(input?.stop_hook_active).toBe(false);
       expect(input?.session_id).toBe(SESSION);
+    });
+
+    rowIt("claude.hook.session-start", () => {
+      const facts = C.row("claude.hook.session-start").facts;
+      const starts = hookInputs(log, facts.event);
+      const start = starts.find((input) => input.session_id === SESSION);
+      for (const key of facts.stdinKeys) expect(start).toHaveProperty(key);
+      expect(start?.source).toBe(facts.source);
+      expect(start?.transcript_path).toBe(
+        hookInputs(log, "Stop")[0]?.transcript_path,
+      );
+      expect(starts.some((input) => input.session_id === IDLE_SESSION)).toBe(
+        true,
+      );
     });
 
     rowIt("claude.hook.stop-block", () => {

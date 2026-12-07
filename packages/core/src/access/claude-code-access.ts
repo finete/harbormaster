@@ -108,9 +108,9 @@ export class ClaudeModelCatalogAccess implements HarnessModelCatalogAccess {
   }
 }
 
-/** Whether Claude persisted a transcript for a session id (any project). */
+/** Where Claude persisted a session id's transcript (any project), if it did. */
 export interface ClaudeTranscriptAccess {
-  exists(sessionId: string): boolean;
+  find(sessionId: string): string | undefined;
 }
 
 /**
@@ -121,8 +121,8 @@ export interface ClaudeTranscriptAccess {
 export class LocalClaudeTranscriptAccess implements ClaudeTranscriptAccess {
   constructor(private readonly options: ClaudeCodeAccessOptions = {}) {}
 
-  exists(sessionId: string): boolean {
-    if (!/^[A-Za-z0-9-]+$/.test(sessionId)) return false;
+  find(sessionId: string): string | undefined {
+    if (!/^[A-Za-z0-9-]+$/.test(sessionId)) return undefined;
     const projects = join(
       this.options.configDir ?? claudeConfigDir(),
       "projects",
@@ -131,10 +131,12 @@ export class LocalClaudeTranscriptAccess implements ClaudeTranscriptAccess {
     try {
       dirs = readdirSync(projects);
     } catch {
-      return false;
+      return undefined;
     }
-    return dirs.some((dir) =>
-      existsSync(join(projects, dir, `${sessionId}.jsonl`)),
-    );
+    for (const dir of dirs) {
+      const file = join(projects, dir, `${sessionId}.jsonl`);
+      if (existsSync(file)) return file;
+    }
+    return undefined;
   }
 }

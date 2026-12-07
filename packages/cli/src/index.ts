@@ -166,6 +166,7 @@ function usage(): string {
     "Other commands:",
     "  mcp                                       MCP stdio server exposing every tool",
     "  hook inbox --mode steer|follow-up|catch-up   Claude Code hook: deliver inbox messages",
+    "  hook claude --event session-start         Claude Code hook: bind the task to its session file",
     "  hook codex --event <event>                Codex hook: session binding, turn boundaries, inbox (session-start|user-prompt-submit|post-tool-use|stop)",
     "  hook cursor --event <event>               Cursor hook: session binding, presence, usage, inbox (session-start|before-submit-prompt|post-tool-use|stop)",
     "  inbox claim --task <id> [--idle true|false]  Claim a task's inbox messages as JSON",
@@ -280,31 +281,17 @@ async function runHook(
   return 0;
 }
 
-// --- Codex hooks (docs/harness-additions.md X1-X3, X5) -------------------------
-
-/** The `--event` names `harbormaster hook codex` takes (`CODEX_HOOK_EVENTS` in core's adapter). */
-export type CodexHookEvent =
-  | "session-start"
-  | "user-prompt-submit"
-  | "post-tool-use"
-  | "stop";
-
-const CODEX_HOOK_EVENTS: readonly CodexHookEvent[] = [
-  "session-start",
-  "user-prompt-submit",
-  "post-tool-use",
-  "stop",
-];
+// --- Hooks that read their event JSON (Claude SessionStart, Codex, Cursor) ------
 
 /**
- * Codex blocks its TUI until a hook exits (X2), so every socket round trip
- * of one hook run shares this budget; past it the hook replies with what it
- * has (nothing to deliver) and exits 0.
+ * An agent waits for its hook to exit (Codex blocks its TUI, X2), so every
+ * socket round trip of one hook run shares this budget; past it the hook
+ * replies with what it has (nothing to deliver) and exits 0.
  */
-export const CODEX_HOOK_DEADLINE_MS = 2_000;
+export const HOOK_DEADLINE_MS = 2_000;
 
-/** How long the hook waits for Codex's stdin JSON (written before the hook runs, then closed). */
-const CODEX_HOOK_STDIN_MS = 500;
+/** How long a hook waits for its stdin JSON (written before the hook runs, then closed). */
+const HOOK_STDIN_MS = 500;
 
 /** `promise`, or `fallback` once `ms` passed (the promise keeps running; the process exits after the reply). */
 function withDeadline<T>(
@@ -329,7 +316,7 @@ function withDeadline<T>(
 }
 
 /** Process stdin as text, or what arrived within `ms` (never waits on an open pipe forever). */
-function readProcessStdin(ms = CODEX_HOOK_STDIN_MS): Promise<string> {
+function readProcessStdin(ms = HOOK_STDIN_MS): Promise<string> {
   if (process.stdin.isTTY) return Promise.resolve("");
   return new Promise((resolve) => {
     let text = "";
@@ -349,7 +336,7 @@ function readProcessStdin(ms = CODEX_HOOK_STDIN_MS): Promise<string> {
 }
 
 /** The hook's event JSON (`{}` when absent or not an object). */
-export function parseCodexHookInput(text: string): Record<string, unknown> {
+export function parseHookInput(text: string): Record<string, unknown> {
   try {
     const value = JSON.parse(text) as unknown;
     return value && typeof value === "object" && !Array.isArray(value)
@@ -359,6 +346,78 @@ export function parseCodexHookInput(text: string): Record<string, unknown> {
     return {};
   }
 }
+
+/** Best effort: a session that can't be bound now is bound again by the agent's next start or hook. */
+async function reportSessionStart(
+  socketPath: string,
+  caller: ToolCaller,
+  sessionId: string,
+  sessionPath: string,
+): Promise<void> {
+  try {
+    await callOp(
+      socketPath,
+      "session_start",
+      { sessionId, sessionPath },
+      caller,
+    );
+  } catch {
+    // The binding stays as it was until the next report.
+  }
+}
+
+/**
+ * Claude Code's SessionStart: binds the task to the transcript Claude
+ * writes, so a reopen in a fresh worktree can fork it. Prints nothing
+ * (SessionStart stdout would reach the model as context).
+ */
+async function runClaudeHook(
+  flags: Map<string, string>,
+  socketPath: string,
+  caller: ToolCaller,
+  io: CliIo,
+): Promise<number> {
+  if (flags.get("event") !== "session-start") {
+    throw new UsageError("--event must be session-start");
+  }
+  if (!caller.taskId) return 0;
+  const started = Date.now();
+  const input = parseHookInput(
+    await withDeadline((io.readStdin ?? readProcessStdin)(), HOOK_STDIN_MS, ""),
+  );
+  if (
+    typeof input.session_id === "string" &&
+    typeof input.transcript_path === "string"
+  ) {
+    await withDeadline(
+      reportSessionStart(
+        socketPath,
+        caller,
+        input.session_id,
+        input.transcript_path,
+      ),
+      HOOK_DEADLINE_MS - (Date.now() - started),
+      undefined,
+    );
+  }
+  return 0;
+}
+
+// --- Codex hooks (docs/harness-additions.md X1-X3, X5) -------------------------
+
+/** The `--event` names `harbormaster hook codex` takes (`CODEX_HOOK_EVENTS` in core's adapter). */
+export type CodexHookEvent =
+  | "session-start"
+  | "user-prompt-submit"
+  | "post-tool-use"
+  | "stop";
+
+const CODEX_HOOK_EVENTS: readonly CodexHookEvent[] = [
+  "session-start",
+  "user-prompt-submit",
+  "post-tool-use",
+  "stop",
+];
 
 /**
  * Codex's hook output for one event: inbox text as `additionalContext`
@@ -440,13 +499,9 @@ async function runCodexHook(
     reply({});
     return 0;
   }
-  const left = () => CODEX_HOOK_DEADLINE_MS - (Date.now() - started);
-  const input = parseCodexHookInput(
-    await withDeadline(
-      (io.readStdin ?? readProcessStdin)(),
-      CODEX_HOOK_STDIN_MS,
-      "",
-    ),
+  const left = () => HOOK_DEADLINE_MS - (Date.now() - started);
+  const input = parseHookInput(
+    await withDeadline((io.readStdin ?? readProcessStdin)(), HOOK_STDIN_MS, ""),
   );
   const boundary = codexHookTurnBoundary(event);
   // Delivering events claim first (the claim is the reply); the others
@@ -478,14 +533,12 @@ async function runCodexHook(
     typeof input.transcript_path === "string"
   ) {
     work.push(
-      callOp(
+      reportSessionStart(
         socketPath,
-        "session_start",
-        { sessionId: input.session_id, sessionPath: input.transcript_path },
         caller,
-      ).catch(() => {
-        // Best effort: the binding is learned again on the next start.
-      }),
+        input.session_id,
+        input.transcript_path,
+      ),
     );
   }
   await withDeadline(Promise.all(work), left(), undefined);
@@ -578,13 +631,9 @@ async function runCursorHook(
     reply(cursorHookOutput(event, ""));
     return 0;
   }
-  const left = () => CODEX_HOOK_DEADLINE_MS - (Date.now() - started);
-  const input = parseCodexHookInput(
-    await withDeadline(
-      (io.readStdin ?? readProcessStdin)(),
-      CODEX_HOOK_STDIN_MS,
-      "",
-    ),
+  const left = () => HOOK_DEADLINE_MS - (Date.now() - started);
+  const input = parseHookInput(
+    await withDeadline((io.readStdin ?? readProcessStdin)(), HOOK_STDIN_MS, ""),
   );
   // Delivering events claim first (the claim is the reply); the others
   // reply at once and do their socket work afterwards, still bounded.
@@ -639,16 +688,7 @@ async function runCursorHook(
   if (sessionId && sessionPath && event !== "post-tool-use") {
     // Every turn names its chat (a resume fires no sessionStart): binding
     // is idempotent in core (tool hooks, many per turn, skip it).
-    work.push(
-      callOp(
-        socketPath,
-        "session_start",
-        { sessionId, sessionPath },
-        caller,
-      ).catch(() => {
-        // Best effort: the binding is learned again on the next hook.
-      }),
-    );
+    work.push(reportSessionStart(socketPath, caller, sessionId, sessionPath));
   }
   if (event === "stop" && sessionId && generation) {
     const usage = cursorStopUsage(input);
@@ -1134,9 +1174,17 @@ export async function main(
           io,
         );
       }
+      if (kind === "claude") {
+        return await runClaudeHook(
+          parseFlags(flagArgs),
+          socketPath,
+          caller,
+          io,
+        );
+      }
       if (kind !== "inbox")
         throw new UsageError(
-          "usage: hook inbox --mode <mode> | hook codex --event <event> | hook cursor --event <event>",
+          "usage: hook inbox --mode <mode> | hook claude --event session-start | hook codex --event <event> | hook cursor --event <event>",
         );
       return await runHook(parseFlags(flagArgs), socketPath, caller, io);
     }
@@ -1305,7 +1353,9 @@ export function run(): void {
     // a socket the deadline already gave up on.
     if (
       process.argv[2] === "hook" &&
-      (process.argv[3] === "codex" || process.argv[3] === "cursor")
+      (process.argv[3] === "codex" ||
+        process.argv[3] === "cursor" ||
+        process.argv[3] === "claude")
     ) {
       process.stdout.write("", () => process.exit(code));
     }

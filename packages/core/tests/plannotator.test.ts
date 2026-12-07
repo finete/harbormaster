@@ -109,7 +109,7 @@ describe("launch env: PLANNOTATOR_BROWSER / BROWSER", () => {
     new PiHarnessAdapter({ presence: noPresence }),
     new ClaudeCodeHarnessAdapter({
       presence: noPresence,
-      transcripts: { exists: () => true },
+      transcripts: { find: () => "/t/session.jsonl" },
     }),
     new CustomHarnessAdapter(
       { id: "x", label: "X", command: "x" },

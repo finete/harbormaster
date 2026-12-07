@@ -26,7 +26,7 @@ const noPresence = new Proxy({} as PresenceAccess, {
 const pi = new PiHarnessAdapter({ presence: noPresence });
 const claude = new ClaudeCodeHarnessAdapter({
   presence: noPresence,
-  transcripts: { exists: () => true },
+  transcripts: { find: () => "/t/session.jsonl" },
 });
 
 function byModel(models: ModelUsage[]): Record<string, ModelUsage> {

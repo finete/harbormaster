@@ -230,6 +230,20 @@ export const CLAUDE_CODE_CONTRACT = defineContract(
       },
     },
     {
+      id: "claude.hook.session-start",
+      title:
+        "SessionStart runs at start with the pre-assigned id and its transcript path",
+      kind: "hook",
+      needsModel: false,
+      detail:
+        "Fires when the session starts, before any input: `session_id` is the `--session-id`, `transcript_path` is the file the transcript is written to (it appears with the first input). Its stdout would be added as context, so the binding hook prints nothing.",
+      facts: {
+        event: "SessionStart",
+        stdinKeys: ["session_id", "transcript_path", "source"],
+        source: "startup",
+      },
+    },
+    {
       id: "claude.hook.stop-block",
       title:
         "Stop answering {decision:'block', reason} runs another turn with the reason",
