@@ -4,8 +4,9 @@
 // a CPU profile (the bundle must carry it, plus the runtime files: ptys,
 // agent `ps`, session files, the renderer's long frames and focus), then the
 // card's "Install and restart" through a fake brew that swaps a fake app
-// bundle under the running app; it asks first while a (fake) Claude Code
-// agent is mid-turn, as does Reload's native question meanwhile.
+// bundle under the running app; with a (fake) Claude Code agent mid-turn
+// when brew finishes, the restart goes to the Restart card, which asks
+// first, as does Reload's native question meanwhile.
 // One launch covers all three seams;
 // semver comparison, the brew steps, redaction and the zip format are
 // unit-tested (tests/update-check.test.ts, tests/update-install.test.ts,
@@ -405,8 +406,8 @@ async function startMidTurnClaudeChat(title: string): Promise<Task> {
   return started;
 }
 
-// Last: a successful install quits the app.
-test("Install and restart asks first while an agent is mid-turn, stays on Installing while brew swaps the app (Reload asks natively meanwhile), then quits to relaunch", async () => {
+// Last: Restart quits the app.
+test("Install and restart stays on Installing while brew swaps the app (Reload asks natively meanwhile), and with an agent mid-turn when brew finishes, leaves the restart to the Restart card, which asks before quitting", async () => {
   expect(
     await window.evaluate(() => window.harbormaster.app.getInstalledUpdate()),
   ).toBeNull();
@@ -420,11 +421,6 @@ test("Install and restart asks first while an agent is mid-turn, stays on Instal
   await startMidTurnClaudeChat("Mid-turn chat");
 
   await window.getByTestId("update-banner-install").click();
-  await expect(window.getByTestId("update-banner-detail")).toHaveText(
-    "An agent is mid-turn; restarting interrupts it.",
-  );
-  expect(brewCalls()).toHaveLength(2);
-  await window.getByTestId("update-banner-confirm").click();
   await expect(card).toHaveAttribute("data-phase", "installing");
   await expect
     .poll(brewCalls)
@@ -496,8 +492,32 @@ test("Install and restart asks first while an agent is mid-turn, stays on Instal
   await expect(card).toHaveAttribute("data-phase", "installing");
   await expect(window.getByTestId("restart-banner")).toHaveCount(0);
 
-  const exited = new Promise((resolve) => app.process().once("exit", resolve));
+  // brew finishes while the agent is still mid-turn: no relaunch, the
+  // Restart card opens on the warning instead.
   writeFileSync(brewReleasePath, "");
+  const restartCard = window.getByTestId("restart-banner");
+  await expect(restartCard).toBeVisible();
+  await expect(restartCard).toHaveAttribute("data-version", "999.0.0");
+  await expect(restartCard).toContainText(
+    "An agent is mid-turn; restarting interrupts it.",
+  );
+  await expect(card).toHaveCount(0);
+  expect(mainOutput).toContain(
+    "[main] update installed; restart left to the user: 1 agent(s) mid-turn",
+  );
+  expect(mainOutput).not.toContain("[main] restart requested");
+
+  // Cancel shows the plain card; Restart asks again while the agent works.
+  await window.getByTestId("restart-banner-cancel").click();
+  await expect(restartCard).toContainText("Harbormaster v999.0.0 is installed");
+  await window.getByTestId("restart-banner-restart").click();
+  await expect(restartCard).toContainText(
+    "An agent is mid-turn; restarting interrupts it.",
+  );
+  expect(mainOutput).not.toContain("[main] restart requested");
+
+  const exited = new Promise((resolve) => app.process().once("exit", resolve));
+  await window.getByTestId("restart-banner-confirm").click();
   await exited;
   expect(mainOutput).toContain("[main] installing update with Homebrew");
   expect(mainOutput).toContain("[main] app replaced on disk (running ");

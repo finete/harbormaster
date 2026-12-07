@@ -798,7 +798,7 @@ export interface HarbormasterApi {
     onInstalledUpdate(listener: (update: InstalledUpdate) => void): () => void;
     /** Quits and relaunches into the installed app. */
     restartToUpdate(): Promise<void>;
-    /** Upgrades the Homebrew cask and, once the installed app changed, relaunches into it. */
+    /** Upgrades the Homebrew cask and, once the installed app changed, relaunches into it unless an agent is mid-turn. */
     installUpdate(): Promise<UpdateInstallResult>;
     /** Writes `text` to the system clipboard via main (works without window focus). */
     copyText(text: string): Promise<void>;
@@ -887,7 +887,9 @@ export interface UpdateInfo {
 }
 
 /** See main/update-install.ts. */
-export type UpdateInstallResult = { ok: true } | { ok: false; error: string };
+export type UpdateInstallResult =
+  | { ok: true; restarting: boolean }
+  | { ok: false; error: string };
 
 /** The app on disk was replaced while this copy runs (see main/app-bundle-guard.ts). */
 export interface InstalledUpdate {

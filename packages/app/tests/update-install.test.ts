@@ -139,11 +139,22 @@ describe("spawnBrew", () => {
       code: null,
       output: "Error: Homebrew (/nonexistent/brew) was not found.",
     });
-    const brew = script("sleep 30");
-    const stuck = await spawnBrew(brew, ["update"], log, 100);
+    const pidFile = path.join(scratch(), "sleep.pid");
+    const brew = script(`sleep 30 & echo $! > '${pidFile}'; wait`);
+    const stuck = await spawnBrew(brew, ["update"], log, 300);
     expect(stuck.code).toBeNull();
     expect(brewErrorLine(stuck.output)).toBe(
       `Error: ${brew} update timed out after 0s.`,
     );
+    const sleepPid = Number(readFileSync(pidFile, "utf8"));
+    const alive = (): boolean => {
+      try {
+        process.kill(sleepPid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    await vi.waitFor(() => expect(alive()).toBe(false), { timeout: 2_000 });
   });
 });

@@ -18,7 +18,12 @@ export const BREW_TIMEOUT_MS = 10 * 60 * 1000;
 const OUTPUT_TAIL_CHARS = 16_384;
 const ERROR_MAX_CHARS = 300;
 
-export type UpdateInstallResult = { ok: true } | { ok: false; error: string };
+export type InstallOutcome = { ok: true } | { ok: false; error: string };
+
+/** `restarting: false`: installed, but agents were mid-turn, so the restart is the user's call. */
+export type UpdateInstallResult =
+  | { ok: true; restarting: boolean }
+  | { ok: false; error: string };
 
 export interface BrewRun {
   /** Exit code, or `null` when brew could not start, was killed, or timed out. */
@@ -53,7 +58,7 @@ export function brewErrorLine(output: string): string | undefined {
 export async function installUpdate(deps: {
   run: (args: string[]) => Promise<BrewRun>;
   replaced: () => boolean;
-}): Promise<UpdateInstallResult> {
+}): Promise<InstallOutcome> {
   const update = await deps.run(BREW_UPDATE_ARGS);
   const upgrade = await deps.run(BREW_UPGRADE_ARGS);
   if (upgrade.code !== 0) {

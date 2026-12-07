@@ -17,7 +17,6 @@ function readDismissed(): string | null {
 
 type InstallState =
   | { phase: "idle" }
-  | { phase: "confirming" }
   | { phase: "installing" }
   | { phase: "failed"; error: string };
 
@@ -27,14 +26,15 @@ type InstallState =
  * check (main/update-check.ts) compares the latest GitHub release with the
  * running version; the app is installed and upgraded only through the
  * Homebrew cask, so "Install and restart" has main run the cask upgrade and
- * relaunch (main/update-install.ts). It asks first while an agent is
- * mid-turn, since restarting interrupts it; a failed install shows brew's
- * error and the command to run by hand. Closing it hides it for that
- * version only; a newer release shows again. Renders nothing otherwise.
+ * relaunch (main/update-install.ts). A failed install shows brew's error
+ * and the command to run by hand. Closing it hides it for that version
+ * only; a newer release shows again. Renders nothing otherwise.
  *
- * Once the app on disk has been replaced outside the card (the upgrade ran
- * in a terminal), the same card offers a restart instead: this window keeps
- * working, but this process can no longer load a new one.
+ * Once the app on disk has been replaced, the same card offers a restart
+ * instead: this window keeps working, but this process can no longer load
+ * a new one. That happens after an upgrade run in a terminal, and after an
+ * install that finished while an agent was mid-turn (main does not relaunch
+ * then, and the card opens on the mid-turn warning).
  */
 export function UpdateBanner(): JSX.Element | null {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -42,6 +42,7 @@ export function UpdateBanner(): JSX.Element | null {
   const [dismissed, setDismissed] = useState<string | null>(readDismissed);
   const [installedDismissed, setInstalledDismissed] = useState(false);
   const [install, setInstall] = useState<InstallState>({ phase: "idle" });
+  const [askRestart, setAskRestart] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -79,6 +80,7 @@ export function UpdateBanner(): JSX.Element | null {
     return (
       <RestartCard
         installed={installed}
+        askFirst={askRestart}
         onDismiss={() => setInstalledDismissed(true)}
       />
     );
@@ -91,12 +93,23 @@ export function UpdateBanner(): JSX.Element | null {
     } catch {}
     setDismissed(update.version);
   };
+  const restartLeftToUser = (): void => {
+    setAskRestart(true);
+    setInstall({ phase: "idle" });
+    void window.harbormaster.app
+      .getInstalledUpdate()
+      .then((next) => {
+        if (next) setInstalled(next);
+      })
+      .catch(() => {});
+  };
 
   return (
     <UpdateCard
       update={update}
       install={install}
       setInstall={setInstall}
+      onRestartLeftToUser={restartLeftToUser}
       onDismiss={dismiss}
     />
   );
@@ -106,17 +119,15 @@ function UpdateCard({
   update,
   install,
   setInstall,
+  onRestartLeftToUser,
   onDismiss,
 }: {
   update: UpdateInfo;
   install: InstallState;
   setInstall: (state: InstallState) => void;
+  onRestartLeftToUser: () => void;
   onDismiss: () => void;
 }): JSX.Element {
-  const presence = usePresenceMap();
-  const midTurn = Object.values(presence).filter(
-    (badge) => badge.runningTurn,
-  ).length;
   const [copied, setCopied] = useState(false);
 
   const start = (): void => {
@@ -124,6 +135,7 @@ function UpdateCard({
     void window.harbormaster.app.installUpdate().then(
       (result) => {
         if (!result.ok) setInstall({ phase: "failed", error: result.error });
+        else if (!result.restarting) onRestartLeftToUser();
       },
       (error: unknown) =>
         setInstall({
@@ -138,7 +150,6 @@ function UpdateCard({
     });
   };
 
-  const asking = install.phase === "confirming" && midTurn > 0;
   const title =
     install.phase === "installing"
       ? "Installing update"
@@ -150,9 +161,7 @@ function UpdateCard({
       ? `Installing Harbormaster v${update.version} with Homebrew; the app restarts when it's done.`
       : install.phase === "failed"
         ? `${install.error} You can run the upgrade yourself:`
-        : asking
-          ? midTurnRestartWarning(midTurn)
-          : `Harbormaster v${update.version} is available. Installing it restarts the app and stops running agents.`;
+        : `Harbormaster v${update.version} is available. Installing it restarts the app, which stops running agents; it asks first if one is mid-turn.`;
 
   return (
     <div
@@ -212,48 +221,24 @@ function UpdateCard({
         </div>
       )}
       <div className="mt-2 flex justify-end gap-1.5">
-        {asking ? (
-          <>
-            <button
-              type="button"
-              data-testid="update-banner-cancel"
-              onClick={() => setInstall({ phase: "idle" })}
-              className="inline-flex shrink-0 items-center rounded border border-border px-2 py-1 text-xs text-muted-foreground transition-colors duration-[120ms] ease-out hover:bg-accent hover:text-foreground"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              data-testid="update-banner-confirm"
-              onClick={start}
-              className="inline-flex shrink-0 items-center gap-1 rounded bg-status-error px-2 py-1 text-xs text-background transition-colors duration-[120ms] ease-out hover:bg-status-error/90"
-            >
-              <RotateCw className="h-3.5 w-3.5" />
-              Install anyway
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            data-testid="update-banner-install"
-            disabled={install.phase === "installing"}
-            onClick={() =>
-              midTurn > 0 ? setInstall({ phase: "confirming" }) : start()
-            }
-            className="inline-flex shrink-0 items-center gap-1 rounded bg-primary px-2 py-1 text-xs text-primary-foreground transition-colors duration-[120ms] ease-out hover:bg-primary/90 disabled:opacity-60 disabled:hover:bg-primary"
-          >
-            {install.phase === "installing" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RotateCw className="h-3.5 w-3.5" />
-            )}
-            {install.phase === "installing"
-              ? "Installing…"
-              : install.phase === "failed"
-                ? "Try again"
-                : "Install and restart"}
-          </button>
-        )}
+        <button
+          type="button"
+          data-testid="update-banner-install"
+          disabled={install.phase === "installing"}
+          onClick={start}
+          className="inline-flex shrink-0 items-center gap-1 rounded bg-primary px-2 py-1 text-xs text-primary-foreground transition-colors duration-[120ms] ease-out hover:bg-primary/90 disabled:opacity-60 disabled:hover:bg-primary"
+        >
+          {install.phase === "installing" ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <RotateCw className="h-3.5 w-3.5" />
+          )}
+          {install.phase === "installing"
+            ? "Installing…"
+            : install.phase === "failed"
+              ? "Try again"
+              : "Install and restart"}
+        </button>
       </div>
     </div>
   );
@@ -279,16 +264,18 @@ function restartCardText(installed: InstalledUpdate): {
 
 function RestartCard({
   installed,
+  askFirst,
   onDismiss,
 }: {
   installed: InstalledUpdate;
+  askFirst: boolean;
   onDismiss: () => void;
 }): JSX.Element {
   const presence = usePresenceMap();
   const midTurn = Object.values(presence).filter(
     (badge) => badge.runningTurn,
   ).length;
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState(askFirst);
   const { title, detail } = restartCardText(installed);
   const restart = (): void => void window.harbormaster.app.restartToUpdate();
   const asking = confirming && midTurn > 0;

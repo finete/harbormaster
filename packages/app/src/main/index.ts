@@ -2971,7 +2971,7 @@ const brewCommand = process.env.HARBORMASTER_BREW_COMMAND ?? "brew";
 let updateInstall: Promise<UpdateInstallResult> | undefined;
 
 function installUpdateAndRestart(): Promise<UpdateInstallResult> {
-  updateInstall ??= (async () => {
+  updateInstall ??= (async (): Promise<UpdateInstallResult> => {
     const logPath = join(app.getPath("userData"), "logs", "brew-update.log");
     console.log(`[main] installing update with Homebrew (output: ${logPath})`);
     rmSync(logPath, { force: true });
@@ -2979,12 +2979,18 @@ function installUpdateAndRestart(): Promise<UpdateInstallResult> {
       run: (args) => spawnBrew(brewCommand, args, logPath),
       replaced: () => !appBundleGuard || checkInstalledUpdate() !== undefined,
     });
-    if (result.ok) {
-      restartIntoInstalledApp();
-    } else {
+    if (!result.ok) {
       console.warn(`[main] update install failed: ${result.error}`);
+      return result;
     }
-    return result;
+    if (runningTaskIds.size > 0) {
+      console.log(
+        `[main] update installed; restart left to the user: ${runningTaskIds.size} agent(s) mid-turn`,
+      );
+      return { ok: true, restarting: false };
+    }
+    restartIntoInstalledApp();
+    return { ok: true, restarting: true };
   })().finally(() => {
     updateInstall = undefined;
   });
