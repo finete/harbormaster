@@ -249,6 +249,7 @@ describe("matchesQuery", () => {
       title: "Fix Login Bug",
       branch: "feat/auth-flow",
       repositoryId: "github.com/acme/webapp",
+      pr: { number: 482, state: "open" },
     }),
   );
   it.each([
@@ -258,9 +259,17 @@ describe("matchesQuery", () => {
     ["AUTH-FLOW", true],
     ["webapp", true],
     ["acme", true],
+    ["482", true],
+    ["#482", true],
+    ["https://github.com/acme/webapp/pull/482", true],
+    ["#483", false],
     ["nope", false],
   ])("%j -> %s", (query, expected) => {
     expect(matchesQuery(r, query)).toBe(expected);
+  });
+
+  it("does not match a PR number on a task without a PR", () => {
+    expect(matchesQuery(row(task({ id: "y", title: "t" })), "#1")).toBe(false);
   });
 });
 

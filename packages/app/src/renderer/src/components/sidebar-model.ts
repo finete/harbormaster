@@ -144,7 +144,7 @@ export function importedNotStartedIds(
   return ids;
 }
 
-/** Case-insensitive substring match over title, branch, and repository. */
+/** Case-insensitive substring match over title, branch, repository, and PR (`#123` or its URL). */
 export function matchesQuery(
   row: Pick<SidebarRow, "task">,
   query: string,
@@ -156,6 +156,8 @@ export function matchesQuery(
     row.task.branch ?? "",
     row.task.repositoryId ?? "",
     repoLabel(row.task),
+    row.task.pr ? `#${row.task.pr.number}` : "",
+    pullRequestUrl(row.task) ?? "",
   ]
     .join("\n")
     .toLowerCase();
@@ -165,7 +167,7 @@ export function matchesQuery(
 /**
  * The rail's "Archived" section: every archived task on the board, most
  * recently archived first, filtered like the open rows (title, branch,
- * repository).
+ * repository, PR).
  */
 export function archivedTasks(columns: BoardColumn[], query: string): Task[] {
   const tasks: Task[] = [];
