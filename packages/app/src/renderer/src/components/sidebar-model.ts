@@ -144,7 +144,10 @@ export function importedNotStartedIds(
   return ids;
 }
 
-/** Case-insensitive substring match over title, branch, repository, and PR (`#123` or its URL). */
+/**
+ * Case-insensitive substring match over title, branch, repository, and PR
+ * number (`#123`); a pasted PR link matches its task by its `/pull/123` ending.
+ */
 export function matchesQuery(
   row: Pick<SidebarRow, "task">,
   query: string,
@@ -157,11 +160,13 @@ export function matchesQuery(
     row.task.repositoryId ?? "",
     repoLabel(row.task),
     row.task.pr ? `#${row.task.pr.number}` : "",
-    pullRequestUrl(row.task) ?? "",
   ]
     .join("\n")
     .toLowerCase();
-  return haystack.includes(needle);
+  if (haystack.includes(needle)) return true;
+  const link = needle.match(/^.*\/pull\/\d+/)?.[0];
+  if (!link) return false;
+  return pullRequestUrl(row.task)?.toLowerCase().endsWith(link) ?? false;
 }
 
 /**
