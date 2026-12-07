@@ -23,11 +23,45 @@ async function git(args: string[], cwd?: string): Promise<string> {
   return result.stdout.trim();
 }
 
+async function commit(cwd: string, message: string): Promise<void> {
+  await git(
+    [
+      "-c",
+      "user.name=Harbormaster Test",
+      "-c",
+      "user.email=harbormaster-test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--allow-empty",
+      "-q",
+      "-m",
+      message,
+    ],
+    cwd,
+  );
+}
+
+function openPr(number: number): PullRequestStatus {
+  return {
+    number,
+    url: `https://github.com/org/repo/pull/${number}`,
+    state: "OPEN",
+    isDraft: false,
+    reviewRequested: false,
+    reviewSubmitted: false,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
 class RecordingPullRequests implements PullRequestAccess {
   heads: string[] = [];
+  constructor(
+    private readonly byHead: Record<string, PullRequestStatus> = {},
+  ) {}
   async status(_repositoryId: string, head: string) {
     this.heads.push(head);
-    return undefined;
+    return this.byHead[head];
   }
   async ensureOpen(): Promise<PullRequestStatus> {
     throw new Error("not used here");
@@ -135,5 +169,50 @@ describe("refresh() follows the worktree's current branch", () => {
 
     expect((await core.commands.getTask(task.id))?.branch).toBe(task.branch);
     expect(prs.heads).toEqual([task.branch]);
+  });
+
+  it("finds the PR of the branch the agent pushed HEAD to under another name", async () => {
+    const prs = new RecordingPullRequests({ "sergey/feature": openPr(42) });
+    const { core, task, worktree } = await fixture(prs);
+    await commit(worktree, "work");
+    await git(["push", "-q", "origin", "HEAD:sergey/feature"], worktree);
+
+    await core.commands.refresh();
+
+    const found = await core.commands.getTask(task.id);
+    expect(found?.pr?.number).toBe(42);
+    expect(found?.pushedBranch).toBe("sergey/feature");
+    expect(found?.branch).toBe(task.branch);
+    prs.heads = [];
+    await core.commands.refresh();
+    expect(prs.heads).toEqual(["sergey/feature"]);
+  });
+
+  it("follows nothing when git can't place HEAD against the target", async () => {
+    const prs = new RecordingPullRequests({ "sergey/feature": openPr(42) });
+    const { core, task, worktree } = await fixture(prs, "release");
+    await commit(worktree, "work");
+    await git(["push", "-q", "origin", "HEAD:sergey/feature"], worktree);
+
+    await core.commands.refresh();
+
+    const found = await core.commands.getTask(task.id);
+    expect(found?.pr).toBeUndefined();
+    expect(found?.pushedBranch).toBeUndefined();
+  });
+
+  it("does not follow a branch whose tip is a commit already on the target", async () => {
+    const prs = new RecordingPullRequests({ release: openPr(7) });
+    const { core, task, worktree } = await fixture(prs);
+    await commit(worktree, "main moves on");
+    await git(["push", "-q", "origin", "HEAD:main"], worktree);
+    await git(["reset", "-q", "--hard", "HEAD~1"], worktree);
+    await git(["push", "-q", "origin", "HEAD:release"], worktree);
+
+    await core.commands.refresh();
+
+    const found = await core.commands.getTask(task.id);
+    expect(found?.pr).toBeUndefined();
+    expect(found?.pushedBranch).toBeUndefined();
   });
 });

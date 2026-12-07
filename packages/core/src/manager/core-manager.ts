@@ -184,7 +184,11 @@ import {
 import { detectedAgent } from "../engines/agent-version.js";
 import type { ResolvedMove } from "../engines/automations/evaluation.js";
 import { buildBoardColumns } from "../engines/board-grouping.js";
-import { branchToAdopt } from "../engines/branch-adoption.js";
+import {
+  branchToAdopt,
+  pullRequestBranch,
+  pushedBranchToFollow,
+} from "../engines/branch-adoption.js";
 import {
   classifyWorktreeRemovalError,
   type DoneConfirmationFacts,
@@ -2728,7 +2732,7 @@ export class CoreManager implements CoreCommands {
         );
       }
       repo = sourceRepo;
-      branch = source.branch;
+      branch = pullRequestBranch(source);
       pr = { ...source.pr, role: "reviewer" };
     } else if (source.repositoryId) {
       // In place: the repository's own checkout, no worktree.
@@ -3340,6 +3344,7 @@ export class CoreManager implements CoreCommands {
         connectivity,
         observations,
         prefetched.get(task.id),
+        await bindingFor(task.id),
       );
       if (patched) changed = true;
     });
@@ -3450,11 +3455,13 @@ export class CoreManager implements CoreCommands {
           return undefined;
         }
         applied = true;
-        return {
+        const adopted: Task = {
           ...fresh,
           branch: adopt,
           updatedAt: this.deps.clock.now().toISOString(),
         };
+        delete adopted.pushedBranch;
+        return adopted;
       });
       if (!applied || !patched) return undefined;
       const freshBinding = await this.deps.bindings.getBindingForTask(task.id);
@@ -3510,7 +3517,7 @@ export class CoreManager implements CoreCommands {
     if (!pullRequests.statusMany) return prefetched;
     const byRepository = new Map<string, Task[]>();
     for (const task of tasks) {
-      if (!task.repositoryId || !task.branch) continue;
+      if (!task.repositoryId || !pullRequestBranch(task)) continue;
       const repo = repositories?.get(task.repositoryId);
       if (repo && !repo.remoteUrl) continue;
       const group = byRepository.get(task.repositoryId) ?? [];
@@ -3522,11 +3529,11 @@ export class CoreManager implements CoreCommands {
         try {
           const statuses = await pullRequests.statusMany?.(
             repositoryId,
-            group.map((task) => task.branch as string),
+            group.map((task) => pullRequestBranch(task) as string),
           );
           for (const task of group) {
             prefetched.set(task.id, {
-              status: statuses?.get(task.branch as string),
+              status: statuses?.get(pullRequestBranch(task) as string),
             });
           }
           this.transientPrFailures.delete(repositoryId);
@@ -3575,9 +3582,10 @@ export class CoreManager implements CoreCommands {
     connectivity: { failedChecks: number },
     observations: Map<string, { status?: PullRequestStatus }>,
     prefetched?: PrefetchedPullRequest,
+    binding?: WorkspaceBinding,
   ): Promise<boolean> {
     const repositoryId = snapshot.repositoryId;
-    const branch = snapshot.branch;
+    const branch = pullRequestBranch(snapshot);
     if (!repositoryId || !branch) return false;
     const repo = repositories?.get(repositoryId);
     // No origin remote: nothing on GitHub to observe, and nothing to warn
@@ -3588,26 +3596,42 @@ export class CoreManager implements CoreCommands {
     try {
       // Already reported once for the whole batch by prefetchPullRequests.
       if (prefetched && "batchFailed" in prefetched) return false;
-      const status = prefetched
+      let status = prefetched
         ? prefetched.status
         : await this.deps.pullRequests.status(repositoryId, branch);
+      let pushedBranch: string | undefined;
+      if (!status) {
+        const pushed = await this.findPushedPullRequest(
+          snapshot,
+          repo,
+          binding,
+        );
+        if (pushed) ({ status, branch: pushedBranch } = pushed);
+      }
       if (status) {
+        const found = status;
         // Re-read under the lock and patch only `pr`: the task may have
         // been moved, reopened onto a new branch, or completed while gh was
         // answering — never write the stale snapshot back over that.
         const current = await this.deps.tasks.patchTask(
           snapshot.id,
           (fresh) => {
-            if (!sameObservation(fresh, snapshot)) return undefined;
+            if (
+              !sameObservation(fresh, snapshot) ||
+              fresh.pushedBranch !== snapshot.pushedBranch
+            ) {
+              return undefined;
+            }
             const pr = toTaskPullRequest(
-              status,
+              found,
               snapshot.targetBranch ?? repo?.defaultBranch,
-              fresh.pr?.role ?? roleFromViewer(status.viewerIsAuthor),
+              fresh.pr?.role ?? roleFromViewer(found.viewerIsAuthor),
             );
-            if (prEquals(fresh.pr, pr)) return undefined;
+            if (!pushedBranch && prEquals(fresh.pr, pr)) return undefined;
             changed = true;
             return {
               ...fresh,
+              ...(pushedBranch ? { pushedBranch } : {}),
               pr,
               updatedAt: this.deps.clock.now().toISOString(),
             };
@@ -3623,6 +3647,45 @@ export class CoreManager implements CoreCommands {
       this.recordFailure(snapshot.title, error, warnings, connectivity);
     }
     return changed;
+  }
+
+  /**
+   * A PR-less task whose work went to origin under another name (the agent
+   * stayed on the task's branch and ran `git push origin HEAD:other`, e.g.
+   * because `other` is checked out in another worktree): the one origin
+   * branch at the worktree's HEAD, with its PR, when HEAD has commits beyond
+   * the target (a HEAD git can't place follows nothing). Only asked while
+   * the task has no PR, so it costs nothing once one is found.
+   */
+  private async findPushedPullRequest(
+    task: Task,
+    repo: RepositoryInfo | undefined,
+    binding: WorkspaceBinding | undefined,
+  ): Promise<{ branch: string; status: PullRequestStatus } | undefined> {
+    if (task.pr || task.pushedBranch || !task.repositoryId) return undefined;
+    if (!binding?.worktreePath || binding.scratch) return undefined;
+    const target = task.targetBranch ?? repo?.defaultBranch;
+    if (!target) return undefined;
+    const branch = pushedBranchToFollow({
+      taskBranch: task.branch,
+      remoteBranchesAtHead: await this.deps.worktrees.remoteBranchesAtHead(
+        binding.worktreePath,
+      ),
+      targetBranch: task.targetBranch,
+      defaultBranch: repo?.defaultBranch,
+      baseRef: task.baseRef,
+    });
+    if (!branch) return undefined;
+    const onTarget = await this.deps.worktrees.headOnRemoteBranch(
+      binding.worktreePath,
+      target,
+    );
+    if (onTarget !== false) return undefined;
+    const status = await this.deps.pullRequests.status(
+      task.repositoryId,
+      branch,
+    );
+    return status ? { branch, status } : undefined;
   }
 
   /** Repositories by id for this refresh; `undefined` when discovery itself failed (then nothing is skipped). */

@@ -30,6 +30,7 @@ import type {
   GitWorktreeAccess,
   RepositoryInfo,
 } from "../contracts/workspace.js";
+import { pullRequestBranch } from "./branch-adoption.js";
 import { firstStage, PRODUCTION_STAGE } from "./deployment.js";
 
 /** What a behavior's pure rules may know about the task's repository. */
@@ -122,7 +123,7 @@ const reviewBehavior: StageBehaviorDefinition = {
     return task.repositoryId
       ? {
           available: true,
-          notice: `Pushes ${task.branch} and opens (or reuses) its pull request`,
+          notice: `Pushes ${pullRequestBranch(task)} and opens (or reuses) its pull request`,
         }
       : { available: true };
   },
@@ -138,7 +139,8 @@ const reviewBehavior: StageBehaviorDefinition = {
       );
     }
     if (!task.repositoryId) return {};
-    if (!task.branch) {
+    const head = pullRequestBranch(task);
+    if (!task.branch || !head) {
       throw new Error(
         `Review requires a repository-backed task with a branch: ${task.id}`,
       );
@@ -152,11 +154,11 @@ const reviewBehavior: StageBehaviorDefinition = {
     if (!worktreePath) {
       throw new Error(`No worktree bound for task: ${task.id}`);
     }
-    await worktrees.pushBranch(worktreePath, task.branch);
+    await worktrees.pushBranch(worktreePath, task.branch, task.pushedBranch);
     const targetBranch = task.targetBranch ?? repo.defaultBranch;
     const pullRequest = await pullRequests.ensureOpen(
       task.repositoryId,
-      task.branch,
+      head,
       worktreePath,
       task.title,
       task.initialPrompt,
@@ -255,7 +257,8 @@ const deployBehavior: StageBehaviorDefinition = {
     if (isReviewerTask(task)) {
       throw new Error("A reviewer task never merges a pull request");
     }
-    if (!task.repositoryId || !task.branch) {
+    const head = pullRequestBranch(task);
+    if (!task.repositoryId || !head) {
       throw new Error(
         `Deployment requires a repository-backed task with a branch: ${task.id}`,
       );
@@ -267,7 +270,7 @@ const deployBehavior: StageBehaviorDefinition = {
       );
     }
     const targetBranch = task.targetBranch ?? repo.defaultBranch;
-    const fresh = await pullRequests.status(task.repositoryId, task.branch);
+    const fresh = await pullRequests.status(task.repositoryId, head);
     const number = fresh?.number ?? task.pr?.number;
     if (number === undefined) {
       throw new Error("Task has no pull request to merge");
@@ -279,7 +282,7 @@ const deployBehavior: StageBehaviorDefinition = {
       const merged = await pullRequests.squashMerge(
         task.repositoryId,
         number,
-        task.branch,
+        head,
       );
       return { pullRequest: merged, targetBranch };
     }

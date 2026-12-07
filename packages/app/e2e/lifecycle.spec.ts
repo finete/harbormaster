@@ -895,6 +895,11 @@ test.describe("archived done tasks stay hidden until the Done column's toggle is
             state: "done",
             title: "Old Archived Task",
             initialPrompt: "",
+            pr: {
+              number: 314,
+              url: "https://github.com/org/repo/pull/314",
+              state: "merged",
+            },
             createdAt: now,
             updatedAt: now,
             stateChangedAt: now,
@@ -1082,6 +1087,16 @@ test.describe("archived done tasks stay hidden until the Done column's toggle is
       /Parked Idea/,
       /Old Archived Task/,
     ]);
+    await expect(
+      window
+        .getByTestId("sidebar-archived-row-archived-task-1")
+        .getByTestId("pr-chip"),
+    ).toHaveText("#314");
+    await expect(
+      window
+        .getByTestId("sidebar-archived-row-parked-task-1")
+        .getByTestId("pr-chip"),
+    ).toHaveCount(0);
     await window.getByTestId("sidebar-archived-row-parked-task-1").click();
     await expect(
       window.getByTestId("task-workspace-parked-task-1"),

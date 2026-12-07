@@ -114,7 +114,12 @@ import {
   type ContextMenuItem,
   SidebarRowContextMenu,
 } from "./SidebarRowContextMenu";
-import { type RowDragProps, SidebarTaskRow, StatusDot } from "./SidebarTaskRow";
+import {
+  PrChip,
+  type RowDragProps,
+  SidebarTaskRow,
+  StatusDot,
+} from "./SidebarTaskRow";
 import {
   archivedTasks,
   clampSidebarWidth,
@@ -1758,15 +1763,23 @@ export function Sidebar({
               {archivedShown && (
                 <div className="border-y border-border/40">
                   {archived.slice(0, archivedLimit).map((task) => (
-                    <button
+                    // biome-ignore lint/a11y/useSemanticElements: nested interactive PR chip rules out a native <button> row
+                    <div
                       key={task.id}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       data-testid={`sidebar-archived-row-${task.id}`}
                       data-focused={focusedTaskId === task.id}
                       onClick={() => onSelectTask(task.id)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          onSelectTask(task.id);
+                        }
+                      }}
                       title={`${task.title} (archived ${new Date(task.archivedAt ?? "").toLocaleString()})`}
                       className={cn(
-                        "flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] text-muted-foreground transition-colors duration-[120ms] ease-out hover:bg-accent/60 hover:text-foreground",
+                        "flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[13px] text-muted-foreground outline-none transition-colors duration-[120ms] ease-out hover:bg-accent/60 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
                         focusedTaskId === task.id &&
                           "bg-accent text-foreground",
                       )}
@@ -1774,6 +1787,7 @@ export function Sidebar({
                       <span className="min-w-0 flex-1 truncate">
                         {task.title}
                       </span>
+                      <PrChip task={task} />
                       <span
                         className={cn(
                           "max-w-[40%] shrink-0 truncate font-mono text-[10px]",
@@ -1787,7 +1801,7 @@ export function Sidebar({
                       <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground/70">
                         {relativeTime(task.archivedAt ?? "", now)}
                       </span>
-                    </button>
+                    </div>
                   ))}
                   {archivedHidden > 0 && (
                     <button

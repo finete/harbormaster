@@ -57,6 +57,8 @@ const NON_INTERACTIVE_GIT_ENV: Readonly<Record<string, string>> = {
   SSH_ASKPASS_REQUIRE: "never",
 };
 
+const ORIGIN_REFS = "refs/remotes/origin/";
+
 /** `git`-shelling-out implementation of {@link GitWorktreeAccess}. */
 export class LocalGitWorktreeAccess implements GitWorktreeAccess {
   /** Fetches in flight, by primary checkout: launches racing in one repository share one fetch (concurrent fetches fight over the same ref lock). */
@@ -426,6 +428,33 @@ export class LocalGitWorktreeAccess implements GitWorktreeAccess {
     return branch?.trim() || undefined;
   }
 
+  async remoteBranchesAtHead(path: string): Promise<string[]> {
+    const refs = await tryRun(
+      "git",
+      [
+        "for-each-ref",
+        "--points-at",
+        "HEAD",
+        "--format=%(refname)",
+        ORIGIN_REFS,
+      ],
+      path,
+    );
+    return (refs ?? "")
+      .split("\n")
+      .map((ref) => ref.trim())
+      .filter((ref) => ref.startsWith(ORIGIN_REFS))
+      .map((ref) => ref.slice(ORIGIN_REFS.length))
+      .filter((branch) => branch && branch !== "HEAD");
+  }
+
+  headOnRemoteBranch(
+    path: string,
+    branch: string,
+  ): Promise<boolean | undefined> {
+    return this.isAncestor(path, "HEAD", `${ORIGIN_REFS}${branch}`);
+  }
+
   async deleteBranch(
     repo: RepositoryInfo,
     branch: string,
@@ -435,10 +464,16 @@ export class LocalGitWorktreeAccess implements GitWorktreeAccess {
     await run("git", ["branch", force ? "-D" : "-d", branch], repo.root);
   }
 
-  async pushBranch(path: string, branch: string): Promise<void> {
-    await run("git", ["push", "--set-upstream", "origin", branch], path, {
-      timeoutMs: LONG_RUN_TIMEOUT_MS,
-    });
+  async pushBranch(
+    path: string,
+    branch: string,
+    remoteBranch?: string,
+  ): Promise<void> {
+    const args =
+      remoteBranch && remoteBranch !== branch
+        ? ["push", "origin", `HEAD:refs/heads/${remoteBranch}`]
+        : ["push", "--set-upstream", "origin", branch];
+    await run("git", args, path, { timeoutMs: LONG_RUN_TIMEOUT_MS });
   }
 
   async listTaskWorktreeDirs(

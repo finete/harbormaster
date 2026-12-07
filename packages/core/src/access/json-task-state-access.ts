@@ -359,6 +359,7 @@ function validTask(value: unknown): value is Task {
     isOptionalString(value.sessionModel) &&
     isOptionalString(value.thinking) &&
     isOptionalString(value.branch) &&
+    isOptionalString(value.pushedBranch) &&
     isOptionalString(value.targetBranch) &&
     isOptionalString(value.issueRef) &&
     isOptionalString(value.pihomeIssueId) &&

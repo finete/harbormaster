@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { branchToAdopt } from "../src/engines/branch-adoption.js";
+import {
+  branchToAdopt,
+  pullRequestBranch,
+  pushedBranchToFollow,
+} from "../src/engines/branch-adoption.js";
 
 const base = {
   taskBranch: "task/a",
@@ -40,5 +44,60 @@ describe("branchToAdopt", () => {
   });
   it("adopts a real new branch", () => {
     expect(branchToAdopt({ ...base, currentBranch: "other" })).toBe("other");
+  });
+});
+
+describe("pushedBranchToFollow", () => {
+  const pushed = {
+    taskBranch: "task/a",
+    remoteBranchesAtHead: ["sergey/feature"],
+    targetBranch: "main",
+    defaultBranch: "main",
+    baseRef: undefined,
+  };
+  it("follows the one other origin branch at HEAD", () => {
+    expect(pushedBranchToFollow(pushed)).toBe("sergey/feature");
+  });
+  it("follows nothing without a pushed branch", () => {
+    expect(
+      pushedBranchToFollow({ ...pushed, remoteBranchesAtHead: [] }),
+    ).toBeUndefined();
+  });
+  it("prefers the task's own branch at HEAD", () => {
+    expect(
+      pushedBranchToFollow({
+        ...pushed,
+        remoteBranchesAtHead: ["task/a", "sergey/feature"],
+      }),
+    ).toBeUndefined();
+  });
+  it("never follows when HEAD is a base's tip", () => {
+    for (const base of ["main", "release", "parent/work"]) {
+      expect(
+        pushedBranchToFollow({
+          ...pushed,
+          targetBranch: "release",
+          baseRef: "origin/parent/work",
+          remoteBranchesAtHead: [base, "sergey/feature"],
+        }),
+      ).toBeUndefined();
+    }
+  });
+  it("picks none when HEAD is ambiguous", () => {
+    expect(
+      pushedBranchToFollow({
+        ...pushed,
+        remoteBranchesAtHead: ["one", "two"],
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe("pullRequestBranch", () => {
+  it("is the pushed branch when there is one, else the task's branch", () => {
+    expect(pullRequestBranch({ branch: "task/a" })).toBe("task/a");
+    expect(
+      pullRequestBranch({ branch: "task/a", pushedBranch: "sergey/feature" }),
+    ).toBe("sergey/feature");
   });
 });
