@@ -41,25 +41,6 @@ Utility) that `packages/core` follows. Pi-home's `src/` layout
   through the takeover-offer guard (stop-and-attach for headless runs, focus
   the existing app pane, or explicit attach-anyway).
 
-## Identity
-
-Which GitHub account works on this repository is each developer's local
-setup, never named here: it is the repo-local `harbormaster.ghUser`
-(`git config harbormaster.ghUser <account>`), and agents never change it.
-Commits are authored as that account with its GitHub noreply address, so
-no `user.email` needs setting:
-`git -c user.name="$u" -c user.email="$(GH_TOKEN="$t" gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')" commit …`
-(`u` and `t` as below). A repo-local `user.name` / `user.email`, when set,
-is used as is.
-
-Every `gh` command here runs as that account:
-`u=$(git config harbormaster.ghUser) && t=$(gh auth token --user "$u") && GH_TOKEN="$t" gh …`.
-Each step must succeed before `gh` runs: `gh auth token --user ""` prints
-the active account's token, and an empty `GH_TOKEN` falls back to it too.
-If the chain stops (`harbormaster.ghUser` unset, or that account not logged
-in to `gh`), stop and ask the developer; never fall back to gh's active
-account. Never add other accounts as collaborators.
-
 ## Workflow
 
 Every change lands on `main` through a pull request from its own branch or
