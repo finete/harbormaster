@@ -13,6 +13,17 @@ export interface CommitLogEntry {
   subject: string;
 }
 
+/** GitHub's `mergeStateStatus`: whether an open PR can merge right now. */
+export type MergeStateStatus =
+  | "BEHIND"
+  | "BLOCKED"
+  | "CLEAN"
+  | "DIRTY"
+  | "DRAFT"
+  | "HAS_HOOKS"
+  | "UNKNOWN"
+  | "UNSTABLE";
+
 /** GitHub's live view of one pull request, as refreshed into `Task.pr`. */
 export interface PullRequestStatus {
   number: number;
@@ -20,6 +31,7 @@ export interface PullRequestStatus {
   state: "OPEN" | "MERGED" | "CLOSED";
   isDraft: boolean;
   reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
+  mergeStateStatus?: MergeStateStatus;
   /** Whether an outstanding changes-requested review targets the current PR head. */
   changesRequestedOnHead?: boolean;
   /** Whether a human reviewer submitted feedback (COMMENTED or CHANGES_REQUESTED) on the current PR head. */

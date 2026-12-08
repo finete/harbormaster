@@ -6393,6 +6393,9 @@ function toTaskPullRequest(
     url: status.url,
     state,
     ...(status.reviewDecision ? { reviewDecision: status.reviewDecision } : {}),
+    ...(state === "open" && status.mergeStateStatus
+      ? { mergeStateStatus: status.mergeStateStatus }
+      : {}),
     ...(status.changesRequestedOnHead === undefined
       ? {}
       : { changesRequestedOnHead: status.changesRequestedOnHead }),
@@ -6429,6 +6432,7 @@ function prEquals(a: TaskPullRequest | undefined, b: TaskPullRequest): boolean {
     a.number === b.number &&
     a.state === b.state &&
     a.reviewDecision === b.reviewDecision &&
+    a.mergeStateStatus === b.mergeStateStatus &&
     a.changesRequestedOnHead === b.changesRequestedOnHead &&
     a.humanFeedbackOnHead === b.humanFeedbackOnHead &&
     a.reviewRequested === b.reviewRequested &&

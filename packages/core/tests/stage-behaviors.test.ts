@@ -178,6 +178,33 @@ describe("stage behaviors are today's awaiting kinds", () => {
     );
   });
 
+  it("deploy: unavailable while GitHub reports the open PR conflicted, behind or blocked", () => {
+    const deploy = behavior("deploy");
+    const withState = (
+      mergeStateStatus: NonNullable<Task["pr"]>["mergeStateStatus"],
+    ) =>
+      deploy.assess(
+        task({ pr: { number: 5, state: "open", mergeStateStatus } }),
+        noEnvironments,
+      );
+    expect(withState("DIRTY")).toEqual({
+      available: false,
+      reason: "PR #5 has merge conflicts with its base branch",
+    });
+    expect(withState("BEHIND")).toEqual({
+      available: false,
+      reason: "PR #5 is behind its base branch; update it first",
+    });
+    expect(withState("BLOCKED")).toEqual({
+      available: false,
+      reason:
+        "PR #5 is blocked by branch protection (required reviews or checks)",
+    });
+    for (const mergeable of ["CLEAN", "UNSTABLE", "HAS_HOOKS", "UNKNOWN"]) {
+      expect(withState(mergeable as never).available).toBe(true);
+    }
+  });
+
   it("deploy.recordFor: the first environment by default, a named one on request, the environment-less wait without a pipeline", () => {
     const deploy = behavior("deploy");
     const environments = [
@@ -252,6 +279,19 @@ describe("stage behaviors are today's awaiting kinds", () => {
     await expect(deploy.onEnter?.(context(task()))).rejects.toThrow(
       "Pull request #5 is not mergeable",
     );
+    status.mockResolvedValueOnce({
+      number: 5,
+      state: "OPEN",
+      mergeStateStatus: "DIRTY",
+    });
+    await expect(deploy.onEnter?.(context(task()))).rejects.toThrow(
+      "PR #5 has merge conflicts with its base branch",
+    );
+    status.mockResolvedValueOnce({ number: 5, state: "OPEN", isDraft: true });
+    await expect(deploy.onEnter?.(context(task()))).rejects.toThrow(
+      "PR #5 is a draft",
+    );
+    expect(squashMerge).not.toHaveBeenCalled();
     status.mockResolvedValueOnce(undefined);
     await expect(deploy.onEnter?.(context(task()))).rejects.toThrow(
       "Task has no pull request to merge",

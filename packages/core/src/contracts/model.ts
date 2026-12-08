@@ -3,6 +3,7 @@
 // pipelines, no terminal-multiplexer integration. Those return in later phases behind the same shapes
 // where it makes sense.
 
+import type { MergeStateStatus } from "./github.js";
 import type { TaskImportInfo } from "./import.js";
 import type { TaskUsage } from "./usage.js";
 
@@ -78,6 +79,8 @@ export interface TaskPullRequest {
   url?: string;
   state: "draft" | "open" | "merged" | "closed";
   reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
+  /** GitHub's `mergeStateStatus` while the PR is open (`DIRTY`, `BEHIND`, `BLOCKED` keep it from merging). */
+  mergeStateStatus?: MergeStateStatus;
   /** Whether an outstanding changes-requested review targets the current PR head. */
   changesRequestedOnHead?: boolean;
   /** Whether a human reviewer submitted feedback (COMMENTED or CHANGES_REQUESTED) on the current PR head. */

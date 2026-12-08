@@ -1,0 +1,78 @@
+// Merge: the one-click path to the task type's merging stage (the stage
+// whose behavior is `deploy`, Deploying in the built-in Development type).
+// Shared by TaskActions' Merge button and the board's `m` key. Core decides
+// whether the merge can happen and why not (`listStageOptions`, from the
+// PR's merge state); this only finds the stage and asks before merging.
+import type {
+  StageOption,
+  Task,
+  TaskTypeDefinition,
+} from "../../../preload/api";
+import { requestConfirm } from "../confirm";
+import { describeThrown, pushToast } from "../toast";
+import { typeOf } from "./task-stage";
+
+/** The stage of the task's type whose entry squash-merges the PR, if it has one. */
+export function mergeStageId(
+  task: Pick<Task, "type">,
+  types: readonly TaskTypeDefinition[],
+): string | undefined {
+  return typeOf(types, task.type)?.stages.find(
+    (stage) => stage.behavior === "deploy",
+  )?.id;
+}
+
+/** Whether to offer Merge: the task's own open PR, approved, with a merging stage to enter. */
+export function canOfferMerge(
+  task: Pick<Task, "type" | "pr" | "environment">,
+  types: readonly TaskTypeDefinition[],
+): boolean {
+  const pr = task.pr;
+  return (
+    pr !== undefined &&
+    pr.role !== "reviewer" &&
+    pr.state === "open" &&
+    pr.reviewDecision === "APPROVED" &&
+    task.environment === undefined &&
+    mergeStageId(task, types) !== undefined
+  );
+}
+
+/** Core's view of entering the merging stage now (availability, reason, notice). */
+export async function mergeOption(
+  task: Pick<Task, "id" | "type">,
+  types: readonly TaskTypeDefinition[],
+): Promise<StageOption | undefined> {
+  const stageId = mergeStageId(task, types);
+  if (!stageId) return undefined;
+  const options = await window.harbormaster.core.listStageOptions(task.id);
+  return options.find((option) => option.stageId === stageId);
+}
+
+/** Ask, then squash-merge through the merging stage; a refusal or failure surfaces as an error toast. */
+export async function mergeTaskMutation(
+  task: Pick<Task, "id" | "type" | "pr">,
+  types: readonly TaskTypeDefinition[],
+): Promise<void> {
+  try {
+    const option = await mergeOption(task, types);
+    if (!option) return;
+    if (!option.available) {
+      pushToast(
+        option.unavailableReason ?? "This pull request cannot merge now",
+        "error",
+      );
+      return;
+    }
+    const confirmed = await requestConfirm({
+      title: `Merge PR #${task.pr?.number ?? ""}?`,
+      message: option.notice ?? `Moves the task to ${option.label}.`,
+      confirmLabel: "Merge",
+      enterConfirms: true,
+    });
+    if (!confirmed) return;
+    await window.harbormaster.core.moveTask(task.id, option.stageId);
+  } catch (error) {
+    pushToast(describeThrown(error), "error");
+  }
+}

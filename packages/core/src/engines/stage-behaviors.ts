@@ -14,6 +14,7 @@
 // (Engine → Access, per /docs/design-decisions.md "Layering").
 
 import type {
+  MergeStateStatus,
   PullRequestAccess,
   PullRequestStatus,
 } from "../contracts/github.js";
@@ -186,6 +187,25 @@ const slackBehavior: StageBehaviorDefinition = {
     inputs.permalink ? { stageInputs: { permalink: inputs.permalink } } : {},
 };
 
+/** Why GitHub would refuse to merge PR `number` right now; undefined when it may merge. */
+export function mergeBlockedReason(
+  number: number,
+  mergeState: MergeStateStatus | undefined,
+): string | undefined {
+  switch (mergeState) {
+    case "DIRTY":
+      return `PR #${number} has merge conflicts with its base branch`;
+    case "BEHIND":
+      return `PR #${number} is behind its base branch; update it first`;
+    case "BLOCKED":
+      return `PR #${number} is blocked by branch protection (required reviews or checks)`;
+    case "DRAFT":
+      return `PR #${number} is a draft`;
+    default:
+      return undefined;
+  }
+}
+
 /** The first configured environment, or the environment-less production wait. */
 function entryEnvironment(
   env: StageBehaviorEnvironment,
@@ -231,6 +251,9 @@ const deployBehavior: StageBehaviorDefinition = {
         notice: `PR #${task.pr.number} is merged; enters the deployment pipeline ${where}`,
       };
     }
+    const blocked =
+      task.pr && mergeBlockedReason(task.pr.number, task.pr.mergeStateStatus);
+    if (blocked) return { available: false, reason: blocked };
     return {
       available: true,
       notice: task.pr
@@ -279,6 +302,13 @@ const deployBehavior: StageBehaviorDefinition = {
       ? fresh.state === "OPEN"
       : task.pr?.state === "open" || task.pr?.state === "draft";
     if (open) {
+      const blocked =
+        fresh &&
+        mergeBlockedReason(
+          number,
+          fresh.isDraft ? "DRAFT" : fresh.mergeStateStatus,
+        );
+      if (blocked) throw new Error(blocked);
       const merged = await pullRequests.squashMerge(
         task.repositoryId,
         number,
