@@ -9,6 +9,7 @@
 // by activity (running/live), board column, or core push; ids/labels the
 // stored order doesn't know yet sort after the known ones (new ones land at
 // the bottom). Only an explicit drag rewrites the stored order.
+import { parsePullRequestUrl } from "@harbormaster/core/dist/engines/pull-request-url.js";
 import type {
   BoardColumn,
   PresenceBadge,
@@ -144,7 +145,10 @@ export function importedNotStartedIds(
   return ids;
 }
 
-/** Case-insensitive substring match over title, branch, and repository. */
+/**
+ * Case-insensitive substring match over title, branch, repository, and PR
+ * number (`#123`); a pasted PR link matches the task with that repository and PR.
+ */
 export function matchesQuery(
   row: Pick<SidebarRow, "task">,
   query: string,
@@ -156,16 +160,23 @@ export function matchesQuery(
     row.task.branch ?? "",
     row.task.repositoryId ?? "",
     repoLabel(row.task),
+    row.task.pr ? `#${row.task.pr.number}` : "",
   ]
     .join("\n")
     .toLowerCase();
-  return haystack.includes(needle);
+  if (haystack.includes(needle)) return true;
+  const link = parsePullRequestUrl(needle);
+  return (
+    link !== undefined &&
+    link.number === row.task.pr?.number &&
+    link.repositoryId === row.task.repositoryId?.toLowerCase()
+  );
 }
 
 /**
  * The rail's "Archived" section: every archived task on the board, most
  * recently archived first, filtered like the open rows (title, branch,
- * repository).
+ * repository, PR).
  */
 export function archivedTasks(columns: BoardColumn[], query: string): Task[] {
   const tasks: Task[] = [];

@@ -249,6 +249,7 @@ describe("matchesQuery", () => {
       title: "Fix Login Bug",
       branch: "feat/auth-flow",
       repositoryId: "github.com/acme/webapp",
+      pr: { number: 482, state: "open" },
     }),
   );
   it.each([
@@ -258,9 +259,31 @@ describe("matchesQuery", () => {
     ["AUTH-FLOW", true],
     ["webapp", true],
     ["acme", true],
+    ["482", true],
+    ["#482", true],
+    ["https://github.com/acme/webapp/pull/482", true],
+    ["https://github.com/acme/webapp/pull/482/files", true],
+    ["http://github.com/acme/webapp/pull/482", true],
+    ["https://github.com/acme/webapp/pull/48", false],
+    ["https://github.com/acme/other/pull/482", false],
+    ["pull", false],
+    ["#483", false],
     ["nope", false],
   ])("%j -> %s", (query, expected) => {
     expect(matchesQuery(r, query)).toBe(expected);
+  });
+
+  it("matches a link only to the task in that exact repository", () => {
+    const other = row(
+      task({
+        id: "o",
+        repositoryId: "github.com/notacme/webapp",
+        pr: { number: 482, state: "open" },
+      }),
+    );
+    expect(matchesQuery(other, "https://github.com/acme/webapp/pull/482")).toBe(
+      false,
+    );
   });
 });
 
