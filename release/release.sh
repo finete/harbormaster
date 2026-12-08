@@ -15,7 +15,7 @@
 #   3. sha256 of the zip; rewrite release/homebrew/Casks/harbormaster.rb
 #   4. commit "release: v<version>", tag v<version>, push it to main + the tag
 #   5. create the GitHub release with the zip, blockmap and latest-mac.yml
-#      (as finete, per AGENTS.md "Identity")
+#      (as finete, the repository owner)
 #   6. copy the cask into the finete/homebrew-tap checkout, commit, push
 #
 # Run it from `main` or from a separate worktree detached at origin/main
@@ -113,7 +113,7 @@ run() {
   fi
 }
 
-# gh as finete, never whatever account is active (AGENTS.md "Identity").
+# gh as finete, never whatever account is active.
 gh_finete() {
   if [[ $DRY_RUN -eq 1 ]]; then
     printf '[dry-run] GH_TOKEN="$(gh auth token --user %s)" gh' "$GH_USER"
