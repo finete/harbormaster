@@ -6,7 +6,7 @@
 // from the pre-rename defaults (engines/automations/legacy-defaults.ts; the
 // parity test in tests/automations-parity.test.ts replays recorded PR states
 // through the retired movers and through these files), plus the new "PR
-// approved" automation.
+// approved" and "No pipeline" automations.
 //
 // Conditions read `facts`, not `event.data`, and listen to the board's own
 // `harbormaster.task.*` events too, so an automation re-evaluates when a task
@@ -203,6 +203,25 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
 `,
   },
   {
+    id: "deploy-no-pipeline-land",
+    scope: "development",
+    mover: "deployment-pipeline",
+    yaml: `  # Merged in a repository without a deploy pipeline: nothing will report it
+  # deployed, so land the task. Same safety as "Fully deployed". Delete this
+  # automation to keep such tasks in the manual "Production deploy" wait.
+  - id: deploy-no-pipeline-land
+    label: No pipeline
+    on: [harbormaster.task.*]
+    if: >-
+      task.stage == "deploying" &&
+      (task.environment == null || task.environment.id == "__production") &&
+      (repo == null || size(repo.deployment.environments) == 0)
+    do:
+      - action: move
+        with: { to: done }
+`,
+  },
+  {
     id: "reviewer-author-activity",
     scope: "review",
     mover: "github-review",
@@ -254,7 +273,7 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
   },
 ];
 
-/** Every shipped automation block (the "PR approved" one is new; the rest are 1:1 from the old defaults). */
+/** Every shipped automation block ("PR approved" and "No pipeline" are new; the rest are 1:1 from the old defaults). */
 export function defaultAutomationBlocks(): readonly DefaultAutomationBlock[] {
   return AUTOMATION_BLOCKS;
 }

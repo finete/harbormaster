@@ -86,6 +86,7 @@ describe("planning the migration", () => {
       "deploy-adopt-first-stage",
       "deploy-advance-stage",
       "deploy-land",
+      "deploy-no-pipeline-land",
     ]);
     expect(ids(byVariant(["github-review"])["types/review.yaml"])).toEqual([
       "reviewer-author-activity",
@@ -139,6 +140,7 @@ describe("planning the migration", () => {
       "pr-approved",
       "deploy-adopt-first-stage",
       "deploy-advance-stage",
+      "deploy-no-pipeline-land",
     ]);
     expect(ids(files["types/review.yaml"])).toEqual([
       "reviewer-author-activity",
@@ -252,6 +254,7 @@ describe("planning the migration", () => {
     // The user had no defaults: the type files get all of theirs back (they were "deleted").
     expect(ids(result.plan.files["types/development.yaml"])).toEqual([
       "pr-approved",
+      "deploy-no-pipeline-land",
     ]);
   });
 
