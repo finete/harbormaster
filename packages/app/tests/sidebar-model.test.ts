@@ -281,7 +281,9 @@ describe("matchesQuery", () => {
         pr: { number: 482, state: "open" },
       }),
     );
-    expect(matchesQuery(other, "acme/webapp/pull/482")).toBe(false);
+    expect(matchesQuery(other, "https://github.com/acme/webapp/pull/482")).toBe(
+      false,
+    );
   });
 });
 
