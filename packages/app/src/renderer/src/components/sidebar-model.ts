@@ -9,6 +9,7 @@
 // by activity (running/live), board column, or core push; ids/labels the
 // stored order doesn't know yet sort after the known ones (new ones land at
 // the bottom). Only an explicit drag rewrites the stored order.
+import { parsePullRequestUrl } from "@harbormaster/core/dist/engines/pull-request-url.js";
 import type {
   BoardColumn,
   PresenceBadge,
@@ -146,7 +147,7 @@ export function importedNotStartedIds(
 
 /**
  * Case-insensitive substring match over title, branch, repository, and PR
- * number (`#123`); a pasted PR link matches its task by its `/pull/123` ending.
+ * number (`#123`); a pasted PR link matches the task with that repository and PR.
  */
 export function matchesQuery(
   row: Pick<SidebarRow, "task">,
@@ -164,9 +165,12 @@ export function matchesQuery(
     .join("\n")
     .toLowerCase();
   if (haystack.includes(needle)) return true;
-  const link = needle.match(/^.*\/pull\/\d+/)?.[0];
-  if (!link) return false;
-  return pullRequestUrl(row.task)?.toLowerCase().endsWith(link) ?? false;
+  const link = parsePullRequestUrl(needle);
+  return (
+    link !== undefined &&
+    link.number === row.task.pr?.number &&
+    link.repositoryId === row.task.repositoryId?.toLowerCase()
+  );
 }
 
 /**

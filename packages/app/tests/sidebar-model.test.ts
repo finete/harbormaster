@@ -263,6 +263,7 @@ describe("matchesQuery", () => {
     ["#482", true],
     ["https://github.com/acme/webapp/pull/482", true],
     ["https://github.com/acme/webapp/pull/482/files", true],
+    ["http://github.com/acme/webapp/pull/482", true],
     ["https://github.com/acme/webapp/pull/48", false],
     ["https://github.com/acme/other/pull/482", false],
     ["pull", false],
@@ -270,6 +271,17 @@ describe("matchesQuery", () => {
     ["nope", false],
   ])("%j -> %s", (query, expected) => {
     expect(matchesQuery(r, query)).toBe(expected);
+  });
+
+  it("matches a link only to the task in that exact repository", () => {
+    const other = row(
+      task({
+        id: "o",
+        repositoryId: "github.com/notacme/webapp",
+        pr: { number: 482, state: "open" },
+      }),
+    );
+    expect(matchesQuery(other, "acme/webapp/pull/482")).toBe(false);
   });
 });
 
