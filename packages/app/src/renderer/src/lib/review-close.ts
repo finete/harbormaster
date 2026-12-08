@@ -34,12 +34,14 @@ function comments(count: number): string {
 
 /** The question before closing a review that has unsent comments. */
 export function closeReviewQuestion(unsent: number): {
+  key: string;
   title: string;
   message: string;
   confirmLabel: string;
   cancelLabel: string;
 } {
   return {
+    key: "close-review.loses-work",
     title: "Close review?",
     message: `${comments(unsent)} not sent. They'll be lost if you close.`,
     confirmLabel: "Close review",

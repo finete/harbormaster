@@ -4026,11 +4026,15 @@ export class CoreManager implements CoreCommands {
         closesPane: Boolean(path && isProtectedPath(path, protectedPaths)),
       };
     }
+    const losesWork =
+      !facts.external &&
+      ((facts.uncommittedChanges ?? 0) > 0 || Boolean(facts.unmergedBranch));
     return {
       requiresConfirmation: "done",
       detail: task.title,
       lines: doneConfirmationLines(facts),
       ...(facts.closesPane ? { closesPane: true } : {}),
+      ...(losesWork ? { losesWork: true } : {}),
     };
   }
 
@@ -4708,16 +4712,18 @@ export class CoreManager implements CoreCommands {
     const protectedPaths = options?.protectedPaths ?? [];
     const closesPane = isProtectedPath(path, protectedPaths);
     if (!options?.force?.confirmed) {
+      const uncommittedChanges = await this.uncommittedChangeCount(path);
       return {
         requiresConfirmation: "done",
         detail: task.title,
         lines: removeExternalConfirmationLines({
           worktreePath: path,
-          uncommittedChanges: await this.uncommittedChangeCount(path),
+          uncommittedChanges,
           ...(task.branch ? { branch: task.branch } : {}),
           closesPane,
         }),
         ...(closesPane ? { closesPane: true } : {}),
+        ...(uncommittedChanges > 0 ? { losesWork: true } : {}),
       };
     }
     if (closesPane) {

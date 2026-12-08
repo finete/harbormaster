@@ -227,6 +227,7 @@ describe("confirmed Done: forced cleanup", () => {
         "Its terminal pane will be closed.",
       ],
       closesPane: true,
+      losesWork: true,
     });
     expect(f.worktrees.removeWorktree).not.toHaveBeenCalled();
     expect((await f.reload()).phase).toBe("in-progress");

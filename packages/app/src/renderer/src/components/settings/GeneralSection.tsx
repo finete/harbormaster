@@ -1,13 +1,19 @@
 // Settings → General (docs/settings.md "Settings in v1"): code folder (with
 // the same folder picker the wizard's code step uses), branch prefix,
-// terminal font size, desktop notifications (S11), and the automation state read-only with a link to
+// terminal font size, desktop notifications (S11), the confirmation questions
+// hidden with "Don't ask again", and the automation state read-only with a link to
 // the Automations page, where its switch lives (S13).
 
 import { FolderOpen } from "lucide-react";
 import type { JSX } from "react";
+import { useState } from "react";
 import type { SettingsSnapshot } from "../../../../preload/api";
 import { openImportDialog } from "../../lib/import-dialog";
 import { automationLine, findSetting } from "../../lib/settings-form";
+import {
+  clearSkippedConfirms,
+  skippedConfirmCount,
+} from "../../lib/skipped-confirms";
 import type { SettingsModel } from "../../lib/use-settings";
 import { Button } from "../ui/button";
 import { DescribedSetting, SettingRow, SettingsCard } from "./SettingRow";
@@ -78,6 +84,7 @@ export function GeneralSection({
           Import existing work…
         </Button>
       </SettingRow>
+      <SkippedConfirmsRow />
       <SettingRow
         testId="setting-row-automation"
         title={automation?.title ?? "Automations"}
@@ -99,5 +106,39 @@ export function GeneralSection({
         </Button>
       </SettingRow>
     </SettingsCard>
+  );
+}
+
+function SkippedConfirmsRow(): JSX.Element {
+  const [count, setCount] = useState(() =>
+    skippedConfirmCount(window.localStorage),
+  );
+  return (
+    <SettingRow
+      testId="setting-row-skipped-confirms"
+      title="Confirmation questions"
+      help={`Questions you ticked "Don't ask again" on are answered the way you answered them then. Hiding one never hides its version that would lose uncommitted changes, an unmerged branch or unsent review comments.`}
+    >
+      <span
+        data-testid="settings-skipped-confirms-count"
+        className="text-[13px] text-muted-foreground"
+      >
+        {count === 0
+          ? "None hidden"
+          : `${count} hidden question${count === 1 ? "" : "s"}`}
+      </span>
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={count === 0}
+        data-testid="settings-skipped-confirms-reset"
+        onClick={() => {
+          clearSkippedConfirms(window.localStorage);
+          setCount(skippedConfirmCount(window.localStorage));
+        }}
+      >
+        Ask again
+      </Button>
+    </SettingRow>
   );
 }

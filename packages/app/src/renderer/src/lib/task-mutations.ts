@@ -15,6 +15,7 @@ import type {
 } from "../../../preload/api";
 import {
   type ConfirmOption,
+  type ConfirmQuestion,
   requestConfirm,
   requestConfirmWithOption,
 } from "../confirm";
@@ -150,6 +151,7 @@ export async function changeTaskTypeMutation(
       return;
     }
     const confirmed = await requestConfirm({
+      key: "continue-as-type",
       title: `Can't change to ${type.label}`,
       message: result.reason,
       lines: [
@@ -196,17 +198,13 @@ export function activeTasksQuestion(
   tasks: readonly { id: string; title: string }[],
   detail: string,
 ): {
-  question: {
-    title: string;
-    message: string;
-    lines: string[];
-    confirmLabel: string;
-  };
+  question: ConfirmQuestion & { lines: string[]; confirmLabel: string };
   option: ConfirmOption;
 } {
   const count = tasks.length;
   return {
     question: {
+      key: "done.active-below",
       title: "Complete with active tasks below?",
       message:
         count > 0
@@ -227,12 +225,14 @@ export function activeTasksQuestion(
 
 /** What the single Done question looks like (title, button), body lines from core. */
 export const DONE_QUESTION = {
+  key: "done",
   title: "Mark done?",
   confirmLabel: "Mark done",
 } as const;
 
 /** Drop asks the same question (same lines, same cleanup), worded as a drop. */
 export const DROP_QUESTION = {
+  key: "drop",
   title: "Drop task?",
   confirmLabel: "Drop",
 } as const;
@@ -242,6 +242,7 @@ export const DROP_QUESTION = {
  * Done yet), worded as an archive, led by what archiving itself does.
  */
 export const ARCHIVE_QUESTION = {
+  key: "archive",
   title: "Archive?",
   confirmLabel: "Archive",
   line: "It leaves the board; the sidebar's Archived section and Done's “show archived” still list it.",
@@ -337,7 +338,9 @@ async function completeTaskMutation(
         pushToast(result.detail, "error");
         return;
       }
+      const losesWork = result.losesWork === true || unsent > 0;
       const confirmed = await requestConfirm({
+        key: `${question.key}${losesWork ? ".loses-work" : ""}`,
         title: question.title,
         message: "",
         lines: [
@@ -403,6 +406,7 @@ export async function removeExternalWorktreeMutation(
       return;
     }
     const confirmed = await requestConfirm({
+      key: asked.losesWork ? "remove-worktree.loses-work" : "remove-worktree",
       title: REMOVE_WORKTREE_QUESTION.title,
       message: "",
       lines: asked.lines ?? [],

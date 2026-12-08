@@ -1,7 +1,11 @@
 // Minimal confirm bus, the dialog counterpart of toast.ts: any mutation
 // (Done from a button, a key, or a drop) can ask the user a yes/no question
 // and await the answer without prop-drilling dialog state through the tree.
-// `ConfirmHost` is the single renderer of the pending question.
+// `ConfirmHost` is the single renderer of the pending question. Every
+// question offers "Don't ask again" (lib/skipped-confirms.ts): a question
+// whose key was skipped resolves at once with the answer remembered then.
+
+import { rememberSkippedAnswer, skippedAnswer } from "./lib/skipped-confirms";
 
 export interface ConfirmRequest {
   id: string;
@@ -16,7 +20,11 @@ export interface ConfirmRequest {
   cancelLabel?: string;
   /** An opt-in checkbox under the body, unchecked each time the dialog opens (e.g. Done's "Also stop these N tasks"). */
   option?: ConfirmOption;
-  resolve: (confirmed: boolean, optionChecked?: boolean) => void;
+  resolve: (
+    confirmed: boolean,
+    optionChecked?: boolean,
+    dontAskAgain?: boolean,
+  ) => void;
 }
 
 /** A checkbox on a confirm question, with a warning line shown beside it. */
@@ -37,7 +45,14 @@ function emit(): void {
   for (const listener of listeners) listener(queue[0]);
 }
 
-interface ConfirmQuestion {
+export interface ConfirmQuestion {
+  /**
+   * Identifies the question for "Don't ask again": one key per question
+   * kind, and a separate one for a variant that loses work (uncommitted
+   * changes, an unmerged branch, unsent comments), so skipping the harmless
+   * one never skips that.
+   */
+  key: string;
   title: string;
   message: string;
   lines?: string[];
@@ -51,6 +66,11 @@ function enqueue(
   option: ConfirmOption | undefined,
   done: (confirmed: boolean, optionChecked: boolean) => void,
 ): void {
+  const skipped = skippedAnswer(window.localStorage, question.key);
+  if (skipped) {
+    done(true, option ? skipped.checked : false);
+    return;
+  }
   const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   queue = [
     ...queue,
@@ -63,9 +83,14 @@ function enqueue(
       confirmLabel: question.confirmLabel ?? "Confirm",
       ...(question.cancelLabel ? { cancelLabel: question.cancelLabel } : {}),
       ...(option ? { option } : {}),
-      resolve: (confirmed, optionChecked = false) => {
+      resolve: (confirmed, optionChecked = false, dontAskAgain = false) => {
         queue = queue.filter((request) => request.id !== id);
         emit();
+        if (confirmed && dontAskAgain) {
+          rememberSkippedAnswer(window.localStorage, question.key, {
+            checked: optionChecked,
+          });
+        }
         done(confirmed, confirmed && optionChecked);
       },
     },

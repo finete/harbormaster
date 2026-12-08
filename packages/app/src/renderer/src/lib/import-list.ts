@@ -428,12 +428,14 @@ export function sourceFootnote(
 
 /** The Move here confirmation (docs/import.md R3): core's sentence names the pane. */
 export function moveHereQuestion(session: ImportCandidateSession): {
+  key: string;
   title: string;
   message: string;
   lines: string[];
   confirmLabel: string;
 } {
   return {
+    key: "move-here",
     title: "Move this conversation here?",
     message: session.moveHere?.confirm ?? "",
     lines: ["The conversation is kept and continues in Harbormaster."],

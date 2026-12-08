@@ -641,6 +641,7 @@ describe.skipIf(!gitAvailable)("CoreManager toDone", () => {
         `The worktree ${worktree} will be removed.`,
         `Branch ${task.branch} is not merged; the local branch will be deleted.`,
       ],
+      losesWork: true,
     });
     // Not moved, nothing removed (a cancelled dialog = this state).
     expect((await f.core.commands.getTask(task.id))?.phase).toBe("in-progress");
