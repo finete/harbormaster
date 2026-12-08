@@ -225,6 +225,8 @@ export interface ToDoneForce {
   leaveChildren?: boolean;
   /** Answers it too, and also stops the agents of the active tasks below. App-level only: main stops the agents when the Done is confirmed (core hears `leaveChildren`), names any it could not stop in the result's `warning`; the tasks stay on the board, worktrees untouched. */
   stopDescendants?: boolean;
+  /** Archive's answer to it: stops those agents like `stopDescendants`, then archives every active task below once this one lands (each completed and cleaned up like a confirmed Archive); any that fail are named in the result's `warning`. */
+  archiveDescendants?: boolean;
 }
 
 /**

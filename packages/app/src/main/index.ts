@@ -1306,6 +1306,43 @@ function registerCoreIpc(): void {
     (_event, taskId: string, typeId: TaskTypeId) =>
       core.commands.continueAsType(taskId, typeId),
   );
+  /**
+   * A confirmed Done or Archive: Done is final and the housekeeping is the
+   * app's. End the task's warm pi and every pty still running in its
+   * worktree (the renderer closes the task's panes too) so nothing keeps the
+   * worktree "open in a live session"; core then lands the task and
+   * force-cleans.
+   */
+  const landConfirmed = async (
+    taskId: string,
+    verb: "toDone" | "archiveTask",
+    force: { confirmed: boolean; leaveChildren: boolean },
+    outcome: { outcome?: TaskOutcome },
+  ) => {
+    const [task, binding] = await Promise.all([
+      core.commands.getTask(taskId).catch(() => undefined),
+      core.commands.getTaskWorkspace(taskId).catch(() => undefined),
+    ]);
+    // Archiving a task already Done only flags it: its Done cleanup ran
+    // (or keeps retrying) on its own, so nothing in its worktree ends here.
+    if (verb === "archiveTask" && task && task.phase === "done") {
+      return core.commands.archiveTask(taskId, {
+        protectedPaths: activeSessionCwds(),
+        force,
+      });
+    }
+    warmSessions.disposeForTask(taskId);
+    // Only a repository worktree is removed: a scratch dir or a folder
+    // task's own folder stays, and so do the panes running in it.
+    if (task?.repositoryId && binding?.worktreePath) {
+      disposeSessionsUnder(binding.worktreePath);
+    }
+    return core.commands[verb](taskId, {
+      protectedPaths: activeSessionCwds(),
+      force,
+      ...outcome,
+    });
+  };
   // Main owns the ptys, so it (not the renderer) supplies the live pane
   // cwds core must never remove a worktree out from under. Archive is the
   // same verb for a task not yet Done (it completes on the way), so both
@@ -1319,10 +1356,14 @@ function registerCoreIpc(): void {
     ) => {
       // Drop = `outcome: "dropped"`; absent = completed (core's default).
       const outcome = options?.outcome ? { outcome: options.outcome } : {};
-      // `stopDescendants` is the app's own answer: main stops the agents
-      // itself, so core only ever hears `leaveChildren` (it cannot stop a
-      // process, and never gets a flag it cannot honour).
-      const stopDescendants = options?.force?.stopDescendants === true;
+      // `stopDescendants` and `archiveDescendants` are the app's own answers:
+      // main stops (and archives) the tasks below itself, so core only ever
+      // hears `leaveChildren` (it cannot stop a process, and never gets a
+      // flag it cannot honour).
+      const archiveDescendants =
+        verb === "archiveTask" && options?.force?.archiveDescendants === true;
+      const stopDescendants =
+        options?.force?.stopDescendants === true || archiveDescendants;
       const force = {
         confirmed: options?.force?.confirmed === true,
         leaveChildren:
@@ -1341,28 +1382,12 @@ function registerCoreIpc(): void {
           ...outcome,
         });
       }
-      const [task, binding] = await Promise.all([
-        core.commands.getTask(taskId).catch(() => undefined),
-        core.commands.getTaskWorkspace(taskId).catch(() => undefined),
-      ]);
-      // Archiving a task already Done only flags it: its Done cleanup ran
-      // (or keeps retrying) on its own, so nothing in its worktree ends here.
-      if (verb === "archiveTask" && task && task.phase === "done") {
-        return core.commands.archiveTask(taskId, {
-          protectedPaths: activeSessionCwds(),
-          force,
-        });
-      }
-      // Confirmed: Done is final and the housekeeping is the app's. End the
-      // task's warm pi and every pty still running in its worktree (the
-      // renderer closes the task's panes too) so nothing keeps the worktree
-      // "open in a live session"; core then lands the task and force-cleans.
-      warmSessions.disposeForTask(taskId);
-      // "Also stop these N tasks": the agents of every active task below
-      // go (their tasks stay on the board, worktrees untouched).
-      let notStopped: string[] = [];
+      // "Also stop these N tasks" / "Also archive these N tasks": the agents
+      // of every active task below go first.
+      let notStopped: Task[] = [];
+      let active: Task[] = [];
       if (stopDescendants) {
-        const active = (await core.commands.listDescendants(taskId)).filter(
+        active = (await core.commands.listDescendants(taskId)).filter(
           (descendant) => descendant.phase !== "done",
         );
         const result = await stopTaskAgents(
@@ -1374,28 +1399,41 @@ function registerCoreIpc(): void {
             stop: stopTaskAgent,
           },
         );
-        const titles = new Map(active.map((d) => [d.id, d.title]));
-        notStopped = result.notStopped.map((id) => titles.get(id) ?? id);
+        const running = new Set(result.notStopped);
+        notStopped = active.filter((descendant) => running.has(descendant.id));
       }
-      // Only a repository worktree is removed: a scratch dir or a folder
-      // task's own folder stays, and so do the panes running in it.
-      if (task?.repositoryId && binding?.worktreePath) {
-        disposeSessionsUnder(binding.worktreePath);
+      const landed = await landConfirmed(taskId, verb, force, outcome);
+      if ("requiresConfirmation" in landed) return landed;
+      const notes = landed.warning ? [landed.warning] : [];
+      // Tell the user about agents this app could not stop (a terminal
+      // elsewhere); archiving never removes a worktree from under one.
+      if (notStopped.length > 0) {
+        const titles = notStopped.map((descendant) => descendant.title);
+        notes.push(
+          `Could not stop ${titles.join(", ")}: not running in this app's terminals, so still running${archiveDescendants ? " and not archived" : ""}.`,
+        );
       }
-      const landed = await core.commands[verb](taskId, {
-        protectedPaths: activeSessionCwds(),
-        force,
-        ...outcome,
-      });
-      // Tell the user about agents this app could not stop (a terminal elsewhere).
-      if (notStopped.length > 0 && !("requiresConfirmation" in landed)) {
-        const note = `Could not stop ${notStopped.join(", ")}: not running in this app's terminals, so still running.`;
-        return {
-          ...landed,
-          warning: landed.warning ? `${landed.warning} ${note}` : note,
-        };
+      if (archiveDescendants) {
+        const notArchived: string[] = [];
+        for (const descendant of active) {
+          if (notStopped.includes(descendant)) continue;
+          const result = await landConfirmed(
+            descendant.id,
+            "archiveTask",
+            { confirmed: true, leaveChildren: true },
+            {},
+          ).catch(() => undefined);
+          if (!result || "requiresConfirmation" in result) {
+            notArchived.push(descendant.title);
+          }
+        }
+        if (notArchived.length > 0) {
+          notes.push(`Could not archive ${notArchived.join(", ")}.`);
+        }
       }
-      return landed;
+      return notes.length > 0
+        ? { ...landed, warning: notes.join(" ") }
+        : landed;
     };
   ipcMain.handle("core:toDone", completeTask("toDone"));
   // Import existing work (docs/import.md): thin pass-throughs.

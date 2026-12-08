@@ -189,12 +189,14 @@ export function subscribeTaskPanesClosing(
 /**
  * The "Complete with active tasks below?" question (docs/task-trees.md
  * decision 12): every active task below is listed, and the opt-in checkbox
- * "Also stop these N tasks" carries the warning. Unchecked by default; the
- * confirm bus resets it every time the dialog opens.
+ * carries the warning: "Also stop these N tasks" for Done and Drop, "Also
+ * archive these N tasks" for Archive. Unchecked by default; the confirm bus
+ * resets it every time the dialog opens.
  */
 export function activeTasksQuestion(
   tasks: readonly { id: string; title: string }[],
   detail: string,
+  verb: "toDone" | "archiveTask" = "toDone",
 ): {
   question: {
     title: string;
@@ -205,6 +207,28 @@ export function activeTasksQuestion(
   option: ConfirmOption;
 } {
   const count = tasks.length;
+  if (verb === "archiveTask") {
+    return {
+      question: {
+        title: "Archive with active tasks below?",
+        message:
+          count > 0
+            ? `${count} task${count === 1 ? " is" : "s are"} still active below it. They keep running and stay on the board once it's archived.`
+            : `They keep running and stay on the board once it's archived. (${detail})`,
+        lines: tasks.map((task) => `\u2022 ${task.title}`),
+        confirmLabel: "Archive anyway",
+      },
+      option: {
+        label:
+          count === 1
+            ? "Also archive this task"
+            : `Also archive these ${count} tasks`,
+        warning:
+          "Their agents are stopped and each is archived like this one: worktrees removed, uncommitted changes discarded, unmerged local branches deleted.",
+        testId: "archive-descendants",
+      },
+    };
+  }
   return {
     question: {
       title: "Complete with active tasks below?",
@@ -314,23 +338,29 @@ async function completeTaskMutation(
       }
       if (result.requiresConfirmation === "activeChildren") {
         // Core asks this at most once (the answer accumulates); never loop.
-        if (force.leaveChildren || force.stopDescendants) {
+        if (
+          force.leaveChildren ||
+          force.stopDescendants ||
+          force.archiveDescendants
+        ) {
           pushToast(result.detail, "error");
           return;
         }
         const question = activeTasksQuestion(
           result.activeTasks ?? [],
           result.detail,
+          verb,
         );
         const answer = await requestConfirmWithOption(
           question.question,
           question.option,
         );
         if (!answer.confirmed) return;
-        // Ticked: their agents are stopped (main does it when the Done is
-        // confirmed); either way the tasks stay on the board.
-        if (answer.checked) force.stopDescendants = true;
-        else force.leaveChildren = true;
+        // Ticked: main stops their agents when the Done is confirmed, and for
+        // Archive also archives them; unticked, the tasks stay on the board.
+        if (!answer.checked) force.leaveChildren = true;
+        else if (verb === "archiveTask") force.archiveDescendants = true;
+        else force.stopDescendants = true;
         continue;
       }
       if (force.confirmed) {
