@@ -723,6 +723,14 @@ export interface CoreCommands extends StageCommandsContract {
    */
   abandonDoneCleanup(taskId: string): Promise<Task>;
   /**
+   * Turn GitHub auto-merge (squash) on or off for the task's own open PR
+   * ("Merge when ready"): GitHub merges it once its required reviews and
+   * checks pass, and the refresh then sees it merged like any other merge.
+   * Resolves with the task carrying the PR's fresh status; rejects when the
+   * task has no open PR of its own or GitHub refuses.
+   */
+  setAutoMerge(taskId: string, enabled: boolean): Promise<Task>;
+  /**
    * Re-fetch PR status for every repository-backed task with an open PR
    * (a few tasks concurrently), patch `task.pr` onto the task as currently
    * persisted (never a stale snapshot, so a concurrent move is never

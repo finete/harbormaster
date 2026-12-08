@@ -140,9 +140,10 @@ function seedFixtureRepoWithBareRemote(root: string, codeRoot: string): void {
  * A fake `gh` that answers `pr list`/`pr create` with a canned open PR,
  * ignoring every other argument (repo id, branch, ...). `pr merge` flips
  * it to MERGED (with a merge commit) from then on, and every `pr merge`
- * argv is appended to `gh-merge.log` next to the script. A `pr-approved`
- * file next to the script makes the open PR approved, and `pr-merge-state`
- * holds its `mergeStateStatus`.
+ * argv is appended to `gh-merge.log` next to the script (`--auto` /
+ * `--disable-auto` only toggle auto-merge). A `pr-approved` file next to
+ * the script makes the open PR approved, and `pr-merge-state` holds its
+ * `mergeStateStatus`.
  */
 function writeFakeGhSucceeding(root: string): string {
   const ghPath = path.join(root, "fake-gh");
@@ -175,6 +176,8 @@ function writeFakeGhSucceeding(root: string): string {
       'extra=""',
       'if [ -f "$(dirname "$0")/pr-approved" ]; then extra="\\"reviewDecision\\":\\"APPROVED\\","; fi',
       'if [ -f "$(dirname "$0")/pr-merge-state" ]; then extra="$extra\\"mergeStateStatus\\":\\"$(cat "$(dirname "$0")/pr-merge-state")\\","; fi',
+      'auto_marker="$(dirname "$0")/pr-auto-merge"',
+      'if [ -f "$auto_marker" ]; then extra="$extra\\"autoMergeRequest\\":{\\"enabledAt\\":\\"2026-01-01T00:00:00Z\\"},"; fi',
       'case "$1 $2" in',
       '  "pr list")',
       '    if [ -f "$merged_marker" ]; then',
@@ -193,7 +196,11 @@ function writeFakeGhSucceeding(root: string): string {
       "    ;;",
       '  "pr merge")',
       '    echo "$*" >> "$(dirname "$0")/gh-merge.log"',
-      '    touch "$merged_marker"',
+      '    case "$*" in',
+      '      *--disable-auto*) rm -f "$auto_marker" ;;',
+      '      *--auto*) touch "$auto_marker" ;;',
+      '      *) touch "$merged_marker" ;;',
+      "    esac",
       "    ;;",
       "  *)",
       "    printf '[]'",
@@ -554,7 +561,7 @@ test.describe("moveTask and toDone drive the board through the real core command
 
   // Last in this lane on purpose: the fake gh's PR #42 is shared by every
   // task here and stays MERGED once merged.
-  test("an approved PR gets a Merge button: disabled with GitHub's reason while blocked, then it squash-merges via gh and lands the card in the Deploying group", async () => {
+  test("an approved PR gets a Merge button: disabled with GitHub's reason while blocked (its menu turns on Merge when ready), then it squash-merges via gh and lands the card in the Deploying group", async () => {
     // The board button lives in the workspace sidebar (hidden on the board).
     if (!(await window.getByTestId("board-view").isVisible())) {
       await window.getByTestId("board-button").click();
@@ -580,6 +587,17 @@ test.describe("moveTask and toDone drive the board through the real core command
     await expect(
       window.getByTestId(`merge-button-wrapper-${taskId}`),
     ).toHaveAttribute("title", /blocked by branch protection/);
+
+    await window.getByTestId(`merge-button-menu-trigger-${taskId}`).click();
+    await window.getByTestId("merge-when-ready").click();
+    await expect(
+      window
+        .locator(`[data-testid="sidebar-task-row-${taskId}"]`)
+        .getByTestId("pr-chip"),
+    ).toHaveAttribute("title", /auto-merge/);
+    expect(readFileSync(path.join(root, "gh-merge.log"), "utf8")).toMatch(
+      /^pr merge 42 --repo \S+ --auto --squash$/m,
+    );
 
     writeFileSync(path.join(root, "pr-merge-state"), "CLEAN");
     await window.evaluate(() => window.harbormaster.core.refresh());

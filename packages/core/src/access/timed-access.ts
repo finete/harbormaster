@@ -105,5 +105,14 @@ export function timedPullRequestAccess(
         branch,
       }),
     },
+    setAutoMerge: {
+      scope: "github",
+      op: "pr.auto-merge",
+      fields: (repositoryId: string, number: number, enabled: boolean) => ({
+        repositoryId,
+        number,
+        enabled,
+      }),
+    },
   });
 }

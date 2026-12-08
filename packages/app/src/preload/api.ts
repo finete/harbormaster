@@ -565,6 +565,8 @@ export interface HarbormasterApi {
     retryDoneCleanup(taskId: string): Promise<Task>;
     /** The cleanup inbox item's Dismiss: give up on the Done task's cleanup. See `CoreCommands.abandonDoneCleanup`. */
     abandonDoneCleanup(taskId: string): Promise<Task>;
+    /** "Merge when ready": GitHub auto-merge on or off for the task's own open PR. See `CoreCommands.setAutoMerge`. */
+    setAutoMerge(taskId: string, enabled: boolean): Promise<Task>;
     /**
      * Reopen a Done task as a new work cycle (fresh branch + worktree; the
      * previous conversation is forked into its next pi pane). A missing

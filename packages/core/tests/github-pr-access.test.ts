@@ -402,6 +402,47 @@ describe("GithubPrAccess fixtures", () => {
     });
   });
 
+  it("turns auto-merge on (squash) and off, and maps autoMergeRequest to autoMerge", async () => {
+    const calls: string[][] = [];
+    const access = new GithubPrAccess(async (_command, args) => {
+      calls.push(args);
+      return "";
+    });
+    await access.setAutoMerge(repositoryId, 21, true);
+    await access.setAutoMerge(repositoryId, 21, false);
+    expect(calls).toEqual([
+      [
+        "pr",
+        "merge",
+        "21",
+        "--repo",
+        "github.com/acme/widgets",
+        "--auto",
+        "--squash",
+      ],
+      [
+        "pr",
+        "merge",
+        "21",
+        "--repo",
+        "github.com/acme/widgets",
+        "--disable-auto",
+      ],
+    ]);
+
+    const statusWith = (autoMergeRequest: unknown) =>
+      new GithubPrAccess(async () =>
+        JSON.stringify([
+          { number: 1, url: "u", state: "OPEN", autoMergeRequest },
+        ]),
+      ).status(repositoryId, "feature");
+    expect((await statusWith({ enabledAt: "2026-01-01" }))?.autoMerge).toBe(
+      true,
+    );
+    expect((await statusWith(null))?.autoMerge).toBe(false);
+    expect((await statusWith(undefined))?.autoMerge).toBeUndefined();
+  });
+
   it("rejects a squash merge GitHub does not then report as merged", async () => {
     const execute = vi.fn(async (_command: string, args: string[]) =>
       args[1] === "list"

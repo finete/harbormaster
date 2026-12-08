@@ -228,6 +228,8 @@ const api: HarbormasterApi = {
       ipcRenderer.invoke("core:retryDoneCleanup", taskId),
     abandonDoneCleanup: (taskId: string): Promise<Task> =>
       ipcRenderer.invoke("core:abandonDoneCleanup", taskId),
+    setAutoMerge: (taskId: string, enabled: boolean): Promise<Task> =>
+      ipcRenderer.invoke("core:setAutoMerge", taskId, enabled),
     reopenTask: (
       taskId: string,
       input?: ReopenTaskInput,

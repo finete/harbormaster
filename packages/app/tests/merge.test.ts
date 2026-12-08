@@ -2,7 +2,11 @@
 // PR, before it deploys, in a type that has a merging (`deploy`) stage.
 import { describe, expect, it } from "vitest";
 import type { Task, TaskTypeDefinition } from "../src/preload/api";
-import { canOfferMerge, mergeStageId } from "../src/renderer/src/lib/merge";
+import {
+  autoMergeAction,
+  canOfferMerge,
+  mergeStageId,
+} from "../src/renderer/src/lib/merge";
 
 const development = {
   id: "development",
@@ -67,5 +71,34 @@ describe("canOfferMerge", () => {
       ),
     ).toBe(false);
     expect(canOfferMerge(approved({ type: "chat" }), types)).toBe(false);
+  });
+});
+
+describe("autoMergeAction", () => {
+  type Pr = NonNullable<Task["pr"]>;
+  const open = (overrides: Partial<Pr>): Pr => ({
+    number: 7,
+    state: "open",
+    ...overrides,
+  });
+
+  it("offers Merge when ready only while GitHub blocks the open PR", () => {
+    expect(autoMergeAction(open({ mergeStateStatus: "BLOCKED" }))).toBe(
+      "enable",
+    );
+    for (const mergeStateStatus of ["CLEAN", "DIRTY", "BEHIND"] as const) {
+      expect(autoMergeAction(open({ mergeStateStatus }))).toBeUndefined();
+    }
+    expect(autoMergeAction(open({}))).toBeUndefined();
+  });
+
+  it("offers Cancel once auto-merge is on; nothing for a PR that is not open", () => {
+    expect(
+      autoMergeAction(open({ autoMerge: true, mergeStateStatus: "BLOCKED" })),
+    ).toBe("disable");
+    expect(
+      autoMergeAction(open({ state: "merged", autoMerge: true })),
+    ).toBeUndefined();
+    expect(autoMergeAction(undefined)).toBeUndefined();
   });
 });

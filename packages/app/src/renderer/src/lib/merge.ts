@@ -3,6 +3,7 @@
 // Shared by TaskActions' Merge button and the board's `m` key. Core decides
 // whether the merge can happen and why not (`listStageOptions`, from the
 // PR's merge state); this only finds the stage and asks before merging.
+// "Merge when ready" hands the merge to GitHub auto-merge instead.
 import type {
   StageOption,
   Task,
@@ -36,6 +37,31 @@ export function canOfferMerge(
     task.environment === undefined &&
     mergeStageId(task, types) !== undefined
   );
+}
+
+/**
+ * What "Merge when ready" can do for the PR now: turn GitHub auto-merge on
+ * (GitHub blocks it on required reviews or checks still to pass), turn it
+ * off, or nothing.
+ */
+export function autoMergeAction(
+  pr: Task["pr"],
+): "enable" | "disable" | undefined {
+  if (pr?.state !== "open") return undefined;
+  if (pr.autoMerge) return "disable";
+  return pr.mergeStateStatus === "BLOCKED" ? "enable" : undefined;
+}
+
+/** "Merge when ready" on or off; GitHub's refusal surfaces as an error toast. */
+export async function setAutoMergeMutation(
+  taskId: string,
+  enabled: boolean,
+): Promise<void> {
+  try {
+    await window.harbormaster.core.setAutoMerge(taskId, enabled);
+  } catch (error) {
+    pushToast(describeThrown(error), "error");
+  }
 }
 
 /** Core's view of entering the merging stage now (availability, reason, notice). */

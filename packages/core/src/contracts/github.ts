@@ -32,6 +32,8 @@ export interface PullRequestStatus {
   isDraft: boolean;
   reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
   mergeStateStatus?: MergeStateStatus;
+  /** Whether GitHub auto-merge is on for the open PR (it merges once its requirements pass). */
+  autoMerge?: boolean;
   /** Whether an outstanding changes-requested review targets the current PR head. */
   changesRequestedOnHead?: boolean;
   /** Whether a human reviewer submitted feedback (COMMENTED or CHANGES_REQUESTED) on the current PR head. */
@@ -141,6 +143,16 @@ export interface PullRequestAccess {
     pullRequestNumber: number,
     branch: string,
   ): Promise<PullRequestStatus>;
+  /**
+   * Turn GitHub auto-merge (squash) on or off for PR `pullRequestNumber`.
+   * Rejects when GitHub refuses (e.g. the repository does not allow
+   * auto-merge). Optional: without it auto-merge is not offered.
+   */
+  setAutoMerge?(
+    repositoryId: string,
+    pullRequestNumber: number,
+    enabled: boolean,
+  ): Promise<void>;
   /** Whether `ancestorOid` is contained in `descendantOid` on GitHub (memoized: ancestry is immutable). */
   containsCommit(
     repositoryId: string,

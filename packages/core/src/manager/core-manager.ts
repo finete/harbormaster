@@ -2923,6 +2923,46 @@ export class CoreManager implements CoreCommands {
     return next;
   }
 
+  async setAutoMerge(taskId: string, enabled: boolean): Promise<Task> {
+    const task = await this.requireTask(taskId);
+    const head = pullRequestBranch(task);
+    if (!task.repositoryId || !head || !task.pr) {
+      throw new Error(`${task.title} has no pull request`);
+    }
+    if (task.pr.role === "reviewer") {
+      throw new Error("A reviewer task never merges a pull request");
+    }
+    if (task.pr.state !== "open") {
+      throw new Error(`PR #${task.pr.number} is not open`);
+    }
+    const pullRequests = this.deps.pullRequests;
+    if (!pullRequests.setAutoMerge) {
+      throw new Error("Auto-merge is not available");
+    }
+    await pullRequests.setAutoMerge(task.repositoryId, task.pr.number, enabled);
+    const fresh = await pullRequests.status(task.repositoryId, head);
+    if (!fresh) return task;
+    let changed = false;
+    const next = await this.deps.tasks.patchTask(taskId, (current) => {
+      if (current.pr?.number !== fresh.number) return undefined;
+      const pr = toTaskPullRequest(
+        fresh,
+        current.targetBranch,
+        current.pr.role,
+      );
+      if (prEquals(current.pr, pr)) return undefined;
+      changed = true;
+      return {
+        ...current,
+        pr,
+        updatedAt: this.deps.clock.now().toISOString(),
+      };
+    });
+    if (!next) throw new Error(`Task not found: ${taskId}`);
+    if (changed) await this.publishTaskChange(next);
+    return next;
+  }
+
   async launchTask(input: LaunchTaskInput): Promise<Task> {
     const task = await this.queueLaunchedTask(input);
     this.logLaunch(task, "queued", input.relation);
@@ -6396,6 +6436,7 @@ function toTaskPullRequest(
     ...(state === "open" && status.mergeStateStatus
       ? { mergeStateStatus: status.mergeStateStatus }
       : {}),
+    ...(state === "open" && status.autoMerge ? { autoMerge: true } : {}),
     ...(status.changesRequestedOnHead === undefined
       ? {}
       : { changesRequestedOnHead: status.changesRequestedOnHead }),
@@ -6433,6 +6474,7 @@ function prEquals(a: TaskPullRequest | undefined, b: TaskPullRequest): boolean {
     a.state === b.state &&
     a.reviewDecision === b.reviewDecision &&
     a.mergeStateStatus === b.mergeStateStatus &&
+    a.autoMerge === b.autoMerge &&
     a.changesRequestedOnHead === b.changesRequestedOnHead &&
     a.humanFeedbackOnHead === b.humanFeedbackOnHead &&
     a.reviewRequested === b.reviewRequested &&

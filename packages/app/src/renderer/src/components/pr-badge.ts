@@ -48,10 +48,13 @@ export function prBadgeVariant(pr: NonNullable<Task["pr"]>): PrBadgeVariant {
   return STATE_VARIANT[pr.state];
 }
 
-/** "PR #12 · open[ · reviewing][ · approved]": a reviewer task (someone else's PR) says so. */
+/** "PR #12 · open[ · reviewing][ · approved][ · auto-merge]": a reviewer task (someone else's PR) says so. */
 export function prBadgeLabel(pr: NonNullable<Task["pr"]>): string {
   const role = pr.role === "reviewer" ? " \u00b7 reviewing" : "";
   const base = `PR #${pr.number} \u00b7 ${pr.state}${role}`;
-  if (!pr.reviewDecision) return base;
-  return `${base} \u00b7 ${REVIEW_DECISION_LABEL[pr.reviewDecision]}`;
+  const decision = pr.reviewDecision
+    ? ` \u00b7 ${REVIEW_DECISION_LABEL[pr.reviewDecision]}`
+    : "";
+  const auto = pr.autoMerge ? " \u00b7 auto-merge" : "";
+  return `${base}${decision}${auto}`;
 }
