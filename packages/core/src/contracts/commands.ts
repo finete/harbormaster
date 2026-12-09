@@ -303,8 +303,10 @@ export interface ToDoneConfirmation {
   lines?: string[];
   /** `done` only: the task's worktree is open in a live pane the frontend must close on confirm. */
   closesPane?: boolean;
-  /** `done` only: confirming discards uncommitted changes or deletes an unmerged local branch. */
-  losesWork?: boolean;
+  /** `done` only: confirming discards uncommitted changes. */
+  discardsChanges?: boolean;
+  /** `done` only: confirming deletes a local branch that is not merged. */
+  deletesUnmergedBranch?: boolean;
 }
 
 export type ToDoneResult =

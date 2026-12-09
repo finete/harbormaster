@@ -41,7 +41,7 @@ export function closeReviewQuestion(unsent: number): {
   cancelLabel: string;
 } {
   return {
-    key: "close-review.loses-work",
+    key: "close-review.discards-comments",
     title: "Close review?",
     message: `${comments(unsent)} not sent. They'll be lost if you close.`,
     confirmLabel: "Close review",

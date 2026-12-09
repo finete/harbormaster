@@ -151,7 +151,7 @@ export async function changeTaskTypeMutation(
       return;
     }
     const confirmed = await requestConfirm({
-      key: "continue-as-type",
+      key: `continue-as-type.${type.id}`,
       title: `Can't change to ${type.label}`,
       message: result.reason,
       lines: [
@@ -189,14 +189,28 @@ export function subscribeTaskPanesClosing(
 }
 
 /**
+ * A question's "Don't ask again" key for what confirming it loses: each
+ * combination of losses is its own key, so skipping a question never skips
+ * one that loses more.
+ */
+function lossKey(
+  key: string,
+  losses: { discardsChanges?: boolean; deletesUnmergedBranch?: boolean },
+): string {
+  return `${key}${losses.discardsChanges ? ".discards-changes" : ""}${losses.deletesUnmergedBranch ? ".deletes-branch" : ""}`;
+}
+
+/**
  * The "Complete with active tasks below?" question (docs/task-trees.md
  * decision 12): every active task below is listed, and the opt-in checkbox
  * "Also stop these N tasks" carries the warning. Unchecked by default; the
- * confirm bus resets it every time the dialog opens.
+ * confirm bus resets it every time the dialog opens. `verbKey` is the
+ * asking verb's question key, so Done, Drop and Archive are skipped apart.
  */
 export function activeTasksQuestion(
   tasks: readonly { id: string; title: string }[],
   detail: string,
+  verbKey: string,
 ): {
   question: ConfirmQuestion & { lines: string[]; confirmLabel: string };
   option: ConfirmOption;
@@ -204,7 +218,7 @@ export function activeTasksQuestion(
   const count = tasks.length;
   return {
     question: {
-      key: "done.active-below",
+      key: `${verbKey}.active-below`,
       title: "Complete with active tasks below?",
       message:
         count > 0
@@ -319,13 +333,14 @@ async function completeTaskMutation(
           pushToast(result.detail, "error");
           return;
         }
-        const question = activeTasksQuestion(
+        const below = activeTasksQuestion(
           result.activeTasks ?? [],
           result.detail,
+          question.key,
         );
         const answer = await requestConfirmWithOption(
-          question.question,
-          question.option,
+          below.question,
+          below.option,
         );
         if (!answer.confirmed) return;
         // Ticked: their agents are stopped (main does it when the Done is
@@ -338,9 +353,11 @@ async function completeTaskMutation(
         pushToast(result.detail, "error");
         return;
       }
-      const losesWork = result.losesWork === true || unsent > 0;
       const confirmed = await requestConfirm({
-        key: `${question.key}${losesWork ? ".loses-work" : ""}`,
+        key: lossKey(question.key, {
+          discardsChanges: result.discardsChanges === true || unsent > 0,
+          deletesUnmergedBranch: result.deletesUnmergedBranch === true,
+        }),
         title: question.title,
         message: "",
         lines: [
@@ -406,7 +423,7 @@ export async function removeExternalWorktreeMutation(
       return;
     }
     const confirmed = await requestConfirm({
-      key: asked.losesWork ? "remove-worktree.loses-work" : "remove-worktree",
+      key: lossKey("remove-worktree", asked),
       title: REMOVE_WORKTREE_QUESTION.title,
       message: "",
       lines: asked.lines ?? [],

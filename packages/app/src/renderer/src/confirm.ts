@@ -48,9 +48,9 @@ function emit(): void {
 export interface ConfirmQuestion {
   /**
    * Identifies the question for "Don't ask again": one key per question
-   * kind, and a separate one for a variant that loses work (uncommitted
-   * changes, an unmerged branch, unsent comments), so skipping the harmless
-   * one never skips that.
+   * kind, and a separate one for each combination of what confirming loses
+   * (uncommitted changes, an unmerged branch, unsent comments), so skipping
+   * one never skips a question that loses more.
    */
   key: string;
   title: string;

@@ -193,6 +193,7 @@ import {
   classifyWorktreeRemovalError,
   type DoneConfirmationFacts,
   doneConfirmationLines,
+  doneConfirmationLosses,
   findOrphanDirs,
   isForcedCleanupDue,
   isReviewCheckoutOf,
@@ -201,6 +202,7 @@ import {
   nextCleanupAttemptAt,
   orphanWorktreeWarning,
   removeExternalConfirmationLines,
+  removeExternalConfirmationLosses,
   shouldArchive,
   shouldDeleteBranch,
 } from "../engines/cleanup.js";
@@ -4026,15 +4028,12 @@ export class CoreManager implements CoreCommands {
         closesPane: Boolean(path && isProtectedPath(path, protectedPaths)),
       };
     }
-    const losesWork =
-      !facts.external &&
-      ((facts.uncommittedChanges ?? 0) > 0 || Boolean(facts.unmergedBranch));
     return {
       requiresConfirmation: "done",
       detail: task.title,
       lines: doneConfirmationLines(facts),
       ...(facts.closesPane ? { closesPane: true } : {}),
-      ...(losesWork ? { losesWork: true } : {}),
+      ...doneConfirmationLosses(facts),
     };
   }
 
@@ -4723,7 +4722,7 @@ export class CoreManager implements CoreCommands {
           closesPane,
         }),
         ...(closesPane ? { closesPane: true } : {}),
-        ...(uncommittedChanges > 0 ? { losesWork: true } : {}),
+        ...removeExternalConfirmationLosses({ uncommittedChanges }),
       };
     }
     if (closesPane) {
