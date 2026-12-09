@@ -589,7 +589,7 @@ describe("the shipped files", () => {
     ]),
   );
 
-  it("are valid and carry the translated defaults plus PR approved", () => {
+  it("are valid and carry the translated defaults plus PR approved and No pipeline", () => {
     for (const file of Object.values(parsed)) expect(file.problems).toEqual([]);
     expect(Object.keys(parsed)).toEqual([
       "general.yaml",
@@ -607,6 +607,7 @@ describe("the shipped files", () => {
       "deploy-adopt-first-stage",
       "deploy-advance-stage",
       "deploy-land",
+      "deploy-no-pipeline-land",
     ]);
     expect(ids("types/review.yaml")).toEqual([
       "reviewer-author-activity",
@@ -638,6 +639,7 @@ describe("the shipped files", () => {
       "deploy-adopt-first-stage",
       "deploy-advance-stage",
       "deploy-land",
+      "deploy-no-pipeline-land",
     ]);
     expect(
       only({ exclude: new Set(["deploy-land", "review-requested-inbox"]) }),

@@ -59,8 +59,8 @@ export function parseDeployedVersion(document: string): DeployedVersion {
  * production wait): a merged PR in a repository with no deployment
  * pipeline parks here (`Task.environment` = this id). Its id can never
  * collide with a configured environment (config ids must start
- * alphanumeric), and no hook ever advances it — only a manual Done lands
- * the task.
+ * alphanumeric), and no hook ever advances it: the shipped "No pipeline"
+ * automation lands the task, or a manual Done when that automation is gone.
  */
 export const PRODUCTION_STAGE: Readonly<DeploymentStageConfig> = Object.freeze({
   id: "__production",

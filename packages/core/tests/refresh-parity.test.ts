@@ -321,7 +321,7 @@ describe("bounded parallel refresh (#20)", () => {
 });
 
 describe("stage-less Production deploy wait (#3)", () => {
-  it("parks a merged PR with no pipeline under a 'Production deploy' group, never auto-lands it, and lets a manual Done land it", async () => {
+  it("parks a merged PR with no pipeline under a 'Production deploy' group, then the No pipeline automation lands it", async () => {
     const f = await fixture();
     const task = await f.startedTask("Merged");
     f.pullRequests.statusByBranch.set(
@@ -350,14 +350,32 @@ describe("stage-less Production deploy wait (#3)", () => {
 
     await f.core.commands.refresh();
     reloaded = await f.core.commands.getTask(task.id);
-    expect(reloaded?.phase).toBe("waiting");
+    expect(reloaded).toMatchObject({ phase: "done", outcome: "completed" });
+  });
 
-    const done = await f.core.commands.toDone(task.id, {
-      force: { confirmed: true },
+  it("never lands a merged PR waiting at a configured environment", async () => {
+    const f = await fixture();
+    await f.writeConfig({
+      repositories: {
+        [f.repositoryId]: {
+          deployment: { stages: [{ id: "prod", label: "Production" }] },
+        },
+      },
     });
-    expect(done).toMatchObject({
-      task: { phase: "done", outcome: "completed" },
-    });
+    const task = await f.startedTask("Merged with pipeline");
+    f.pullRequests.statusByBranch.set(
+      task.branch!,
+      pr({
+        state: "MERGED",
+        mergeCommit: { oid: "abcdef0123456", url: "https://x/c" },
+      }),
+    );
+
+    await f.core.commands.refresh();
+    await f.core.commands.refresh();
+    const reloaded = await f.core.commands.getTask(task.id);
+    expect(reloaded).toMatchObject({ phase: "waiting", stage: "deploying" });
+    expect(reloaded?.environment).toEqual({ id: "prod", label: "Production" });
   });
 });
 

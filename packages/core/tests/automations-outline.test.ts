@@ -280,6 +280,11 @@ describe("the shipped default automations", () => {
       'facts["version-endpoint"].?stageId.orValue("") == task.environment.id',
       'facts["version-endpoint"].?land.orValue(false) == true',
     ),
+    "deploy-no-pipeline-land": all(
+      'task.stage == "deploying"',
+      any("task.environment == null", 'task.environment.id == "__production"'),
+      any("repo == null", "size(repo.deployment.environments) == 0"),
+    ),
     "reviewer-author-activity": all(
       "task.pr != null",
       'task.pr.role == "reviewer"',
