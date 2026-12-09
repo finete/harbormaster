@@ -330,6 +330,33 @@ describe.skipIf(!gitAvailable)("LocalGitWorktreeAccess", () => {
     );
   });
 
+  it("gives reviews of one PR started at once a folder each", async () => {
+    const f = await fixture();
+    await git(["remote", "set-url", "origin", f.bare], f.checkout);
+    await git(["push", "-q", "origin", "HEAD:refs/pull/7/head"], f.checkout);
+    const repo = await new LocalGitRepositoryAccess().resolveRepository(
+      f.checkout,
+    );
+    const worktrees = new LocalGitWorktreeAccess(join(f.root, "worktrees"));
+
+    const results = await Promise.all(
+      [1, 2, 3].map(() =>
+        worktrees.checkoutPullRequest(repo, "feature", 7, { detached: true }),
+      ),
+    );
+
+    const paths = results.map((result) => result.worktree.path).sort();
+    const folder = join(f.root, "worktrees", "harbor-repo");
+    expect(paths).toEqual([
+      join(folder, "review-feature"),
+      join(folder, "review-feature-2"),
+      join(folder, "review-feature-3"),
+    ]);
+    for (const path of paths) {
+      expect(await readFile(join(path, "README.md"), "utf8")).toBe("fixture\n");
+    }
+  });
+
   it("lists task worktree dirs under the root, plus legacy .harbormaster-worktrees next to checkouts", async () => {
     const f = await fixture();
     const repo = await new LocalGitRepositoryAccess().resolveRepository(

@@ -528,6 +528,16 @@ export class CoreManager implements CoreCommands {
     string,
     { run: Promise<{ task: Task; warning?: string }>; objective: string }
   >();
+  /**
+   * The running `resolveInboxItem` per item, joined by any resolve of it made
+   * while it runs: the item is marked resolved only after its button's action
+   * finishes (a `createTask` can take seconds), so a second press in that
+   * window would otherwise run the action again.
+   */
+  private readonly inboxResolvesInFlight = new Map<
+    string,
+    Promise<ResolveInboxItemResult>
+  >();
   /** Registered folders resolved to repositories (see `locationEntries`). */
   private locationCache:
     | { at: number; entries: Array<{ path: string; repo?: RepositoryInfo }> }
@@ -5635,6 +5645,19 @@ export class CoreManager implements CoreCommands {
   }
 
   async resolveInboxItem(
+    itemId: string,
+    options?: ResolveInboxItemOptions,
+  ): Promise<ResolveInboxItemResult> {
+    const running = this.inboxResolvesInFlight.get(itemId);
+    if (running) return running;
+    const run = this.runResolveInboxItem(itemId, options).finally(() => {
+      this.inboxResolvesInFlight.delete(itemId);
+    });
+    this.inboxResolvesInFlight.set(itemId, run);
+    return run;
+  }
+
+  private async runResolveInboxItem(
     itemId: string,
     options?: ResolveInboxItemOptions,
   ): Promise<ResolveInboxItemResult> {

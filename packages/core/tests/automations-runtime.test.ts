@@ -196,6 +196,49 @@ describe("automations runtime through createCore", () => {
     ).toHaveLength(1);
   });
 
+  it("a createTask button pressed again while it runs creates one task", async () => {
+    const { core } = await setup({
+      "automations/general.yaml": `automations:
+  - id: offer
+    label: offer
+    on: harbormaster.task.appeared
+    do:
+      - action: inbox
+        with:
+          title: "Offer"
+          buttons:
+            - { label: Make, action: createTask, with: { title: "Made" } }
+`,
+    });
+    await core.commands.createTask({ title: "Seed", initialPrompt: "" });
+    await core.commands.refresh();
+    const [item] = await core.commands.listInbox();
+    if (!item) throw new Error("no inbox item");
+
+    const [first, second] = await Promise.all([
+      core.commands.resolveInboxItem(item.id, { buttonId: "b0" }),
+      core.commands.resolveInboxItem(item.id, { buttonId: "b0" }),
+    ]);
+
+    const made = (await core.commands.listBoard()).flatMap((column) =>
+      column.groups.flatMap((group) =>
+        group.tasks.filter((task) => task.title === "Made"),
+      ),
+    );
+    expect(made).toHaveLength(1);
+    expect(first.taskId).toBe(made[0]?.id);
+    expect(second.taskId).toBe(made[0]?.id);
+    // Once it finished, a later press finds it resolved and makes nothing.
+    await core.commands.resolveInboxItem(item.id, { buttonId: "b0" });
+    expect(
+      (await core.commands.listBoard()).flatMap((column) =>
+        column.groups.flatMap((group) =>
+          group.tasks.filter((task) => task.title === "Made"),
+        ),
+      ),
+    ).toHaveLength(1);
+  });
+
   it("files `priority: false` items under Other, records the source, snoozes to a time, and applies the priority filter", async () => {
     const { core } = await setup(
       {

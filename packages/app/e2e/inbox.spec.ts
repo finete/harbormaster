@@ -104,7 +104,9 @@ test.beforeAll(async () => {
     [
       "#!/bin/sh",
       'case "$*" in',
-      `  *number=*) printf '%s' '${pr}' ;;`,
+      // The PR lookup is slow, as on a big repository: the spec checks the
+      // item's buttons stay disabled while "Create review task" runs.
+      `  *number=*) sleep 1; printf '%s' '${pr}' ;;`,
       `  "api graphql"*) printf '%s' '{"data":{"repository":{}}}' ;;`,
       "  *) printf '[]' ;;",
       "esac",
@@ -296,13 +298,22 @@ test("Priority / Other, badge, keys (J/K, A, R, D, C, H, Tab, Esc), Create revie
   await row("rule", "Review requested").click({ position: { x: 12, y: 12 } });
   await expect(window.getByTestId("inbox-detail-body")).toContainText("octo");
   await window.keyboard.press("c");
+  // While it runs the button is disabled and busy, and another C does
+  // nothing: one press makes one task.
+  const create = window.getByTestId("inbox-action-button:b0");
+  await expect(create).toBeDisabled();
+  await expect(create).toHaveAttribute("aria-busy", "true");
+  await window.keyboard.press("c");
   await expect(row("rule", "Review requested")).toHaveCount(0);
   await expect
     .poll(async () => {
       const tasks = (await external.commands.listBoard()).flatMap((column) =>
         column.groups.flatMap((group) => group.tasks),
       );
-      const review = tasks.find((task) => task.title === "Review: Fix login");
+      const reviews = tasks.filter(
+        (task) => task.title === "Review: Fix login",
+      );
+      const review = reviews.length === 1 ? reviews[0] : undefined;
       return review
         ? {
             repositoryId: review.repositoryId,
