@@ -3633,7 +3633,9 @@ export class CoreManager implements CoreCommands {
         const ownStatus = prefetched
           ? prefetched.ownStatus
           : await this.deps.pullRequests.status(repositoryId, own);
-        if (ownStatus) {
+        // Only a live one: an old closed PR of the own branch must not
+        // replace the PR the task really works on.
+        if (ownStatus?.state === "OPEN") {
           status = ownStatus;
           dropPushedBranch = true;
         }
@@ -6418,11 +6420,6 @@ function probeError(outcome: ProbeOutcome, notFound: string): string {
 }
 
 /**
- * Whether a task as persisted now is still the observation `snapshot` was
- * taken for: still active, on the same repository and branch (a reopen
- * swaps the branch), so a PR snapshot fetched for it still applies.
- */
-/**
  * The task's own branch, when it follows another (pushed) branch: looked up
  * as well, so a PR opened from it takes over the link.
  */
@@ -6432,13 +6429,14 @@ function ownBranchToRecheck(task: Task): string | undefined {
     : undefined;
 }
 
-/** Task ids working on each branch (own or pushed), keyed by `<repository id>\0<branch>`. */
+/** Author task ids working on each branch (own or pushed), keyed by `<repository id>\0<branch>`. */
 type BranchOwners = ReadonlyMap<string, ReadonlySet<string>>;
 
 function branchOwners(tasks: readonly Task[]): BranchOwners {
   const owners = new Map<string, Set<string>>();
   for (const task of tasks) {
-    if (!task.repositoryId) continue;
+    // A reviewer task sits on the PR's head branch but never authors it.
+    if (!task.repositoryId || task.pr?.role === "reviewer") continue;
     for (const branch of [task.branch, task.pushedBranch]) {
       if (!branch) continue;
       const key = `${task.repositoryId}\0${branch}`;
@@ -6466,6 +6464,11 @@ function claimedByOthers(
   return claimed;
 }
 
+/**
+ * Whether a task as persisted now is still the observation `snapshot` was
+ * taken for: still active, on the same repository and branch (a reopen
+ * swaps the branch), so a PR snapshot fetched for it still applies.
+ */
 function sameObservation(current: Task, snapshot: Task): boolean {
   return (
     current.kind === "task" &&

@@ -34,6 +34,7 @@ import {
   buildSelectionGrid,
   moveSelection,
   resolveSelection,
+  visibleGroupsForColumn,
 } from "../lib/board-selection";
 import {
   type BoardViewChoice,
@@ -658,14 +659,17 @@ export function Board({
           )}
         </div>
       </div>
-      {filtering && columns.every((column) => column.groups.length === 0) && (
-        <p
-          data-testid="board-filter-empty"
-          className="px-3 pt-2 text-[13px] text-muted-foreground"
-        >
-          No tasks match "{query.trim()}".
-        </p>
-      )}
+      {filtering &&
+        columns.every(
+          (column) => visibleGroupsForColumn(column, showArchived).length === 0,
+        ) && (
+          <p
+            data-testid="board-filter-empty"
+            className="px-3 pt-2 text-[13px] text-muted-foreground"
+          >
+            No tasks match "{query.trim()}".
+          </p>
+        )}
       <DndContext
         sensors={sensors}
         collisionDetection={columnCollisionDetection}

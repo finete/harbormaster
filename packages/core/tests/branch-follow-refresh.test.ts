@@ -286,4 +286,19 @@ describe("refresh() follows the worktree's current branch", () => {
     expect(found?.pr?.number).toBe(43);
     expect(found?.pushedBranch).toBeUndefined();
   });
+
+  it("keeps the pushed branch's PR when the task's own branch only has a closed one", async () => {
+    const prs = new BatchedPullRequests({ "sergey/feature": openPr(42) });
+    const { core, task, worktree } = await fixture(prs);
+    await commit(worktree, "work");
+    await git(["push", "-q", "origin", "HEAD:sergey/feature"], worktree);
+    await core.commands.refresh();
+    prs.byHead[task.branch as string] = { ...openPr(5), state: "CLOSED" };
+
+    await core.commands.refresh();
+
+    const found = await core.commands.getTask(task.id);
+    expect(found?.pr?.number).toBe(42);
+    expect(found?.pushedBranch).toBe("sergey/feature");
+  });
 });

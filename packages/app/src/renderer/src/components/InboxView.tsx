@@ -163,9 +163,9 @@ export function InboxView({
   const [snoozeFor, setSnoozeFor] = useState<string | null>(null);
   const [editSignal, setEditSignal] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, ApprovalDraft>>({});
-  // Items whose button is running in core (a createTask can take seconds):
-  // their buttons are disabled and repeat presses or keys are ignored.
-  // The pressed action per item id.
+  // The item button running in core, per item id (a createTask can take
+  // seconds): the item's buttons are disabled and repeat presses or keys
+  // are ignored.
   const [resolving, setResolving] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
@@ -288,7 +288,7 @@ export function InboxView({
         default:
           break;
       }
-      if (actionId.startsWith("button:") && entry.item) {
+      if (isItemButton(actionId) && entry.item) {
         if (resolvingRef.current.has(entry.id)) return;
         const buttonId = actionId.slice("button:".length);
         const button = entry.item.buttons.find((b) => b.id === buttonId);
