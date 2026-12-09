@@ -209,6 +209,7 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
     yaml: `  # Merged in a repository without a deploy pipeline: nothing will report it
   # deployed, so land the task. Same safety as "Fully deployed". Delete this
   # automation to keep such tasks in the manual "Production deploy" wait.
+  # Tasks parked before it was added land on their next change, or by hand.
   - id: deploy-no-pipeline-land
     label: No pipeline
     on: [harbormaster.task.*]

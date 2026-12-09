@@ -164,9 +164,14 @@ export function planRulesMigration(
       .map((block) => block.id),
   );
   // The type files supply the unedited defaults; they leave out what the
-  // user deleted or edited.
+  // user deleted or edited. Deleting "Fully deployed" opts out of auto-landing,
+  // so "No pipeline" (which lands too) stays out with it.
   const exclude = new Set(
-    [...edited, ...deleted].filter((id) => typeScoped.has(id)),
+    [
+      ...edited,
+      ...deleted,
+      ...(deleted.includes("deploy-land") ? ["deploy-no-pipeline-land"] : []),
+    ].filter((id) => typeScoped.has(id)),
   );
   const dropIds = new Set([...unedited].filter((id) => typeScoped.has(id)));
 
