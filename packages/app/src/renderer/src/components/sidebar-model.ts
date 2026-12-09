@@ -174,6 +174,27 @@ export function matchesQuery(
 }
 
 /**
+ * The board's filter (`/`): every column stays (a drop target and its
+ * header), holding only the tasks that match like the sidebar's rows;
+ * groups left empty are dropped. An empty query returns `columns` as is.
+ */
+export function filterBoardColumns(
+  columns: BoardColumn[],
+  query: string,
+): BoardColumn[] {
+  if (!query.trim()) return columns;
+  return columns.map((column) => ({
+    ...column,
+    groups: column.groups
+      .map((group) => ({
+        ...group,
+        tasks: group.tasks.filter((task) => matchesQuery({ task }, query)),
+      }))
+      .filter((group) => group.tasks.length > 0),
+  }));
+}
+
+/**
  * The rail's "Archived" section: every archived task on the board, most
  * recently archived first, filtered like the open rows (title, branch,
  * repository, PR).

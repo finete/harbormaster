@@ -11,6 +11,7 @@ const ENTRIES: Array<{ key: string; label: string }> = [
   { key: "e", label: "Archive" },
   { key: "g", label: "Refresh" },
   { key: "a", label: "Show archived" },
+  { key: "/", label: "Filter" },
   { key: "\u2190\u2191\u2193\u2192", label: "Navigate" },
   { key: "esc", label: "Workspace" },
 ];

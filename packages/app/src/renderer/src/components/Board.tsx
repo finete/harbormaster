@@ -14,6 +14,7 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
+import { Search, X } from "lucide-react";
 import type { JSX, RefObject } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -73,6 +74,7 @@ import { BoardColumn } from "./BoardColumn";
 import { BoardKeyLegend } from "./BoardKeyLegend";
 import { BoardViewSwitch } from "./BoardViewSwitch";
 import { type MoveChoice, MoveToDialog } from "./MoveToDialog";
+import { filterBoardColumns } from "./sidebar-model";
 import { TaskCard } from "./TaskCard";
 
 /**
@@ -178,7 +180,17 @@ export function Board({
     [storedView, types],
   );
   const viewChoices = useMemo(() => boardViewChoices(types), [types]);
-  const columns = useBoardView(view);
+  const viewColumns = useBoardView(view);
+  // The header's filter (`/`): every consumer below (render, keyboard
+  // grid, usage pins, drops) reads the filtered columns, so they agree on
+  // what is on screen.
+  const [query, setQuery] = useState("");
+  const filterRef = useRef<HTMLInputElement>(null);
+  const columns = useMemo(
+    () => filterBoardColumns(viewColumns, query),
+    [viewColumns, query],
+  );
+  const filtering = query.trim().length > 0;
   const presence = usePresenceMap();
   const manualRefresh = useManualRefresh();
   const unreadTaskIds = useUnreadTaskIds(focusedTaskId);
@@ -519,6 +531,11 @@ export function Board({
           event.preventDefault();
           setShowArchived((prev) => !prev);
           return;
+        case "/":
+          event.preventDefault();
+          filterRef.current?.focus();
+          filterRef.current?.select();
+          return;
         case "x":
           if (selectedTask && canDone(selectedTask)) {
             event.preventDefault();
@@ -595,7 +612,60 @@ export function Board({
           selectedKey={boardViewKey(view)}
           onSelect={selectView}
         />
+        <div className="relative ml-auto w-56">
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+            aria-hidden
+          />
+          <input
+            ref={filterRef}
+            type="text"
+            data-testid="board-filter"
+            aria-label="Filter tasks"
+            placeholder="Filter tasks…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              // Esc clears the filter, then a second Esc leaves the field
+              // (back to the board's keys). Enter returns to the board keys.
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                if (query) setQuery("");
+                else event.currentTarget.blur();
+              } else if (event.key === "Enter") {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }}
+            spellCheck={false}
+            className="h-8 w-full rounded-lg border border-input bg-background pl-8 pr-7 text-[13px] text-foreground transition-colors duration-[120ms] ease-out placeholder:text-muted-foreground/70 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          />
+          {query && (
+            <button
+              type="button"
+              data-testid="board-filter-clear"
+              aria-label="Clear filter"
+              title="Clear (Esc)"
+              onClick={() => {
+                setQuery("");
+                filterRef.current?.focus();
+              }}
+              className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <X className="h-3 w-3" aria-hidden />
+            </button>
+          )}
+        </div>
       </div>
+      {filtering && columns.every((column) => column.groups.length === 0) && (
+        <p
+          data-testid="board-filter-empty"
+          className="px-3 pt-2 text-[13px] text-muted-foreground"
+        >
+          No tasks match "{query.trim()}".
+        </p>
+      )}
       <DndContext
         sensors={sensors}
         collisionDetection={columnCollisionDetection}
