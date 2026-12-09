@@ -663,6 +663,40 @@ describe("GithubPrAccess rules-engine facts", () => {
     },
   };
 
+  it("sets rereviewRequested only when the viewer already reviewed and is asked again", async () => {
+    const load = (state: string | undefined, requested: boolean) =>
+      new GithubPrAccess(async (_command, args) => {
+        const query = String(args);
+        expect(query).toContain("viewerLatestReview { state }");
+        expect(query).toContain("viewerLatestReviewRequest { id }");
+        return JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                ...node,
+                ...(state ? { viewerLatestReview: { state } } : {}),
+                viewerLatestReviewRequest: requested ? { id: "RR_1" } : null,
+              },
+            },
+          },
+        });
+      }).view(repositoryId, 9);
+
+    for (const state of [
+      "COMMENTED",
+      "APPROVED",
+      "CHANGES_REQUESTED",
+      "DISMISSED",
+    ]) {
+      expect(await load(state, true)).toMatchObject({
+        rereviewRequested: true,
+      });
+    }
+    expect((await load("PENDING", true)).rereviewRequested).toBeUndefined();
+    expect((await load(undefined, true)).rereviewRequested).toBeUndefined();
+    expect((await load("COMMENTED", false)).rereviewRequested).toBeUndefined();
+  });
+
   it("view() fetches one PR by number over GraphQL with the derived facts", async () => {
     const execute = vi.fn(async () =>
       JSON.stringify({ data: { repository: { pullRequest: node } } }),

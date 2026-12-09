@@ -84,6 +84,8 @@ export interface TaskPullRequest {
   humanFeedbackOnHead?: boolean;
   reviewRequested?: boolean;
   reviewSubmitted?: boolean;
+  /** The viewer already submitted a review, and GitHub has a new pending review request for them. */
+  rereviewRequested?: boolean;
   headRefOid?: string;
   /** The exact squash/merge commit that entered the destination branch, once merged. */
   mergeCommit?: { oid: string; targetBranch: string };

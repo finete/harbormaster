@@ -866,6 +866,36 @@ describe.skipIf(!gitAvailable)("CoreManager refresh", () => {
     expect(reloaded?.pr).toMatchObject({ number: 7, reviewRequested: true });
   });
 
+  it("stores a re-requested review and clears it once GitHub drops the request", async () => {
+    const f = await fixture();
+    const [repo] = await f.core.commands.listRepositories();
+    if (!repo) throw new Error("fixture repo not discovered");
+    const task = await f.core.commands.createTask({
+      title: "Review widget",
+      initialPrompt: "do it",
+      repositoryId: repo.id,
+      start: true,
+    });
+    await f.core.commands.moveTask(task.id, "in-progress");
+    f.pullRequests.statusByBranch.set(
+      task.branch!,
+      pr({ rereviewRequested: true }),
+    );
+
+    await f.core.commands.refresh();
+
+    expect((await f.core.commands.getTask(task.id))?.pr).toMatchObject({
+      rereviewRequested: true,
+    });
+
+    f.pullRequests.statusByBranch.set(task.branch!, pr());
+    await f.core.commands.refresh();
+
+    expect(
+      (await f.core.commands.getTask(task.id))?.pr?.rereviewRequested,
+    ).toBeUndefined();
+  });
+
   it("updates task.pr but never moves anything when automation is off", async () => {
     const f = await fixture();
     await writeConfig(f, { automation: false });

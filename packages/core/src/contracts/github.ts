@@ -26,6 +26,8 @@ export interface PullRequestStatus {
   humanFeedbackOnHead?: boolean;
   reviewRequested: boolean;
   reviewSubmitted: boolean;
+  /** The viewer already submitted a review, and GitHub has a new pending review request for them. */
+  rereviewRequested?: boolean;
   headRefOid?: string;
   /** `targetBranch` is absent when GitHub did not report the PR's base branch. */
   mergeCommit?: { oid: string; targetBranch?: string; url: string };
