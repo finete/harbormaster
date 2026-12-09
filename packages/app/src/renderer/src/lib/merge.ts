@@ -23,7 +23,11 @@ export function mergeStageId(
   )?.id;
 }
 
-/** Whether to offer Merge: the task's own open PR, approved, with a merging stage to enter. */
+/**
+ * Whether to offer Merge: the task's own open PR, approved (or its base
+ * requires no review, where GitHub reports no decision), with a merging
+ * stage to enter.
+ */
 export function canOfferMerge(
   task: Pick<Task, "type" | "pr" | "environment">,
   types: readonly TaskTypeDefinition[],
@@ -33,7 +37,7 @@ export function canOfferMerge(
     pr !== undefined &&
     pr.role !== "reviewer" &&
     pr.state === "open" &&
-    pr.reviewDecision === "APPROVED" &&
+    (pr.reviewDecision === "APPROVED" || pr.reviewDecision === undefined) &&
     task.environment === undefined &&
     mergeStageId(task, types) !== undefined
   );

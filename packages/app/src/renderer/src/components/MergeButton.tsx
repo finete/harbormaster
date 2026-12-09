@@ -24,9 +24,10 @@ import {
 } from "./ui/split-button";
 
 /**
- * Merge (`m` on the board): squash-merges the task's approved PR by moving
- * it to its type's merging stage. Disabled, with core's reason as its
- * tooltip, while GitHub reports the PR conflicted, behind or blocked.
+ * Merge (`m` on the board): squash-merges the task's PR (approved, or no
+ * review required) by moving it to its type's merging stage. Disabled,
+ * with core's reason as its tooltip, while GitHub reports the PR
+ * conflicted, behind or blocked.
  * While GitHub blocks it on required reviews or checks, its menu offers
  * "Merge when ready" (GitHub auto-merge), and "Cancel auto-merge" once on.
  * The parent renders it only when `canOfferMerge` holds.
@@ -67,7 +68,7 @@ export function MergeButton({ task }: { task: Task }): JSX.Element {
   const title =
     option && !option.available
       ? option.unavailableReason
-      : (option?.notice ?? "Merge the approved pull request (m on the board)");
+      : (option?.notice ?? "Merge the pull request (m on the board)");
   const label = (
     <>
       {busy ? (

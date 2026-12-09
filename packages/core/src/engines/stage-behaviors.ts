@@ -252,7 +252,11 @@ const deployBehavior: StageBehaviorDefinition = {
       };
     }
     const blocked =
-      task.pr && mergeBlockedReason(task.pr.number, task.pr.mergeStateStatus);
+      task.pr &&
+      mergeBlockedReason(
+        task.pr.number,
+        task.pr.state === "draft" ? "DRAFT" : task.pr.mergeStateStatus,
+      );
     if (blocked) return { available: false, reason: blocked };
     return {
       available: true,
