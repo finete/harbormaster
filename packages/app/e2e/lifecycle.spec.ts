@@ -590,6 +590,10 @@ test.describe("moveTask and toDone drive the board through the real core command
 
     await window.getByTestId(`merge-button-menu-trigger-${taskId}`).click();
     await window.getByTestId("merge-when-ready").click();
+    await expect(window.getByTestId("confirm-dialog-message")).toContainText(
+      "once its required reviews and checks pass",
+    );
+    await window.getByTestId("confirm-dialog-confirm").click();
     await expect(
       window
         .locator(`[data-testid="sidebar-task-row-${taskId}"]`)

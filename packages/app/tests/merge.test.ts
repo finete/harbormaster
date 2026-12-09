@@ -2,11 +2,13 @@
 // PR, before it deploys, in a type that has a merging (`deploy`) stage.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskTypeDefinition } from "../src/preload/api";
+import { requestConfirm } from "../src/renderer/src/confirm";
 import {
   autoMergeAction,
   canOfferMerge,
   mergeStageId,
   mergeTaskMutation,
+  setAutoMergeMutation,
 } from "../src/renderer/src/lib/merge";
 
 vi.mock("../src/renderer/src/confirm", () => ({
@@ -73,6 +75,18 @@ describe("canOfferMerge", () => {
       expect(canOfferMerge(approved({ pr: other }), types)).toBe(false);
     }
     expect(canOfferMerge(approved({ pr: undefined }), types)).toBe(false);
+  });
+
+  it("stays offered while auto-merge is on, even after the approval is dismissed", () => {
+    const pr = approved().pr as NonNullable<Task["pr"]>;
+    expect(
+      canOfferMerge(
+        approved({
+          pr: { ...pr, reviewDecision: "REVIEW_REQUIRED", autoMerge: true },
+        }),
+        types,
+      ),
+    ).toBe(true);
   });
 
   it("not once deploying, nor in a type with nothing that merges", () => {
@@ -147,5 +161,30 @@ describe("mergeTaskMutation", () => {
     ]);
     await mergeTaskMutation(task, types);
     expect(moveTask).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("setAutoMergeMutation", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(requestConfirm).mockClear();
+  });
+
+  it("asks before turning auto-merge on, never before cancelling it", async () => {
+    const setAutoMerge = vi.fn(async () => ({}));
+    vi.stubGlobal("window", { harbormaster: { core: { setAutoMerge } } });
+    const task = { id: "t1", pr: approved().pr };
+
+    vi.mocked(requestConfirm).mockResolvedValueOnce(false);
+    await setAutoMergeMutation(task, true);
+    expect(setAutoMerge).not.toHaveBeenCalled();
+
+    await setAutoMergeMutation(task, true);
+    expect(setAutoMerge).toHaveBeenCalledWith("t1", true);
+    expect(requestConfirm).toHaveBeenCalledTimes(2);
+
+    await setAutoMergeMutation(task, false);
+    expect(setAutoMerge).toHaveBeenLastCalledWith("t1", false);
+    expect(requestConfirm).toHaveBeenCalledTimes(2);
   });
 });

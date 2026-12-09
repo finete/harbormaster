@@ -26,7 +26,8 @@ export function mergeStageId(
 /**
  * Whether to offer Merge: the task's own open PR, approved (or its base
  * requires no review, where GitHub reports no decision), with a merging
- * stage to enter.
+ * stage to enter. While auto-merge is on it stays offered whatever the
+ * review state, so Cancel auto-merge is always reachable.
  */
 export function canOfferMerge(
   task: Pick<Task, "type" | "pr" | "environment">,
@@ -37,7 +38,9 @@ export function canOfferMerge(
     pr !== undefined &&
     pr.role !== "reviewer" &&
     pr.state === "open" &&
-    (pr.reviewDecision === "APPROVED" || pr.reviewDecision === undefined) &&
+    (pr.reviewDecision === "APPROVED" ||
+      pr.reviewDecision === undefined ||
+      pr.autoMerge === true) &&
     task.environment === undefined &&
     mergeStageId(task, types) !== undefined
   );
@@ -56,13 +59,23 @@ export function autoMergeAction(
   return pr.mergeStateStatus === "BLOCKED" ? "enable" : undefined;
 }
 
-/** "Merge when ready" on or off; GitHub's refusal surfaces as an error toast. */
+/** "Merge when ready" (asked first, like Merge) or Cancel auto-merge; GitHub's refusal surfaces as an error toast. */
 export async function setAutoMergeMutation(
-  taskId: string,
+  task: Pick<Task, "id" | "pr">,
   enabled: boolean,
 ): Promise<void> {
   try {
-    await window.harbormaster.core.setAutoMerge(taskId, enabled);
+    if (enabled) {
+      const confirmed = await requestConfirm({
+        title: `Merge PR #${task.pr?.number ?? ""} when ready?`,
+        message:
+          "GitHub squash-merges it once its required reviews and checks pass.",
+        confirmLabel: "Merge when ready",
+        enterConfirms: true,
+      });
+      if (!confirmed) return;
+    }
+    await window.harbormaster.core.setAutoMerge(task.id, enabled);
   } catch (error) {
     pushToast(describeThrown(error), "error");
   }

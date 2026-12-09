@@ -112,9 +112,7 @@ export function MergeButton({ task }: { task: Task }): JSX.Element {
                   auto === "enable" ? "merge-when-ready" : "cancel-auto-merge"
                 }
                 onSelect={() =>
-                  void run(() =>
-                    setAutoMergeMutation(task.id, auto === "enable"),
-                  )
+                  void run(() => setAutoMergeMutation(task, auto === "enable"))
                 }
               >
                 {auto === "enable" ? <Timer /> : <TimerOff />}
