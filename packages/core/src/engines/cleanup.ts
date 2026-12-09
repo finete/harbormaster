@@ -166,6 +166,25 @@ export function doneConfirmationLines(facts: DoneConfirmationFacts): string[] {
   return lines;
 }
 
+/** What confirming a Done or Remove worktree question loses for good, as its lines say it. */
+export interface ConfirmationLosses {
+  discardsChanges?: true;
+  deletesUnmergedBranch?: true;
+}
+
+/** The losses `doneConfirmationLines` names for the same facts. */
+export function doneConfirmationLosses(
+  facts: DoneConfirmationFacts,
+): ConfirmationLosses {
+  if (facts.external) return {};
+  return {
+    ...(facts.worktreePath && (facts.uncommittedChanges ?? 0) > 0
+      ? { discardsChanges: true }
+      : {}),
+    ...(facts.unmergedBranch ? { deletesUnmergedBranch: true } : {}),
+  };
+}
+
 /** Forced-cleanup retry delays after the 1st, 2nd, 3rd attempt; hourly after that. */
 export const CLEANUP_BACKOFF_MS: readonly number[] = [
   60_000,
@@ -243,4 +262,11 @@ export function removeExternalConfirmationLines(facts: {
   if (facts.branch) lines.push(`The branch ${facts.branch} is kept.`);
   if (facts.closesPane) lines.push("Its terminal pane will be closed.");
   return lines;
+}
+
+/** The losses `removeExternalConfirmationLines` names: the branch is always kept. */
+export function removeExternalConfirmationLosses(facts: {
+  uncommittedChanges?: number;
+}): ConfirmationLosses {
+  return (facts.uncommittedChanges ?? 0) > 0 ? { discardsChanges: true } : {};
 }
