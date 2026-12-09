@@ -193,11 +193,15 @@ export function subscribeTaskPanesClosing(
  * combination of losses is its own key, so skipping a question never skips
  * one that loses more.
  */
-function lossKey(
+export function lossKey(
   key: string,
-  losses: { discardsChanges?: boolean; deletesUnmergedBranch?: boolean },
+  losses: {
+    discardsChanges?: boolean;
+    discardsComments?: boolean;
+    deletesUnmergedBranch?: boolean;
+  },
 ): string {
-  return `${key}${losses.discardsChanges ? ".discards-changes" : ""}${losses.deletesUnmergedBranch ? ".deletes-branch" : ""}`;
+  return `${key}${losses.discardsChanges ? ".discards-changes" : ""}${losses.discardsComments ? ".discards-comments" : ""}${losses.deletesUnmergedBranch ? ".deletes-branch" : ""}`;
 }
 
 /**
@@ -355,7 +359,8 @@ async function completeTaskMutation(
       }
       const confirmed = await requestConfirm({
         key: lossKey(question.key, {
-          discardsChanges: result.discardsChanges === true || unsent > 0,
+          discardsChanges: result.discardsChanges === true,
+          discardsComments: unsent > 0,
           deletesUnmergedBranch: result.deletesUnmergedBranch === true,
         }),
         title: question.title,
