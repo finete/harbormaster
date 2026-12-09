@@ -8,11 +8,13 @@ import {
   classifyWorktreeRemovalError,
   cleanupNeedsAttention,
   doneConfirmationLines,
+  doneConfirmationLosses,
   findOrphanDirs,
   isForcedCleanupDue,
   isReviewCheckoutOf,
   nextCleanupAttemptAt,
   orphanWorktreeWarning,
+  removeExternalConfirmationLosses,
   shouldArchive,
   shouldDeleteBranch,
 } from "../src/engines/cleanup.js";
@@ -165,6 +167,35 @@ describe("doneConfirmationLines", () => {
     expect(
       doneConfirmationLines({ uncommittedChanges: 3, closesPane: true }),
     ).toEqual([]);
+  });
+});
+
+describe("confirmation losses", () => {
+  it("names exactly the losses the lines name", () => {
+    expect(
+      doneConfirmationLosses({
+        worktreePath: "/w/a",
+        uncommittedChanges: 2,
+        unmergedBranch: "feat",
+      }),
+    ).toEqual({ discardsChanges: true, deletesUnmergedBranch: true });
+    expect(
+      doneConfirmationLosses({ worktreePath: "/w/a", unmergedBranch: "feat" }),
+    ).toEqual({ deletesUnmergedBranch: true });
+    expect(doneConfirmationLosses({ worktreePath: "/w/a" })).toEqual({});
+    expect(doneConfirmationLosses({ uncommittedChanges: 3 })).toEqual({});
+    expect(
+      doneConfirmationLosses({
+        external: true,
+        worktreePath: "/w/a",
+        uncommittedChanges: 2,
+        unmergedBranch: "feat",
+      }),
+    ).toEqual({});
+    expect(removeExternalConfirmationLosses({ uncommittedChanges: 1 })).toEqual(
+      { discardsChanges: true },
+    );
+    expect(removeExternalConfirmationLosses({})).toEqual({});
   });
 });
 
