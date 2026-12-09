@@ -501,7 +501,11 @@ const REFRESH_CONCURRENCY = 4;
  * is reported once for the batch, not per task).
  */
 type PrefetchedPullRequest =
-  | { status: PullRequestStatus | undefined }
+  | {
+      status: PullRequestStatus | undefined;
+      /** A task that follows a pushed branch: the PR of its own branch, if any. */
+      ownStatus?: PullRequestStatus | undefined;
+    }
   | { batchFailed: true };
 
 /** `origin/main@abc123def456` / `main@abc123def456` (a commit-less fallback is just the ref). */
@@ -3344,6 +3348,9 @@ export class CoreManager implements CoreCommands {
       warnings,
       connectivity,
     );
+    // Origin branches each task works on, by repository: a task never
+    // follows another task's branch as its own pushed branch.
+    const claimed = branchOwners([...tasks, ...observed]);
     // This tick's PR observations, by task id, for the `github` source.
     const observations = new Map<string, { status?: PullRequestStatus }>();
     await forEachConcurrently(observed, REFRESH_CONCURRENCY, async (task) => {
@@ -3355,6 +3362,7 @@ export class CoreManager implements CoreCommands {
         observations,
         prefetched.get(task.id),
         await bindingFor(task.id),
+        claimed,
       );
       if (patched) changed = true;
     });
@@ -3539,11 +3547,16 @@ export class CoreManager implements CoreCommands {
         try {
           const statuses = await pullRequests.statusMany?.(
             repositoryId,
-            group.map((task) => pullRequestBranch(task) as string),
+            group.flatMap((task) => [
+              pullRequestBranch(task) as string,
+              ...(ownBranchToRecheck(task) ? [task.branch as string] : []),
+            ]),
           );
           for (const task of group) {
+            const own = ownBranchToRecheck(task);
             prefetched.set(task.id, {
               status: statuses?.get(pullRequestBranch(task) as string),
+              ...(own ? { ownStatus: statuses?.get(own) } : {}),
             });
           }
           this.transientPrFailures.delete(repositoryId);
@@ -3593,6 +3606,7 @@ export class CoreManager implements CoreCommands {
     observations: Map<string, { status?: PullRequestStatus }>,
     prefetched?: PrefetchedPullRequest,
     binding?: WorkspaceBinding,
+    claimed?: BranchOwners,
   ): Promise<boolean> {
     const repositoryId = snapshot.repositoryId;
     const branch = pullRequestBranch(snapshot);
@@ -3610,11 +3624,26 @@ export class CoreManager implements CoreCommands {
         ? prefetched.status
         : await this.deps.pullRequests.status(repositoryId, branch);
       let pushedBranch: string | undefined;
+      // A task that followed another branch, whose own branch now has a
+      // PR: its own work wins, and it stops following (a stacked child
+      // that first sat at its parent's head, then pushed its own branch).
+      let dropPushedBranch = false;
+      const own = ownBranchToRecheck(snapshot);
+      if (own) {
+        const ownStatus = prefetched
+          ? prefetched.ownStatus
+          : await this.deps.pullRequests.status(repositoryId, own);
+        if (ownStatus) {
+          status = ownStatus;
+          dropPushedBranch = true;
+        }
+      }
       if (!status) {
         const pushed = await this.findPushedPullRequest(
           snapshot,
           repo,
           binding,
+          claimed,
         );
         if (pushed) ({ status, branch: pushedBranch } = pushed);
       }
@@ -3637,14 +3666,18 @@ export class CoreManager implements CoreCommands {
               snapshot.targetBranch ?? repo?.defaultBranch,
               fresh.pr?.role ?? roleFromViewer(found.viewerIsAuthor),
             );
-            if (!pushedBranch && prEquals(fresh.pr, pr)) return undefined;
+            if (!pushedBranch && !dropPushedBranch && prEquals(fresh.pr, pr)) {
+              return undefined;
+            }
             changed = true;
-            return {
+            const next: Task = {
               ...fresh,
               ...(pushedBranch ? { pushedBranch } : {}),
               pr,
               updatedAt: this.deps.clock.now().toISOString(),
             };
+            if (dropPushedBranch) delete next.pushedBranch;
+            return next;
           },
         );
         if (current && sameObservation(current, snapshot)) {
@@ -3671,6 +3704,7 @@ export class CoreManager implements CoreCommands {
     task: Task,
     repo: RepositoryInfo | undefined,
     binding: WorkspaceBinding | undefined,
+    owners: BranchOwners | undefined,
   ): Promise<{ branch: string; status: PullRequestStatus } | undefined> {
     if (task.pr || task.pushedBranch || !task.repositoryId) return undefined;
     if (!binding?.worktreePath || binding.scratch) return undefined;
@@ -3684,6 +3718,7 @@ export class CoreManager implements CoreCommands {
       targetBranch: task.targetBranch,
       defaultBranch: repo?.defaultBranch,
       baseRef: task.baseRef,
+      claimedBranches: claimedByOthers(owners, task),
     });
     if (!branch) return undefined;
     const onTarget = await this.deps.worktrees.headOnRemoteBranch(
@@ -6387,6 +6422,50 @@ function probeError(outcome: ProbeOutcome, notFound: string): string {
  * taken for: still active, on the same repository and branch (a reopen
  * swaps the branch), so a PR snapshot fetched for it still applies.
  */
+/**
+ * The task's own branch, when it follows another (pushed) branch: looked up
+ * as well, so a PR opened from it takes over the link.
+ */
+function ownBranchToRecheck(task: Task): string | undefined {
+  return task.pushedBranch && task.branch && task.branch !== task.pushedBranch
+    ? task.branch
+    : undefined;
+}
+
+/** Task ids working on each branch (own or pushed), keyed by `<repository id>\0<branch>`. */
+type BranchOwners = ReadonlyMap<string, ReadonlySet<string>>;
+
+function branchOwners(tasks: readonly Task[]): BranchOwners {
+  const owners = new Map<string, Set<string>>();
+  for (const task of tasks) {
+    if (!task.repositoryId) continue;
+    for (const branch of [task.branch, task.pushedBranch]) {
+      if (!branch) continue;
+      const key = `${task.repositoryId}\0${branch}`;
+      const ids = owners.get(key) ?? new Set<string>();
+      ids.add(task.id);
+      owners.set(key, ids);
+    }
+  }
+  return owners;
+}
+
+/** Branches in `task`'s repository that some other task works on. */
+function claimedByOthers(
+  owners: BranchOwners | undefined,
+  task: Task,
+): Set<string> {
+  const prefix = `${task.repositoryId}\0`;
+  const claimed = new Set<string>();
+  for (const [key, ids] of owners ?? []) {
+    if (!key.startsWith(prefix)) continue;
+    if ([...ids].some((id) => id !== task.id)) {
+      claimed.add(key.slice(prefix.length));
+    }
+  }
+  return claimed;
+}
+
 function sameObservation(current: Task, snapshot: Task): boolean {
   return (
     current.kind === "task" &&

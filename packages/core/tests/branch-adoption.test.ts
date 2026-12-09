@@ -63,6 +63,22 @@ describe("pushedBranchToFollow", () => {
       pushedBranchToFollow({ ...pushed, remoteBranchesAtHead: [] }),
     ).toBeUndefined();
   });
+  it("follows nothing at a branch another task works on", () => {
+    expect(
+      pushedBranchToFollow({
+        ...pushed,
+        claimedBranches: new Set(["sergey/feature"]),
+      }),
+    ).toBeUndefined();
+    // Even next to an unclaimed one: HEAD is still the other task's work.
+    expect(
+      pushedBranchToFollow({
+        ...pushed,
+        remoteBranchesAtHead: ["sergey/feature", "other"],
+        claimedBranches: new Set(["sergey/feature"]),
+      }),
+    ).toBeUndefined();
+  });
   it("prefers the task's own branch at HEAD", () => {
     expect(
       pushedBranchToFollow({

@@ -56,9 +56,7 @@ function openPr(number: number): PullRequestStatus {
 
 class RecordingPullRequests implements PullRequestAccess {
   heads: string[] = [];
-  constructor(
-    private readonly byHead: Record<string, PullRequestStatus> = {},
-  ) {}
+  constructor(public byHead: Record<string, PullRequestStatus> = {}) {}
   async status(_repositoryId: string, head: string) {
     this.heads.push(head);
     return this.byHead[head];
@@ -74,6 +72,15 @@ class RecordingPullRequests implements PullRequestAccess {
   }
   async commitLog(): Promise<CommitLogEntry[]> {
     return [];
+  }
+}
+
+/** The app's GitHub access: one batched lookup per repository per tick. */
+class BatchedPullRequests extends RecordingPullRequests {
+  batches: string[][] = [];
+  async statusMany(_repositoryId: string, heads: readonly string[]) {
+    this.batches.push([...heads]);
+    return new Map(heads.map((head) => [head, this.byHead[head]]));
   }
 }
 
@@ -142,7 +149,7 @@ async function fixture(pullRequests: PullRequestAccess, targetBranch?: string) {
   });
   const binding = await core.commands.getTaskWorkspace(task.id);
   if (!binding?.worktreePath) throw new Error("no worktree");
-  return { core, task, worktree: binding.worktreePath };
+  return { core, task, worktree: binding.worktreePath, repo };
 }
 
 describe("refresh() follows the worktree's current branch", () => {
@@ -185,7 +192,8 @@ describe("refresh() follows the worktree's current branch", () => {
     expect(found?.branch).toBe(task.branch);
     prs.heads = [];
     await core.commands.refresh();
-    expect(prs.heads).toEqual(["sergey/feature"]);
+    // The pushed branch, then the task's own (a PR from it would win).
+    expect(prs.heads).toEqual(["sergey/feature", task.branch]);
   });
 
   it("follows nothing when git can't place HEAD against the target", async () => {
@@ -213,6 +221,69 @@ describe("refresh() follows the worktree's current branch", () => {
 
     const found = await core.commands.getTask(task.id);
     expect(found?.pr).toBeUndefined();
+    expect(found?.pushedBranch).toBeUndefined();
+  });
+
+  it("a stacked child at its parent's PR head does not take the parent's PR", async () => {
+    const prs = new RecordingPullRequests();
+    const { core, task: child, worktree, repo } = await fixture(prs);
+    const parent = await core.commands.createTask({
+      title: "Parent",
+      initialPrompt: "do it",
+      repositoryId: repo.id,
+      start: true,
+    });
+    const parentTree = (await core.commands.getTaskWorkspace(parent.id))
+      ?.worktreePath as string;
+    const parentBranch = parent.branch as string;
+    await commit(parentTree, "parent work");
+    await git(["push", "-q", "origin", parentBranch], parentTree);
+    prs.byHead = { [parentBranch]: openPr(10) };
+    // The child starts from the parent's PR branch (pullRequest "none").
+    await git(["fetch", "-q", "origin"], worktree);
+    await git(["reset", "-q", "--hard", `origin/${parentBranch}`], worktree);
+
+    await core.commands.refresh();
+
+    const found = await core.commands.getTask(child.id);
+    expect(found?.pr).toBeUndefined();
+    expect(found?.pushedBranch).toBeUndefined();
+    expect((await core.commands.getTask(parent.id))?.pr?.number).toBe(10);
+  });
+
+  it("moves the link to the task's own PR once its own branch has one", async () => {
+    const prs = new RecordingPullRequests({ "sergey/feature": openPr(42) });
+    const { core, task, worktree } = await fixture(prs);
+    await commit(worktree, "work");
+    await git(["push", "-q", "origin", "HEAD:sergey/feature"], worktree);
+    await core.commands.refresh();
+    expect((await core.commands.getTask(task.id))?.pr?.number).toBe(42);
+
+    await commit(worktree, "own work");
+    await git(["push", "-q", "origin", task.branch as string], worktree);
+    prs.byHead[task.branch as string] = openPr(43);
+    await core.commands.refresh();
+
+    const found = await core.commands.getTask(task.id);
+    expect(found?.pr?.number).toBe(43);
+    expect(found?.pushedBranch).toBeUndefined();
+  });
+
+  it("batched lookups ask for the own branch of a task that follows another, and switch to its PR", async () => {
+    const prs = new BatchedPullRequests({ "sergey/feature": openPr(42) });
+    const { core, task, worktree } = await fixture(prs);
+    await commit(worktree, "work");
+    await git(["push", "-q", "origin", "HEAD:sergey/feature"], worktree);
+    await core.commands.refresh();
+    expect((await core.commands.getTask(task.id))?.pr?.number).toBe(42);
+
+    prs.batches = [];
+    prs.byHead[task.branch as string] = openPr(43);
+    await core.commands.refresh();
+
+    expect(prs.batches).toEqual([["sergey/feature", task.branch]]);
+    const found = await core.commands.getTask(task.id);
+    expect(found?.pr?.number).toBe(43);
     expect(found?.pushedBranch).toBeUndefined();
   });
 });
