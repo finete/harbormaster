@@ -276,14 +276,29 @@ test("Done's 'Also stop these N tasks' is off every time it opens and stops only
   ).toBeVisible();
 });
 
-test("Archive's 'Also archive these N tasks' stops the agents below and archives every task in the tree", async () => {
+test("Archive's 'Also archive these N tasks' names the tasks that lose work, stops the agents below and archives every task in the tree, Done ones included", async () => {
   const top = await launch("Archive Top");
   const mid = await launch("Archive Mid", top);
   const leaf = await launch("Archive Leaf", mid);
+  const finished = await launch("Archive Finished", top);
   await expect.poll(() => pidFor("archive-leaf")).toBeDefined();
   await expect.poll(() => pidFor("archive-mid")).toBeDefined();
   const leafPid = pidFor("archive-leaf") as number;
   const midPid = pidFor("archive-mid") as number;
+  const leafWorktree = await window.evaluate(
+    async (id) =>
+      (await window.harbormaster.core.getTaskWorkspace(id))?.worktreePath,
+    leaf,
+  );
+  if (!leafWorktree) throw new Error("expected the leaf's worktree");
+  writeFileSync(path.join(leafWorktree, "notes.txt"), "unsaved work\n");
+  await window.evaluate(
+    (id) =>
+      window.harbormaster.core.toDone(id, {
+        force: { confirmed: true, leaveChildren: true },
+      }),
+    finished,
+  );
 
   await showBoard();
   await selectCard(window, top);
@@ -293,6 +308,9 @@ test("Archive's 'Also archive these N tasks' stops the agents below and archives
   ).toBeVisible();
   const box = window.getByTestId("archive-descendants");
   await expect(box).not.toBeChecked();
+  await expect(
+    window.getByTestId("confirm-dialog-option-warning"),
+  ).toContainText("Archive Leaf (uncommitted changes and an unmerged branch)");
   await box.check();
   await window.getByTestId("confirm-dialog-confirm").click();
   await expect(window.getByRole("heading", { name: "Archive?" })).toBeVisible();
@@ -308,12 +326,12 @@ test("Archive's 'Also archive these N tasks' stops the agents below and archives
             );
             return tasks.map((task) => Boolean(task?.archivedAt));
           },
-          [top, mid, leaf],
+          [top, mid, leaf, finished],
         ),
       { timeout: 15_000 },
     )
-    .toEqual([true, true, true]);
-  for (const id of [top, mid, leaf]) {
+    .toEqual([true, true, true, true]);
+  for (const id of [top, mid, leaf, finished]) {
     await expect(window.getByTestId(`card-${id}`)).toHaveCount(0);
   }
   await expect.poll(() => alive(leafPid)).toBe(false);

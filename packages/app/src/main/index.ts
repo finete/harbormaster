@@ -112,6 +112,7 @@ import {
   installQuitLogFlush,
 } from "./app-log";
 import { isCloseTabChord, isSidebarCycleChord } from "./app-shortcuts";
+import { tasksToArchiveBelow } from "./archive-below";
 import { createBackgroundLauncher } from "./background-launcher";
 import { resolveCliPath } from "./cli-path";
 import type { ConnectivityState } from "./connectivity-loop";
@@ -1382,14 +1383,17 @@ function registerCoreIpc(): void {
           ...outcome,
         });
       }
+      const descendants =
+        stopDescendants || verb === "archiveTask"
+          ? await core.commands.listDescendants(taskId)
+          : [];
+      const active = descendants.filter(
+        (descendant) => descendant.phase !== "done",
+      );
       // "Also stop these N tasks" / "Also archive these N tasks": the agents
       // of every active task below go first.
-      let notStopped: Task[] = [];
-      let active: Task[] = [];
+      let notStopped: string[] = [];
       if (stopDescendants) {
-        active = (await core.commands.listDescendants(taskId)).filter(
-          (descendant) => descendant.phase !== "done",
-        );
         const result = await stopTaskAgents(
           active.map((descendant) => descendant.id),
           {
@@ -1399,32 +1403,43 @@ function registerCoreIpc(): void {
             stop: stopTaskAgent,
           },
         );
-        const running = new Set(result.notStopped);
-        notStopped = active.filter((descendant) => running.has(descendant.id));
+        notStopped = result.notStopped;
       }
       const landed = await landConfirmed(taskId, verb, force, outcome);
       if ("requiresConfirmation" in landed) return landed;
       const notes = landed.warning ? [landed.warning] : [];
+      const titles = new Map(descendants.map((d) => [d.id, d.title]));
       // Tell the user about agents this app could not stop (a terminal
       // elsewhere); archiving never removes a worktree from under one.
       if (notStopped.length > 0) {
-        const titles = notStopped.map((descendant) => descendant.title);
         notes.push(
-          `Could not stop ${titles.join(", ")}: not running in this app's terminals, so still running${archiveDescendants ? " and not archived" : ""}.`,
+          `Could not stop ${notStopped.map((id) => titles.get(id) ?? id).join(", ")}: not running in this app's terminals, so still running${archiveDescendants ? " and not archived" : ""}.`,
         );
       }
-      if (archiveDescendants) {
+      if (verb === "archiveTask") {
+        // Done tasks below always go with it (nothing in them ends); active
+        // ones only when "Also archive" was ticked.
+        const keep = archiveDescendants
+          ? notStopped
+          : active.map((descendant) => descendant.id);
         const notArchived: string[] = [];
-        for (const descendant of active) {
-          if (notStopped.includes(descendant)) continue;
+        for (const descendant of tasksToArchiveBelow(
+          taskId,
+          descendants,
+          keep,
+        )) {
           const result = await landConfirmed(
             descendant.id,
             "archiveTask",
             { confirmed: true, leaveChildren: true },
             {},
-          ).catch(() => undefined);
-          if (!result || "requiresConfirmation" in result) {
-            notArchived.push(descendant.title);
+          ).catch((error: unknown) =>
+            error instanceof Error ? error.message : String(error),
+          );
+          if (typeof result === "string") {
+            notArchived.push(`${descendant.title} (${result})`);
+          } else if ("requiresConfirmation" in result) {
+            notArchived.push(`${descendant.title} (${result.detail})`);
           }
         }
         if (notArchived.length > 0) {
