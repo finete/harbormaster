@@ -49,11 +49,15 @@ export async function mergeOption(
   return options.find((option) => option.stageId === stageId);
 }
 
+const merging = new Set<string>();
+
 /** Ask, then squash-merge through the merging stage; a refusal or failure surfaces as an error toast. */
 export async function mergeTaskMutation(
   task: Pick<Task, "id" | "type" | "pr">,
   types: readonly TaskTypeDefinition[],
 ): Promise<void> {
+  if (merging.has(task.id)) return;
+  merging.add(task.id);
   try {
     const option = await mergeOption(task, types);
     if (!option) return;
@@ -74,5 +78,7 @@ export async function mergeTaskMutation(
     await window.harbormaster.core.moveTask(task.id, option.stageId);
   } catch (error) {
     pushToast(describeThrown(error), "error");
+  } finally {
+    merging.delete(task.id);
   }
 }

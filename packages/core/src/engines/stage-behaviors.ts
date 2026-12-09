@@ -188,7 +188,7 @@ const slackBehavior: StageBehaviorDefinition = {
 };
 
 /** Why GitHub would refuse to merge PR `number` right now; undefined when it may merge. */
-export function mergeBlockedReason(
+function mergeBlockedReason(
   number: number,
   mergeState: MergeStateStatus | undefined,
 ): string | undefined {
