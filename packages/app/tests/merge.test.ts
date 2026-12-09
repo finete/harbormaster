@@ -1,12 +1,17 @@
 // When Merge is offered (lib/merge.ts): only the task's own open, approved
 // PR, before it deploys, in a type that has a merging (`deploy`) stage.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskTypeDefinition } from "../src/preload/api";
 import {
   autoMergeAction,
   canOfferMerge,
   mergeStageId,
+  mergeTaskMutation,
 } from "../src/renderer/src/lib/merge";
+
+vi.mock("../src/renderer/src/confirm", () => ({
+  requestConfirm: vi.fn(async () => true),
+}));
 
 const development = {
   id: "development",
@@ -100,5 +105,40 @@ describe("autoMergeAction", () => {
       autoMergeAction(open({ state: "merged", autoMerge: true })),
     ).toBeUndefined();
     expect(autoMergeAction(undefined)).toBeUndefined();
+  });
+});
+
+describe("mergeTaskMutation", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("ignores a second merge of the same task while the first is in flight", async () => {
+    let answer: (options: unknown[]) => void = () => {};
+    const listStageOptions = vi.fn(
+      () =>
+        new Promise<unknown[]>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const moveTask = vi.fn(async () => ({}));
+    vi.stubGlobal("window", {
+      harbormaster: { core: { listStageOptions, moveTask } },
+    });
+    const task = { id: "t1", type: "development", pr: approved().pr };
+
+    const first = mergeTaskMutation(task, types);
+    await mergeTaskMutation(task, types);
+    answer([{ stageId: "ship-it", label: "Ship it", available: true }]);
+    await first;
+    expect(listStageOptions).toHaveBeenCalledTimes(1);
+    expect(moveTask).toHaveBeenCalledTimes(1);
+    expect(moveTask).toHaveBeenCalledWith("t1", "ship-it");
+
+    listStageOptions.mockResolvedValueOnce([
+      { stageId: "ship-it", label: "Ship it", available: true },
+    ]);
+    await mergeTaskMutation(task, types);
+    expect(moveTask).toHaveBeenCalledTimes(2);
   });
 });
