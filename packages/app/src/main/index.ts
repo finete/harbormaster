@@ -1456,6 +1456,11 @@ function registerCoreIpc(): void {
     core.commands.abandonDoneCleanup(taskId),
   );
   ipcMain.handle(
+    "core:setAutoMerge",
+    (_event, taskId: string, enabled: boolean) =>
+      core.commands.setAutoMerge(taskId, enabled),
+  );
+  ipcMain.handle(
     "core:reopenTask",
     (_event, taskId: string, input: ReopenTaskInput | undefined) =>
       core.commands.reopenTask(taskId, input),

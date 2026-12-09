@@ -81,6 +81,8 @@ export interface TaskPullRequest {
   reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
   /** GitHub's `mergeStateStatus` while the PR is open (`DIRTY`, `BEHIND`, `BLOCKED` keep it from merging). */
   mergeStateStatus?: MergeStateStatus;
+  /** Whether GitHub auto-merge is on while the PR is open. */
+  autoMerge?: boolean;
   /** Whether an outstanding changes-requested review targets the current PR head. */
   changesRequestedOnHead?: boolean;
   /** Whether a human reviewer submitted feedback (COMMENTED or CHANGES_REQUESTED) on the current PR head. */

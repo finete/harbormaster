@@ -151,6 +151,23 @@ class FakePullRequestAccess implements PullRequestAccess {
     return merged;
   }
 
+  autoMergeCalls: Array<{ pullRequestNumber: number; enabled: boolean }> = [];
+  autoMergeError: Error | undefined;
+
+  async setAutoMerge(
+    _repositoryId: string,
+    pullRequestNumber: number,
+    enabled: boolean,
+  ): Promise<void> {
+    this.autoMergeCalls.push({ pullRequestNumber, enabled });
+    if (this.autoMergeError) throw this.autoMergeError;
+    for (const [branch, status] of this.statusByBranch) {
+      if (status.number === pullRequestNumber) {
+        this.statusByBranch.set(branch, { ...status, autoMerge: enabled });
+      }
+    }
+  }
+
   async commitLog(): Promise<CommitLogEntry[]> {
     return [];
   }
@@ -494,6 +511,35 @@ describe.skipIf(!gitAvailable)(
       const reloaded = await f.core.commands.getTask(reviewed.task.id);
       expect(reloaded).toMatchObject({ phase: "waiting", stage: "in-review" });
       expect(reloaded?.pr?.state).toBe("open");
+    });
+
+    it("setAutoMerge turns GitHub auto-merge on and off, stores it on task.pr, and refuses a merged PR or a GitHub refusal", async () => {
+      const f = await fixture();
+      const { task } = await reviewedTask(f);
+
+      const on = await f.core.commands.setAutoMerge(task.id, true);
+      expect(on.pr).toMatchObject({ number: 7, autoMerge: true });
+      const off = await f.core.commands.setAutoMerge(task.id, false);
+      expect(off.pr?.autoMerge).toBeUndefined();
+      expect(f.pullRequests.autoMergeCalls).toEqual([
+        { pullRequestNumber: 7, enabled: true },
+        { pullRequestNumber: 7, enabled: false },
+      ]);
+
+      f.pullRequests.autoMergeError = new Error(
+        "Auto merge is not allowed for this repository",
+      );
+      await expect(f.core.commands.setAutoMerge(task.id, true)).rejects.toThrow(
+        "not allowed",
+      );
+      expect((await f.core.commands.getTask(task.id))?.pr?.autoMerge).toBe(
+        undefined,
+      );
+
+      await f.core.commands.moveTask(task.id, "deploying");
+      await expect(f.core.commands.setAutoMerge(task.id, true)).rejects.toThrow(
+        "PR #7 is not open",
+      );
     });
 
     it("refuses to re-enter the pipeline from a deployment wait (it would reset to stage 1)", async () => {

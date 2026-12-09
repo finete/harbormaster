@@ -70,4 +70,15 @@ describe("prBadgeLabel", () => {
       }),
     ).toBe("PR #7 · open · reviewing · approved");
   });
+
+  it("says when GitHub auto-merge is on", () => {
+    expect(
+      prBadgeLabel({
+        number: 7,
+        state: "open",
+        reviewDecision: "APPROVED",
+        autoMerge: true,
+      }),
+    ).toBe("PR #7 · open · approved · auto-merge");
+  });
 });

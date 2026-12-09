@@ -3,6 +3,7 @@
 // Shared by TaskActions' Merge button and the board's `m` key. Core decides
 // whether the merge can happen and why not (`listStageOptions`, from the
 // PR's merge state); this only finds the stage and asks before merging.
+// "Merge when ready" hands the merge to GitHub auto-merge instead.
 import type {
   StageOption,
   Task,
@@ -25,7 +26,8 @@ export function mergeStageId(
 /**
  * Whether to offer Merge: the task's own open PR, approved (or its base
  * requires no review, where GitHub reports no decision), with a merging
- * stage to enter.
+ * stage to enter. While auto-merge is on it stays offered whatever the
+ * review state, so Cancel auto-merge is always reachable.
  */
 export function canOfferMerge(
   task: Pick<Task, "type" | "pr" | "environment">,
@@ -36,10 +38,47 @@ export function canOfferMerge(
     pr !== undefined &&
     pr.role !== "reviewer" &&
     pr.state === "open" &&
-    (pr.reviewDecision === "APPROVED" || pr.reviewDecision === undefined) &&
+    (pr.reviewDecision === "APPROVED" ||
+      pr.reviewDecision === undefined ||
+      pr.autoMerge === true) &&
     task.environment === undefined &&
     mergeStageId(task, types) !== undefined
   );
+}
+
+/**
+ * What "Merge when ready" can do for the PR now: turn GitHub auto-merge on
+ * (GitHub blocks it on required reviews or checks still to pass), turn it
+ * off, or nothing.
+ */
+export function autoMergeAction(
+  pr: Task["pr"],
+): "enable" | "disable" | undefined {
+  if (pr?.state !== "open") return undefined;
+  if (pr.autoMerge) return "disable";
+  return pr.mergeStateStatus === "BLOCKED" ? "enable" : undefined;
+}
+
+/** "Merge when ready" (asked first, like Merge) or Cancel auto-merge; GitHub's refusal surfaces as an error toast. */
+export async function setAutoMergeMutation(
+  task: Pick<Task, "id" | "pr">,
+  enabled: boolean,
+): Promise<void> {
+  try {
+    if (enabled) {
+      const confirmed = await requestConfirm({
+        title: `Merge PR #${task.pr?.number ?? ""} when ready?`,
+        message:
+          "GitHub squash-merges it once its required reviews and checks pass.",
+        confirmLabel: "Merge when ready",
+        enterConfirms: true,
+      });
+      if (!confirmed) return;
+    }
+    await window.harbormaster.core.setAutoMerge(task.id, enabled);
+  } catch (error) {
+    pushToast(describeThrown(error), "error");
+  }
 }
 
 /** Core's view of entering the merging stage now (availability, reason, notice). */

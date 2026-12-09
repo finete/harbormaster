@@ -34,6 +34,7 @@ export type CoreOperation =
   | "branch.push"
   | "pr.ensure-open"
   | "pr.squash-merge"
+  | "pr.auto-merge"
   | "worktree.resolve-base"
   | "task.provision-worktree"
   | "task.provision-scratch"
