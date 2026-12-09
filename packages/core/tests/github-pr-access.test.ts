@@ -41,6 +41,7 @@ describe("GithubPrAccess fixtures", () => {
     });
     expect(execute.mock.calls[0]?.[1]).toContain("feature");
     expect(execute.mock.calls[0]?.[1].at(-1)).toContain("headRefOid");
+    expect(execute.mock.calls[0]?.[1].at(-1)).toContain("mergeStateStatus");
   });
 
   it("marks a changes-requested review on an older commit as stale", async () => {
@@ -143,6 +144,7 @@ describe("GithubPrAccess fixtures", () => {
       author: { login: "alice" },
       headRefOid: "head",
       reviewDecision: "CHANGES_REQUESTED",
+      mergeStateStatus: "BLOCKED",
       reviewRequests: { totalCount: 1 },
       reviews: {
         nodes: [{ state: "CHANGES_REQUESTED", commit: { oid: "head" } }],
@@ -190,6 +192,7 @@ describe("GithubPrAccess fixtures", () => {
     });
     const query = args?.find((arg) => arg.startsWith("query=")) ?? "";
     expect(query).not.toContain("feature");
+    expect(query).toContain("mergeStateStatus");
     expect(query).toContain(
       "states: [OPEN, CLOSED, MERGED], orderBy: { field: CREATED_AT, direction: DESC }",
     );
@@ -213,6 +216,7 @@ describe("GithubPrAccess fixtures", () => {
     expect(batched).toMatchObject({
       reviewRequested: true,
       changesRequestedOnHead: true,
+      mergeStateStatus: "BLOCKED",
       mergeCommit: { oid: "fedcba9", targetBranch: "release" },
     });
   });

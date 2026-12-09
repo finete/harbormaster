@@ -34,6 +34,7 @@ interface GhPr {
   state: "OPEN" | "MERGED" | "CLOSED";
   isDraft?: boolean;
   reviewDecision?: PullRequestStatus["reviewDecision"];
+  mergeStateStatus?: PullRequestStatus["mergeStateStatus"];
   reviewRequests?: unknown[];
   reviews?: GhReview[];
   headRefOid?: string;
@@ -94,7 +95,7 @@ const STATUS_BATCH_SIZE = 20;
 export const STATUS_LOOKUP_TIMEOUT_MS = 20_000;
 
 /** The PR fields `find` asks `gh pr list --json` for, as a GraphQL selection (same order). */
-const PR_GRAPHQL_FIELDS = `number url state isDraft author { login } reviewDecision
+const PR_GRAPHQL_FIELDS = `number url state isDraft author { login } reviewDecision mergeStateStatus
 reviewRequests { totalCount }
 reviews(last: 100) { nodes { state commit { oid } author { login } authorAssociation submittedAt } }
 headRefOid mergeCommit { oid } baseRefName headRefName mergedAt closed viewerDidAuthor
@@ -320,7 +321,7 @@ export class GithubPrAccess implements PullRequestAccess {
       "--repo",
       this.ghRepo(repositoryId),
       "--json",
-      "number,url,state,isDraft,author,reviewDecision,reviewRequests,reviews,headRefOid,mergeCommit,baseRefName,headRefName,mergedAt,closed",
+      "number,url,state,isDraft,author,reviewDecision,mergeStateStatus,reviewRequests,reviews,headRefOid,mergeCommit,baseRefName,headRefName,mergedAt,closed",
     ]);
     const parsed: unknown = JSON.parse(output);
     const pr = (parsed as GhPr[])[0];
@@ -566,6 +567,7 @@ export class GithubPrAccess implements PullRequestAccess {
       state: pr.state,
       isDraft: Boolean(pr.isDraft),
       ...(pr.reviewDecision ? { reviewDecision: pr.reviewDecision } : {}),
+      ...(pr.mergeStateStatus ? { mergeStateStatus: pr.mergeStateStatus } : {}),
       ...(changesRequestedOnHead === undefined
         ? {}
         : { changesRequestedOnHead }),

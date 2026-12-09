@@ -42,6 +42,7 @@ import {
   resolveDrop,
 } from "../lib/board-view";
 import { isOutsideKeyScope, isTypingTarget } from "../lib/keyboard-guard";
+import { canOfferMerge, mergeTaskMutation } from "../lib/merge";
 import {
   readBoardCollapsedColumns,
   readBoardCollapsedGroups,
@@ -543,6 +544,12 @@ export function Board({
           if (selectedTask && canMoveTo(selectedTask)) {
             event.preventDefault();
             setMoveTo({ taskId: selectedTask.id });
+          }
+          return;
+        case "m":
+          if (selectedTask && canOfferMerge(selectedTask, types)) {
+            event.preventDefault();
+            void mergeTaskMutation(selectedTask, types);
           }
           return;
         case "s":

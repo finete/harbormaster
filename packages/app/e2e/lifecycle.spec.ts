@@ -140,7 +140,9 @@ function seedFixtureRepoWithBareRemote(root: string, codeRoot: string): void {
  * A fake `gh` that answers `pr list`/`pr create` with a canned open PR,
  * ignoring every other argument (repo id, branch, ...). `pr merge` flips
  * it to MERGED (with a merge commit) from then on, and every `pr merge`
- * argv is appended to `gh-merge.log` next to the script.
+ * argv is appended to `gh-merge.log` next to the script. A `pr-approved`
+ * file next to the script makes the open PR approved, and `pr-merge-state`
+ * holds its `mergeStateStatus`.
  */
 function writeFakeGhSucceeding(root: string): string {
   const ghPath = path.join(root, "fake-gh");
@@ -159,7 +161,7 @@ function writeFakeGhSucceeding(root: string): string {
         baseRefName: "main",
       },
     ]).replace(/'/g, "'\\''");
-  const prJson = prPayload(false);
+  const prJsonFields = prPayload(false).slice(2);
   const mergedJson = prPayload(true);
   writeFileSync(
     ghPath,
@@ -170,12 +172,15 @@ function writeFakeGhSucceeding(root: string): string {
       ghGraphqlShimLine(root),
       'created_marker="$(dirname "$0")/pr-created"',
       'merged_marker="$(dirname "$0")/pr-merged"',
+      'extra=""',
+      'if [ -f "$(dirname "$0")/pr-approved" ]; then extra="\\"reviewDecision\\":\\"APPROVED\\","; fi',
+      'if [ -f "$(dirname "$0")/pr-merge-state" ]; then extra="$extra\\"mergeStateStatus\\":\\"$(cat "$(dirname "$0")/pr-merge-state")\\","; fi',
       'case "$1 $2" in',
       '  "pr list")',
       '    if [ -f "$merged_marker" ]; then',
       `      printf '%s' '${mergedJson}'`,
       '    elif [ -f "$created_marker" ]; then',
-      `      printf '%s' '${prJson}'`,
+      `      printf '[{%s%s' "$extra" '${prJsonFields}'`,
       "    else",
       "      printf '[]'",
       "    fi",
@@ -549,7 +554,7 @@ test.describe("moveTask and toDone drive the board through the real core command
 
   // Last in this lane on purpose: the fake gh's PR #42 is shared by every
   // task here and stays MERGED once merged.
-  test("the Move to… picker's Deploying stage squash-merges the open PR via gh and lands the card in the Deploying group", async () => {
+  test("an approved PR gets a Merge button: disabled with GitHub's reason while blocked, then it squash-merges via gh and lands the card in the Deploying group", async () => {
     // The board button lives in the workspace sidebar (hidden on the board).
     if (!(await window.getByTestId("board-view").isVisible())) {
       await window.getByTestId("board-button").click();
@@ -563,18 +568,31 @@ test.describe("moveTask and toDone drive the board through the real core command
         .locator(`[data-testid="card-${taskId}"]`),
     ).toBeVisible();
 
+    writeFileSync(path.join(root, "pr-approved"), "");
+    writeFileSync(path.join(root, "pr-merge-state"), "BLOCKED");
+    await window.evaluate(() => window.harbormaster.core.refresh());
+    await expect(card.getByTestId("badge-pr")).toContainText("approved");
+
     await selectCard(window, taskId);
-    await window.keyboard.press("r");
-    await expect(window.getByTestId("move-to-picker")).toBeVisible();
-    const deploy = window.getByTestId("move-to-picker-stage-deploying");
-    await expect(deploy).toBeEnabled();
-    await deploy.check();
-    await expect(window.getByTestId("move-to-picker-notice")).toContainText(
+    await window.keyboard.press("Enter");
+    const merge = window.getByTestId(`merge-button-${taskId}`);
+    await expect(merge).toBeDisabled();
+    await expect(
+      window.getByTestId(`merge-button-wrapper-${taskId}`),
+    ).toHaveAttribute("title", /blocked by branch protection/);
+
+    writeFileSync(path.join(root, "pr-merge-state"), "CLEAN");
+    await window.evaluate(() => window.harbormaster.core.refresh());
+    await expect(merge).toBeEnabled();
+    await merge.click();
+    await expect(window.getByTestId("confirm-dialog-message")).toContainText(
       "Squash-merges PR #42 and enters the deployment pipeline",
     );
-    await window.getByTestId("move-to-picker-confirm").click();
-    await expect(window.getByTestId("move-to-picker")).toHaveCount(0);
+    await window.getByTestId("confirm-dialog-confirm").click();
+    await expect(merge).toHaveCount(0, { timeout: 15_000 });
 
+    await window.getByTestId("board-button").click();
+    await expect(window.getByTestId("board-view")).toBeVisible();
     const deployGroup = window
       .getByTestId("column-waiting-cards")
       .getByTestId("group-primary-label")

@@ -6,6 +6,7 @@ const ENTRIES: Array<{ key: string; label: string }> = [
   { key: "n", label: "New" },
   { key: "s", label: "Start" },
   { key: "r", label: "Move to…" },
+  { key: "m", label: "Merge" },
   { key: "x", label: "Done" },
   { key: "d", label: "Drop" },
   { key: "e", label: "Archive" },
@@ -21,7 +22,8 @@ const ENTRIES: Array<{ key: string; label: string }> = [
  * two-column block (see home-board.ts's `shortcutPairs`) out as a compact
  * 2-column grid. pointer-events-none so it never blocks card clicks or drags.
  * The workflow keys are the verbs: s start, r move to… (opens the stage
- * picker with the next stage preselected), x done, d drop, plus e archive
+ * picker with the next stage preselected), m merge (an approved PR), x
+ * done, d drop, plus e archive
  * (off the board). Purely informational: every key
  * here is wired in Board.tsx's keydown handler, nothing here dispatches.
  */

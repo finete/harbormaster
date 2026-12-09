@@ -3,6 +3,7 @@ import type { JSX, MouseEvent } from "react";
 import { useEffect, useState } from "react";
 import type { Task } from "../../../preload/api";
 import { useTaskTypes } from "../core-client";
+import { canOfferMerge } from "../lib/merge";
 import {
   archiveTaskMutation,
   canArchive,
@@ -20,6 +21,7 @@ import {
 } from "../lib/task-mutations";
 import { taskPhase } from "../lib/task-stage";
 import { ChangeTypeMenu } from "./ChangeTypeMenu";
+import { MergeButton } from "./MergeButton";
 import { type MoveChoice, MoveToDialog } from "./MoveToDialog";
 import { ReopenTaskDialog } from "./ReopenTaskDialog";
 import { ReviewButton } from "./ReviewButton";
@@ -30,8 +32,9 @@ import { Kbd } from "./ui/kbd";
  * The focused task's workflow verbs in `TaskWorkspace`'s header — the only
  * place workflow buttons live (a board card's only button is its hover ×
  * Archive; the board drives the same verbs by key and drag): Start
- * (backlog) · Review ▾ (In progress/Waiting, see ReviewButton) · Move to… ·
- * Done · Drop · Change type…, or Reopen once Done; Archive (takes it off the
+ * (backlog) · Review ▾ (In progress/Waiting, see ReviewButton) · Merge
+ * (an approved PR, see MergeButton) · Move to… · Done · Drop · Change
+ * type…, or Reopen once Done; Archive (takes it off the
  * board, completing it first if needed) on every task not archived yet.
  * Move to… opens the shared stage picker (`MoveToDialog`); which stages
  * exist and what each does is core's stage registry, never a button here.
@@ -289,6 +292,7 @@ export function TaskActions({ task }: { task: Task }): JSX.Element {
       {(phase === "in-progress" || phase === "waiting") && (
         <ReviewButton task={task} />
       )}
+      {canOfferMerge(task, types) && <MergeButton task={task} />}
       <Button
         size="sm"
         variant="secondary"
