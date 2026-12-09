@@ -86,6 +86,7 @@ describe("planning the migration", () => {
       "deploy-adopt-first-stage",
       "deploy-advance-stage",
       "deploy-land",
+      "deploy-no-pipeline-land",
     ]);
     expect(ids(byVariant(["github-review"])["types/review.yaml"])).toEqual([
       "reviewer-author-activity",

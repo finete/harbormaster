@@ -1,7 +1,8 @@
 // Task trees (docs/task-trees.md decisions 11 and 12): a three-level tree
 // renders one indent per level on the board and the sidebar rail, and the
 // Done dialog's "Also stop these N tasks" checkbox stops the agents of the
-// tasks below (and only those, only when ticked; the tasks stay on the board).
+// tasks below (and only those, only when ticked; the tasks stay on the board),
+// and Archive's "Also archive these N tasks" archives the whole tree.
 // One fixture/launch: real core + a git repo; the fake pi records its pid per
 // worktree and idles so a stop is observable as a dead process.
 import { execFileSync } from "node:child_process";
@@ -273,4 +274,66 @@ test("Done's 'Also stop these N tasks' is off every time it opens and stops only
       .getByTestId("column-in-progress-cards")
       .locator(`[data-testid="card-${kidB}"]`),
   ).toBeVisible();
+});
+
+test("Archive's 'Also archive these N tasks' names the tasks that lose work, stops the agents below and archives every task in the tree, Done ones included", async () => {
+  const top = await launch("Archive Top");
+  const mid = await launch("Archive Mid", top);
+  const leaf = await launch("Archive Leaf", mid);
+  const finished = await launch("Archive Finished", top);
+  await expect.poll(() => pidFor("archive-leaf")).toBeDefined();
+  await expect.poll(() => pidFor("archive-mid")).toBeDefined();
+  const leafPid = pidFor("archive-leaf") as number;
+  const midPid = pidFor("archive-mid") as number;
+  const leafWorktree = await window.evaluate(
+    async (id) =>
+      (await window.harbormaster.core.getTaskWorkspace(id))?.worktreePath,
+    leaf,
+  );
+  if (!leafWorktree) throw new Error("expected the leaf's worktree");
+  writeFileSync(path.join(leafWorktree, "notes.txt"), "unsaved work\n");
+  await window.evaluate(
+    (id) =>
+      window.harbormaster.core.toDone(id, {
+        force: { confirmed: true, leaveChildren: true },
+      }),
+    finished,
+  );
+
+  await showBoard();
+  await selectCard(window, top);
+  await window.keyboard.press("e");
+  await expect(
+    window.getByRole("heading", { name: "Archive with active tasks below?" }),
+  ).toBeVisible();
+  const box = window.getByTestId("archive-descendants");
+  await expect(box).not.toBeChecked();
+  await expect(
+    window.getByTestId("confirm-dialog-option-warning"),
+  ).toContainText("Archive Leaf (uncommitted changes and an unmerged branch)");
+  await box.check();
+  await window.getByTestId("confirm-dialog-confirm").click();
+  await expect(window.getByRole("heading", { name: "Archive?" })).toBeVisible();
+  await window.getByTestId("confirm-dialog-confirm").click();
+
+  await expect
+    .poll(
+      () =>
+        window.evaluate(
+          async (ids) => {
+            const tasks = await Promise.all(
+              ids.map((id) => window.harbormaster.core.getTask(id)),
+            );
+            return tasks.map((task) => Boolean(task?.archivedAt));
+          },
+          [top, mid, leaf, finished],
+        ),
+      { timeout: 15_000 },
+    )
+    .toEqual([true, true, true, true]);
+  for (const id of [top, mid, leaf, finished]) {
+    await expect(window.getByTestId(`card-${id}`)).toHaveCount(0);
+  }
+  await expect.poll(() => alive(leafPid)).toBe(false);
+  await expect.poll(() => alive(midPid)).toBe(false);
 });

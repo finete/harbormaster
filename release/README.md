@@ -6,9 +6,9 @@ upgraded only through the Homebrew cask in `finete/homebrew-tap` (release
 plan R12). The app checks GitHub Releases on startup and every hour and
 shows `brew update && brew upgrade --cask harbormaster` when a newer version exists.
 
-Everything here acts as the `finete` GitHub account and nobody else (see
-`AGENTS.md`, "Identity"): every `gh` call is prefixed with
-`GH_TOKEN="$(gh auth token --user finete)"`.
+Releases are published by the repository owner, `finete`: every `gh`
+call is prefixed with `GH_TOKEN="$(gh auth token --user finete)"`, so it
+never runs as whichever `gh` account happens to be active.
 
 ## What a build contains
 
@@ -84,7 +84,8 @@ What a fresh Mac needs before `release/release.sh` works:
    `gh auth token --user finete` prints a token.
 4. The tap checkout next to this repo with the same identity pinning
    (step 2 of "One-time setup" above).
-5. This repo's git identity pinned to `finete` (see `AGENTS.md`, "Identity").
+5. Git able to commit and push to this repo as `finete` (author identity and
+   credentials; the release commit and tag are made with plain `git`).
 
 ## Cutting a release
 

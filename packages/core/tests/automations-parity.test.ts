@@ -231,9 +231,9 @@ class LegacyBoard {
   }
 }
 
-/** The shipped default files minus "PR approved" (the one automation the movers never had). */
+/** The shipped default files minus "PR approved" and "No pipeline" (the automations the movers never had). */
 function shippedFiles(
-  exclude = new Set(["pr-approved"]),
+  exclude = new Set(["pr-approved", "deploy-no-pipeline-land"]),
 ): AutomationFileText[] {
   return Object.entries(defaultAutomationFiles({ exclude })).map(
     ([file, text]): AutomationFileText => ({
