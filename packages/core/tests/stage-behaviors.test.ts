@@ -178,7 +178,7 @@ describe("stage behaviors are today's awaiting kinds", () => {
     );
   });
 
-  it("deploy: unavailable while GitHub reports the open PR conflicted, behind or blocked", () => {
+  it("deploy: unavailable while GitHub reports the open PR conflicted, behind or blocked, or the PR is a draft", () => {
     const deploy = behavior("deploy");
     const withState = (
       mergeStateStatus: NonNullable<Task["pr"]>["mergeStateStatus"],
@@ -203,6 +203,12 @@ describe("stage behaviors are today's awaiting kinds", () => {
     for (const mergeable of ["CLEAN", "UNSTABLE", "HAS_HOOKS", "UNKNOWN"]) {
       expect(withState(mergeable as never).available).toBe(true);
     }
+    expect(
+      deploy.assess(
+        task({ pr: { number: 5, state: "draft" } }),
+        noEnvironments,
+      ),
+    ).toEqual({ available: false, reason: "PR #5 is a draft" });
   });
 
   it("deploy.recordFor: the first environment by default, a named one on request, the environment-less wait without a pipeline", () => {

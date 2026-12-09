@@ -49,15 +49,22 @@ describe("mergeStageId", () => {
 });
 
 describe("canOfferMerge", () => {
-  it("offers an approved, open PR of the task's own", () => {
+  it("offers an approved, open PR of the task's own, or one whose base requires no review", () => {
     expect(canOfferMerge(approved(), types)).toBe(true);
+    const pr = approved().pr as NonNullable<Task["pr"]>;
+    expect(
+      canOfferMerge(
+        approved({ pr: { ...pr, reviewDecision: undefined } }),
+        types,
+      ),
+    ).toBe(true);
   });
 
-  it("not before approval, for drafts, merged PRs or someone else's PR", () => {
+  it("not before a required approval, after changes requested, for drafts, merged PRs or someone else's PR", () => {
     const pr = approved().pr as NonNullable<Task["pr"]>;
     for (const other of [
       { ...pr, reviewDecision: "REVIEW_REQUIRED" as const },
-      { ...pr, reviewDecision: undefined },
+      { ...pr, reviewDecision: "CHANGES_REQUESTED" as const },
       { ...pr, state: "draft" as const },
       { ...pr, state: "merged" as const },
       { ...pr, role: "reviewer" as const },

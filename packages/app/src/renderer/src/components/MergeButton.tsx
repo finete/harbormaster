@@ -8,8 +8,8 @@ import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 
 /**
- * Merge (`m` on the board): squash-merges the task's approved PR by moving
- * it to its type's merging stage. Disabled, with core's reason as its
+ * Merge (`m` on the board): squash-merges the task's PR (approved, or no
+ * review required) by moving it to its type's merging stage. Disabled, with core's reason as its
  * tooltip, while GitHub reports the PR conflicted, behind or blocked.
  * The parent renders it only when `canOfferMerge` holds.
  */
@@ -41,8 +41,7 @@ export function MergeButton({ task }: { task: Task }): JSX.Element {
       title={
         option && !option.available
           ? option.unavailableReason
-          : (option?.notice ??
-            "Merge the approved pull request (m on the board)")
+          : (option?.notice ?? "Merge the pull request (m on the board)")
       }
     >
       <Button
