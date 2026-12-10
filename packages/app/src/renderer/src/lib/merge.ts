@@ -73,7 +73,7 @@ export async function mergeTaskMutation(
       return;
     }
     const confirmed = await requestConfirm({
-      key: "merge",
+      key: null,
       title: `Merge PR #${task.pr?.number ?? ""}?`,
       message: option.notice ?? `Moves the task to ${option.label}.`,
       confirmLabel: "Merge",

@@ -99,21 +99,23 @@ export function ConfirmHost(): JSX.Element | null {
           {request.confirmLabel}
         </Button>
         {/* Last in the DOM so the Dialog's focus-on-open still lands on Cancel. */}
-        <label
-          className="order-first mr-auto flex items-center gap-2 self-center text-xs text-muted-foreground"
-          title={`Answer "${request.confirmLabel}" from now on. Settings → General brings the question back.`}
-        >
-          <input
-            type="checkbox"
-            className="h-3 w-3 accent-primary"
-            checked={dontAskAgain}
-            onChange={(event) =>
-              setDontAsk({ id: request.id, checked: event.target.checked })
-            }
-            data-testid="confirm-dialog-dont-ask"
-          />
-          Don't ask again
-        </label>
+        {request.skippable && (
+          <label
+            className="order-first mr-auto flex items-center gap-2 self-center text-xs text-muted-foreground"
+            title={`Answer "${request.confirmLabel}" from now on. Settings → General brings the question back.`}
+          >
+            <input
+              type="checkbox"
+              className="h-3 w-3 accent-primary"
+              checked={dontAskAgain}
+              onChange={(event) =>
+                setDontAsk({ id: request.id, checked: event.target.checked })
+              }
+              data-testid="confirm-dialog-dont-ask"
+            />
+            Don't ask again
+          </label>
+        )}
       </DialogFooter>
     </Dialog>
   );

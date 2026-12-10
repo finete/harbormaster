@@ -247,7 +247,8 @@ export function lossKey(
  * that would lose work (`losses`, from its own Archive question). Unchecked
  * by default; the confirm bus resets it every time the dialog opens.
  * `verbKey` is the asking verb's question key, so Done, Drop and Archive
- * are skipped apart.
+ * are skipped apart; Archive's key also carries what the tasks below would
+ * lose together, so skipping it never archives tasks that lose more.
  */
 export function activeTasksQuestion(
   tasks: readonly { id: string; title: string }[],
@@ -265,9 +266,15 @@ export function activeTasksQuestion(
       const loss = lossPhrase(losses.get(task.id));
       return loss ? [`${task.title} (${loss})`] : [];
     });
+    const childLosses = tasks.map((task) => losses.get(task.id));
     return {
       question: {
-        key: `${verbKey}.active-below`,
+        key: lossKey(`${verbKey}.active-below`, {
+          discardsChanges: childLosses.some((loss) => loss?.discardsChanges),
+          deletesUnmergedBranch: childLosses.some(
+            (loss) => loss?.deletesUnmergedBranch,
+          ),
+        }),
         title: "Archive with active tasks below?",
         message:
           count > 0

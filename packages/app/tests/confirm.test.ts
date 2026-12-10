@@ -81,6 +81,15 @@ describe("confirm bus: Don't ask again", () => {
     expect(skippedAnswer(storage, "drop")).toBeUndefined();
   });
 
+  it("always asks a question without a key, and never remembers it", async () => {
+    const answer = requestConfirm({ key: null, title: "Merge?", message: "" });
+    expect(shown?.title).toBe("Merge?");
+    expect(shown?.skippable).toBe(false);
+    shown?.resolve(true, false, true);
+    await expect(answer).resolves.toBe(true);
+    expect(storage.length).toBe(0);
+  });
+
   it("keeps asking a question that loses more than the skipped one", async () => {
     rememberSkippedAnswer(storage, "done.deletes-branch", { checked: false });
     const answer = requestConfirm({

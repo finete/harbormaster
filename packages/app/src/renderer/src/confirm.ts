@@ -20,6 +20,8 @@ export interface ConfirmRequest {
   cancelLabel?: string;
   /** An opt-in checkbox under the body, unchecked each time the dialog opens (e.g. Done's "Also stop these N tasks"). */
   option?: ConfirmOption;
+  /** Offers "Don't ask again" (the question has a key). */
+  skippable: boolean;
   resolve: (
     confirmed: boolean,
     optionChecked?: boolean,
@@ -50,9 +52,10 @@ export interface ConfirmQuestion {
    * Identifies the question for "Don't ask again": one key per question
    * kind, and a separate one for each combination of what confirming loses
    * (uncommitted changes, an unmerged branch, unsent comments), so skipping
-   * one never skips a question that loses more.
+   * one never skips a question that loses more. `null`: always asked, no
+   * "Don't ask again" (an action outside the app that can't be undone).
    */
-  key: string;
+  key: string | null;
   title: string;
   message: string;
   lines?: string[];
@@ -66,7 +69,9 @@ function enqueue(
   option: ConfirmOption | undefined,
   done: (confirmed: boolean, optionChecked: boolean) => void,
 ): void {
-  const skipped = skippedAnswer(window.localStorage, question.key);
+  const { key } = question;
+  const skipped =
+    key === null ? undefined : skippedAnswer(window.localStorage, key);
   if (skipped) {
     done(true, option ? skipped.checked : false);
     return;
@@ -83,11 +88,12 @@ function enqueue(
       confirmLabel: question.confirmLabel ?? "Confirm",
       ...(question.cancelLabel ? { cancelLabel: question.cancelLabel } : {}),
       ...(option ? { option } : {}),
+      skippable: key !== null,
       resolve: (confirmed, optionChecked = false, dontAskAgain = false) => {
         queue = queue.filter((request) => request.id !== id);
         emit();
-        if (confirmed && dontAskAgain) {
-          rememberSkippedAnswer(window.localStorage, question.key, {
+        if (confirmed && dontAskAgain && key !== null) {
+          rememberSkippedAnswer(window.localStorage, key, {
             checked: optionChecked,
           });
         }

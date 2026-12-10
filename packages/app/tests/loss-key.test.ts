@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { lossKey } from "../src/renderer/src/lib/task-mutations";
+import {
+  activeTasksQuestion,
+  lossKey,
+} from "../src/renderer/src/lib/task-mutations";
 
 describe("lossKey", () => {
   it("gives every loss its own segment, so no two loss combinations share a key", () => {
@@ -26,5 +29,27 @@ describe("lossKey", () => {
         deletesUnmergedBranch: true,
       }),
     ).toBe("archive.discards-changes.deletes-branch");
+  });
+
+  it("keys Archive's active-tasks question by what the tasks below lose together", () => {
+    const tasks = [
+      { id: "a", title: "A" },
+      { id: "b", title: "B" },
+    ];
+    const key = (losses: Map<string, object>) =>
+      activeTasksQuestion(tasks, "", "archiveTask", "archive", losses).question
+        .key;
+    expect(key(new Map())).toBe("archive.active-below");
+    expect(
+      key(
+        new Map([
+          ["a", { deletesUnmergedBranch: true }],
+          ["b", { discardsChanges: true }],
+        ]),
+      ),
+    ).toBe("archive.active-below.discards-changes.deletes-branch");
+    expect(activeTasksQuestion(tasks, "", "toDone", "drop").question.key).toBe(
+      "drop.active-below",
+    );
   });
 });
