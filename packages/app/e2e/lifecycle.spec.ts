@@ -588,6 +588,8 @@ test.describe("moveTask and toDone drive the board through the real core command
     await expect(window.getByTestId("confirm-dialog-message")).toContainText(
       "Squash-merges PR #42 and enters the deployment pipeline",
     );
+    // Merging acts on GitHub and can't be undone: it is never skippable.
+    await expect(window.getByTestId("confirm-dialog-dont-ask")).toHaveCount(0);
     await window.getByTestId("confirm-dialog-confirm").click();
     await expect(merge).toHaveCount(0, { timeout: 15_000 });
 

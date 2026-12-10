@@ -12,6 +12,7 @@ export function ConfirmHost(): JSX.Element | null {
   // The opt-in checkbox is tied to the question that was open when it was
   // ticked, so every newly opened question starts unchecked.
   const [ticked, setTicked] = useState<{ id: string; checked: boolean }>();
+  const [dontAsk, setDontAsk] = useState<{ id: string; checked: boolean }>();
   useEffect(() => subscribeConfirm(setRequest), []);
   // Runs after the Dialog's own focus-the-first-button effect (children's
   // effects run first), so an Enter-confirms question focuses its confirm
@@ -23,6 +24,7 @@ export function ConfirmHost(): JSX.Element | null {
   }, [requestId, enterConfirms]);
   if (!request) return null;
   const optionChecked = ticked?.id === request.id && ticked.checked;
+  const dontAskAgain = dontAsk?.id === request.id && dontAsk.checked;
   return (
     <Dialog
       open
@@ -88,7 +90,7 @@ export function ConfirmHost(): JSX.Element | null {
           size="sm"
           variant="destructive"
           ref={confirmRef}
-          onClick={() => request.resolve(true, optionChecked)}
+          onClick={() => request.resolve(true, optionChecked, dontAskAgain)}
           data-testid="confirm-dialog-confirm"
           {...(enterConfirms
             ? { title: `${request.confirmLabel} (Enter)` }
@@ -96,6 +98,24 @@ export function ConfirmHost(): JSX.Element | null {
         >
           {request.confirmLabel}
         </Button>
+        {/* Last in the DOM so the Dialog's focus-on-open still lands on Cancel. */}
+        {request.skippable && (
+          <label
+            className="order-first mr-auto flex items-center gap-2 self-center text-xs text-muted-foreground"
+            title={`Answer "${request.confirmLabel}" from now on. Settings → General brings the question back.`}
+          >
+            <input
+              type="checkbox"
+              className="h-3 w-3 accent-primary"
+              checked={dontAskAgain}
+              onChange={(event) =>
+                setDontAsk({ id: request.id, checked: event.target.checked })
+              }
+              data-testid="confirm-dialog-dont-ask"
+            />
+            Don't ask again
+          </label>
+        )}
       </DialogFooter>
     </Dialog>
   );

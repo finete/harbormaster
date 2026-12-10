@@ -566,6 +566,7 @@ export function App({
       return;
     }
     void requestConfirm({
+      key: "discard-draft",
       title: "Discard draft?",
       message: "This new task draft has content that will be lost.",
       confirmLabel: "Discard",

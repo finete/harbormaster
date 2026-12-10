@@ -13,7 +13,8 @@
 // github toggles and the interval in minutes stored as ms, an add-on
 // source's automatic form from its settingsSchema, validated by core),
 // Inbox & messaging, the desktop notifications switch, and the board's
-// "Automations paused" strip following config.json live.
+// "Automations paused" strip following config.json live. Last, a confirm
+// question's "Don't ask again" and General's "Ask again" that undoes it.
 import {
   chmodSync,
   existsSync,
@@ -404,4 +405,46 @@ test("the board shows 'Automations paused' while automations are off", async () 
   await window.getByTestId("automation-paused-turn-on").click();
   await expect(banner).toHaveCount(0);
   expect(readConfig().automation).toBe(true);
+});
+
+test("Don't ask again skips a confirm question until Settings asks it again", async () => {
+  const closeDraft = async (): Promise<void> => {
+    if (!(await window.getByTestId("board-view").isVisible())) {
+      await window.getByTestId("board-button").click();
+    }
+    await expect(window.getByTestId("board-view")).toBeVisible();
+    await window.getByTestId("board-new-task-button").click();
+    await window.getByTestId("new-task-prompt-input").fill("Throwaway");
+    await window.getByTestId("sidebar-draft-close").click();
+  };
+  const dialog = window.getByTestId("confirm-dialog");
+  const draftRow = window.getByTestId("sidebar-draft-row");
+
+  await closeDraft();
+  await expect(dialog).toContainText("Discard draft?");
+  await expect(window.getByTestId("confirm-dialog-cancel")).toBeFocused();
+  await window.getByTestId("confirm-dialog-dont-ask").check();
+  await window.getByTestId("confirm-dialog-confirm").click();
+  await expect(draftRow).toHaveCount(0);
+
+  await closeDraft();
+  await expect(draftRow).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+
+  await openSettings("general");
+  const count = window.getByTestId("settings-skipped-confirms-count");
+  await expect(count).toHaveText("1 hidden question");
+  await window.getByTestId("settings-skipped-confirms-reset").click();
+  await expect(count).toHaveText("None hidden");
+  await expect(
+    window.getByTestId("settings-skipped-confirms-reset"),
+  ).toBeDisabled();
+  await window.keyboard.press("Escape");
+  await expect(window.getByTestId("settings-view")).toHaveCount(0);
+
+  await closeDraft();
+  await expect(dialog).toContainText("Discard draft?");
+  await expect(window.getByTestId("confirm-dialog-dont-ask")).not.toBeChecked();
+  await window.getByTestId("confirm-dialog-confirm").click();
+  await expect(draftRow).toHaveCount(0);
 });

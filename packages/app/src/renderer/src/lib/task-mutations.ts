@@ -16,6 +16,7 @@ import type {
 } from "../../../preload/api";
 import {
   type ConfirmOption,
+  type ConfirmQuestion,
   requestConfirm,
   requestConfirmWithOption,
 } from "../confirm";
@@ -151,6 +152,7 @@ export async function changeTaskTypeMutation(
       return;
     }
     const confirmed = await requestConfirm({
+      key: `continue-as-type.${type.id}`,
       title: `Can't change to ${type.label}`,
       message: result.reason,
       lines: [
@@ -222,25 +224,40 @@ async function archiveLosses(
 }
 
 /**
+ * A question's "Don't ask again" key for what confirming it loses: each
+ * combination of losses is its own key, so skipping a question never skips
+ * one that loses more.
+ */
+export function lossKey(
+  key: string,
+  losses: {
+    discardsChanges?: boolean;
+    discardsComments?: boolean;
+    deletesUnmergedBranch?: boolean;
+  },
+): string {
+  return `${key}${losses.discardsChanges ? ".discards-changes" : ""}${losses.discardsComments ? ".discards-comments" : ""}${losses.deletesUnmergedBranch ? ".deletes-branch" : ""}`;
+}
+
+/**
  * The "Complete with active tasks below?" question (docs/task-trees.md
  * decision 12): every active task below is listed, and the opt-in checkbox
  * carries the warning: "Also stop these N tasks" for Done and Drop, "Also
  * archive these N tasks" for Archive, whose warning also names each task
  * that would lose work (`losses`, from its own Archive question). Unchecked
  * by default; the confirm bus resets it every time the dialog opens.
+ * `verbKey` is the asking verb's question key, so Done, Drop and Archive
+ * are skipped apart; Archive's key also carries what the tasks below would
+ * lose together, so skipping it never archives tasks that lose more.
  */
 export function activeTasksQuestion(
   tasks: readonly { id: string; title: string }[],
   detail: string,
-  verb: "toDone" | "archiveTask" = "toDone",
+  verb: "toDone" | "archiveTask",
+  verbKey: string,
   losses: ReadonlyMap<string, TaskLosses> = new Map(),
 ): {
-  question: {
-    title: string;
-    message: string;
-    lines: string[];
-    confirmLabel: string;
-  };
+  question: ConfirmQuestion & { lines: string[]; confirmLabel: string };
   option: ConfirmOption;
 } {
   const count = tasks.length;
@@ -249,8 +266,15 @@ export function activeTasksQuestion(
       const loss = lossPhrase(losses.get(task.id));
       return loss ? [`${task.title} (${loss})`] : [];
     });
+    const childLosses = tasks.map((task) => losses.get(task.id));
     return {
       question: {
+        key: lossKey(`${verbKey}.active-below`, {
+          discardsChanges: childLosses.some((loss) => loss?.discardsChanges),
+          deletesUnmergedBranch: childLosses.some(
+            (loss) => loss?.deletesUnmergedBranch,
+          ),
+        }),
         title: "Archive with active tasks below?",
         message:
           count > 0
@@ -271,6 +295,7 @@ export function activeTasksQuestion(
   }
   return {
     question: {
+      key: `${verbKey}.active-below`,
       title: "Complete with active tasks below?",
       message:
         count > 0
@@ -291,12 +316,14 @@ export function activeTasksQuestion(
 
 /** What the single Done question looks like (title, button), body lines from core. */
 export const DONE_QUESTION = {
+  key: "done",
   title: "Mark done?",
   confirmLabel: "Mark done",
 } as const;
 
 /** Drop asks the same question (same lines, same cleanup), worded as a drop. */
 export const DROP_QUESTION = {
+  key: "drop",
   title: "Drop task?",
   confirmLabel: "Drop",
 } as const;
@@ -306,6 +333,7 @@ export const DROP_QUESTION = {
  * Done yet), worded as an archive, led by what archiving itself does.
  */
 export const ARCHIVE_QUESTION = {
+  key: "archive",
   title: "Archive?",
   confirmLabel: "Archive",
   line: "It leaves the board; the sidebar's Archived section and Done's “show archived” still list it.",
@@ -387,15 +415,16 @@ async function completeTaskMutation(
           return;
         }
         const activeTasks = result.activeTasks ?? [];
-        const question = activeTasksQuestion(
+        const below = activeTasksQuestion(
           activeTasks,
           result.detail,
           verb,
+          question.key,
           verb === "archiveTask" ? await archiveLosses(activeTasks) : undefined,
         );
         const answer = await requestConfirmWithOption(
-          question.question,
-          question.option,
+          below.question,
+          below.option,
         );
         if (!answer.confirmed) return;
         // Ticked: main stops their agents when the Done is confirmed, and for
@@ -410,6 +439,11 @@ async function completeTaskMutation(
         return;
       }
       const confirmed = await requestConfirm({
+        key: lossKey(question.key, {
+          discardsChanges: result.discardsChanges === true,
+          discardsComments: unsent > 0,
+          deletesUnmergedBranch: result.deletesUnmergedBranch === true,
+        }),
         title: question.title,
         message: "",
         lines: [
@@ -475,6 +509,7 @@ export async function removeExternalWorktreeMutation(
       return;
     }
     const confirmed = await requestConfirm({
+      key: lossKey("remove-worktree", asked),
       title: REMOVE_WORKTREE_QUESTION.title,
       message: "",
       lines: asked.lines ?? [],
