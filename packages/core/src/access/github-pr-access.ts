@@ -45,6 +45,10 @@ interface GhPr {
   closed?: boolean;
   /** GraphQL only (gh's `--json` has no equivalent). */
   viewerDidAuthor?: boolean;
+  /** GraphQL only. Null once the viewer submits, set again when someone re-requests them. */
+  viewerLatestReviewRequest?: { id?: string } | null;
+  /** GraphQL only. `PENDING` is a draft review and does not count as submitted. */
+  viewerLatestReview?: { state?: string } | null;
   /** Derived from GraphQL connections (see `fromGraphql`). */
   derived?: {
     checks?: string;
@@ -98,6 +102,8 @@ export const STATUS_LOOKUP_TIMEOUT_MS = 20_000;
 const PR_GRAPHQL_FIELDS = `number url state isDraft author { login } reviewDecision mergeStateStatus
 reviewRequests { totalCount }
 reviews(last: 100) { nodes { state commit { oid } author { login } authorAssociation submittedAt } }
+viewerLatestReview { state }
+viewerLatestReviewRequest { id }
 headRefOid mergeCommit { oid } baseRefName headRefName mergedAt closed viewerDidAuthor
 reviewThreads(first: 100) { nodes { isResolved } }
 commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
@@ -574,6 +580,7 @@ export class GithubPrAccess implements PullRequestAccess {
       ...(humanFeedbackOnHead === undefined ? {} : { humanFeedbackOnHead }),
       reviewRequested: reviewRequestCount > 0,
       reviewSubmitted: (pr.reviews?.length ?? 0) > 0,
+      ...(viewerRereviewRequested(pr) ? { rereviewRequested: true } : {}),
       ...(pr.headRefOid ? { headRefOid: pr.headRefOid } : {}),
       ...(pr.state === "MERGED" && pr.mergeCommit?.oid
         ? {
@@ -653,6 +660,22 @@ export class GithubPrAccess implements PullRequestAccess {
     }
     return { host: parts[0] ?? "", path: parts.slice(1).join("/") };
   }
+}
+
+const SUBMITTED_REVIEW_STATES = new Set([
+  "APPROVED",
+  "CHANGES_REQUESTED",
+  "COMMENTED",
+  "DISMISSED",
+]);
+
+/** Pending request for the viewer after a submitted review. A draft review does not count. */
+function viewerRereviewRequested(pr: GhPr): boolean {
+  const state = pr.viewerLatestReview?.state;
+  return (
+    Boolean(state && SUBMITTED_REVIEW_STATES.has(state)) &&
+    pr.viewerLatestReviewRequest != null
+  );
 }
 
 /**

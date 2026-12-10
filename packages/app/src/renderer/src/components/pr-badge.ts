@@ -48,6 +48,15 @@ export function prBadgeVariant(pr: NonNullable<Task["pr"]>): PrBadgeVariant {
   return STATE_VARIANT[pr.state];
 }
 
+/** Reviewer card on a live PR: a review was submitted, then GitHub asked this viewer again. */
+export function showsRereviewBadge(pr: NonNullable<Task["pr"]>): boolean {
+  return (
+    pr.role === "reviewer" &&
+    pr.rereviewRequested === true &&
+    (pr.state === "open" || pr.state === "draft")
+  );
+}
+
 /** "PR #12 · open[ · reviewing][ · approved]": a reviewer task (someone else's PR) says so. */
 export function prBadgeLabel(pr: NonNullable<Task["pr"]>): string {
   const role = pr.role === "reviewer" ? " \u00b7 reviewing" : "";

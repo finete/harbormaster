@@ -27,7 +27,7 @@ import {
 import { cardUsageLine } from "../lib/usage";
 import { useNow } from "../lib/use-now";
 import { cn } from "../lib/utils";
-import { prBadgeLabel, prBadgeVariant } from "./pr-badge";
+import { prBadgeLabel, prBadgeVariant, showsRereviewBadge } from "./pr-badge";
 import { RepoChip } from "./RepoChip";
 import { Badge } from "./ui/badge";
 import { Card } from "./ui/card";
@@ -448,6 +448,16 @@ function TaskCardFace({
               data-testid="badge-launch-interrupted"
             >
               interrupted
+            </Badge>
+          )}
+          {task.pr && showsRereviewBadge(task.pr) && (
+            <Badge
+              variant="needsYou"
+              className="shrink-0"
+              data-testid="badge-rereview"
+              title="Your review was requested again"
+            >
+              re-review requested
             </Badge>
           )}
           {task.pr && (

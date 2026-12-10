@@ -6409,6 +6409,7 @@ function toTaskPullRequest(
       : { humanFeedbackOnHead: status.humanFeedbackOnHead }),
     reviewRequested: status.reviewRequested,
     reviewSubmitted: status.reviewSubmitted,
+    ...(status.rereviewRequested ? { rereviewRequested: true } : {}),
     ...(status.headRefOid ? { headRefOid: status.headRefOid } : {}),
     ...(status.mergeCommit
       ? {
@@ -6442,6 +6443,7 @@ function prEquals(a: TaskPullRequest | undefined, b: TaskPullRequest): boolean {
     a.humanFeedbackOnHead === b.humanFeedbackOnHead &&
     a.reviewRequested === b.reviewRequested &&
     a.reviewSubmitted === b.reviewSubmitted &&
+    a.rereviewRequested === b.rereviewRequested &&
     a.headRefOid === b.headRefOid &&
     a.mergeCommit?.oid === b.mergeCommit?.oid &&
     a.mergeCommit?.targetBranch === b.mergeCommit?.targetBranch &&

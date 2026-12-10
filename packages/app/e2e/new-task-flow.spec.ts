@@ -258,6 +258,8 @@ test.beforeAll(async () => {
             headRefOid: reviewHead,
             baseRefName: "main",
             viewerDidAuthor: false,
+            viewerLatestReview: { state: "COMMENTED" },
+            viewerLatestReviewRequest: { id: "RR_7" },
           },
         },
       },
@@ -1006,6 +1008,13 @@ test("Review type: a pasted PR URL resolves into a PR card, Repository / Base / 
   expect(git(["rev-parse", "HEAD"], worktree).trim()).toBe(reviewHead);
   expect(git(["branch", "--show-current"], worktree).trim()).toBe("");
   expect(binding?.detached).toBe(true);
+
+  await window.getByTestId("board-button").click();
+  await expect(
+    window.getByTestId(`card-${taskId}`).getByTestId("badge-rereview"),
+  ).toHaveText("re-review requested");
+  await window.getByTestId("board-button").click();
+  await expect(window.getByTestId("board-view")).toBeHidden();
 });
 
 // Last in this file on purpose: it walks "Started Work" through the board.

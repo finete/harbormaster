@@ -7,6 +7,7 @@ import type { Task } from "../src/preload/api";
 import {
   prBadgeLabel,
   prBadgeVariant,
+  showsRereviewBadge,
 } from "../src/renderer/src/components/pr-badge";
 
 type Pr = NonNullable<Task["pr"]>;
@@ -55,6 +56,42 @@ describe("prBadgeVariant", () => {
     expect(
       prBadgeVariant(pr({ state: "open", reviewDecision: "REVIEW_REQUIRED" })),
     ).toBe("success");
+  });
+});
+
+describe("showsRereviewBadge", () => {
+  it("shows only on a reviewer task whose own review was requested again", () => {
+    expect(
+      showsRereviewBadge(
+        pr({ role: "reviewer", rereviewRequested: true, state: "open" }),
+      ),
+    ).toBe(true);
+    expect(showsRereviewBadge(pr({ role: "reviewer", state: "open" }))).toBe(
+      false,
+    );
+    expect(
+      showsRereviewBadge(
+        pr({ role: "author", rereviewRequested: true, state: "open" }),
+      ),
+    ).toBe(false);
+    expect(
+      showsRereviewBadge(pr({ rereviewRequested: true, state: "open" })),
+    ).toBe(false);
+  });
+
+  it("hides on a closed or merged PR, where GitHub keeps pending requests", () => {
+    for (const state of ["closed", "merged"] as const) {
+      expect(
+        showsRereviewBadge(
+          pr({ role: "reviewer", rereviewRequested: true, state }),
+        ),
+      ).toBe(false);
+    }
+    expect(
+      showsRereviewBadge(
+        pr({ role: "reviewer", rereviewRequested: true, state: "draft" }),
+      ),
+    ).toBe(true);
   });
 });
 
