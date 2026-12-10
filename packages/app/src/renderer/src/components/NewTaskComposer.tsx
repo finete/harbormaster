@@ -35,6 +35,7 @@ import {
   planSubmit,
   previewSlug,
   repoWhere,
+  reviewSuggestion,
   type SubmitAction,
   submitBlocker,
   submitTitle,
@@ -304,6 +305,13 @@ export function NewTaskComposer({
   const prLookup = usePullRequestLookup(draft.prUrl, prBound);
   const pullRequest = prLookup?.status === "resolved" ? prLookup.pr : null;
   const prRole = effectivePrRole(draft, pullRequest, types);
+  const repositoryIds = useMemo(
+    () => new Set(repositories.map((repo) => repo.id)),
+    [repositories],
+  );
+  const suggestion = showPrField
+    ? undefined
+    : reviewSuggestion(draft, repositoryIds, types);
   const blockerFor = useCallback(
     (action: SubmitAction) => submitBlocker(draft, action, prLookup, types),
     [draft, prLookup, types],
@@ -880,6 +888,26 @@ export function NewTaskComposer({
               if (taskId) closePicker();
             }}
           />
+          {suggestion && (
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="new-task-review-suggestion"
+              title={`Make this a Review task on pull request #${suggestion.number}: it checks out the PR head and the task links to the PR`}
+              onClick={() => {
+                onChange({
+                  type: suggestion.type,
+                  prUrl: suggestion.url,
+                  prRole: "",
+                });
+                promptRef.current?.focus();
+              }}
+              className="px-2"
+            >
+              <GitPullRequest />
+              Review #{suggestion.number} instead
+            </Button>
+          )}
           {typeFolder(draft.type, types) === "worktree" && !showPrField && (
             <Button
               variant="ghost"

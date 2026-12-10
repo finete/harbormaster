@@ -4,6 +4,7 @@
 // under plain vitest. App.tsx owns the single draft; NewTaskComposer edits it.
 // Design record: /docs/new-task-composer.md.
 
+import { parsePullRequestUrl } from "@harbormaster/core/dist/engines/pull-request-url.js";
 import { builtinTaskTypes } from "@harbormaster/core/dist/engines/task-types.js";
 import { cutAtWord } from "@harbormaster/core/dist/utilities/cut-at-word.js";
 import type {
@@ -359,6 +360,41 @@ export function usesPullRequest(
     folder === "pr-checkout" ||
     (folder === "worktree" && draft.prUrl.trim() !== "")
   );
+}
+
+/** What a worktree-type draft whose prompt names a pull request can switch to. */
+export interface ReviewSuggestion {
+  type: DraftType;
+  url: string;
+  number: number;
+}
+
+/**
+ * A worktree-type draft with no PR attached whose prompt names a pull request
+ * in one of `repositoryIds` (local checkouts): the Review draft it could be
+ * instead. Without it the task runs on a new branch, never linked to the PR.
+ */
+export function reviewSuggestion(
+  draft: Pick<NewTaskDraft, "type" | "prompt" | "prUrl">,
+  repositoryIds: ReadonlySet<string>,
+  types?: TypeInfo,
+): ReviewSuggestion | undefined {
+  if (typeFolder(draft.type, types) !== "worktree" || draft.prUrl.trim()) {
+    return undefined;
+  }
+  const review = (types ?? builtinTaskTypes()).find(
+    (entry) => entry.folder === "pr-checkout",
+  );
+  if (!review) return undefined;
+  for (const [url] of draft.prompt.matchAll(
+    /[^\s<>()[\]{}"'`]+\/pull\/\d+(?!\w)/g,
+  )) {
+    const ref = parsePullRequestUrl(url);
+    if (ref && repositoryIds.has(ref.repositoryId)) {
+      return { type: review.id, url, number: ref.number };
+    }
+  }
+  return undefined;
 }
 
 /**
