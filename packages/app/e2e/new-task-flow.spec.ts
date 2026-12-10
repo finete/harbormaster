@@ -921,10 +921,21 @@ test("Open folder runs a task in place, and the picked model, thinking level and
   await expect(panel).toContainText(/PI-ARG:Compare \S*task-attachments/);
 });
 
-test("Review type: a pasted PR URL resolves into a PR card, Repository / Base / branch follow the PR, and Start creates a reviewer task on the PR head", async () => {
+test("Review type: a PR URL in a Development prompt offers Review on it; a pasted PR URL resolves into a PR card, Repository / Base / branch follow the PR, and Start creates a reviewer task on the PR head", async () => {
   await window.keyboard.press("ControlOrMeta+N");
-  await expect(window.getByTestId("new-task-composer")).toBeVisible();
-  await window.getByTestId("new-task-type-review").click();
+  const composer = window.getByTestId("new-task-composer");
+  await expect(composer).toHaveAttribute("data-type", "development");
+  await window
+    .getByTestId("new-task-prompt-input")
+    .fill(`review ${REVIEW_PR_URL}`);
+  await window.getByTestId("new-task-review-suggestion").click();
+  await expect(composer).toHaveAttribute("data-type", "review");
+  await expect(window.getByTestId("new-task-pr-card")).toContainText(
+    "#7 \u00B7 Tighten the parser",
+  );
+  await expect(window.getByTestId("new-task-review-suggestion")).toHaveCount(0);
+
+  await window.getByTestId("new-task-pr-remove").click();
   const url = window.getByTestId("new-task-pr-url-input");
   await expect(url).toBeFocused();
   await expect(window.getByTestId("new-task-prompt-input")).toHaveAttribute(

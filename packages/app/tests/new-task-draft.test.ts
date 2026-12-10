@@ -20,6 +20,7 @@ import {
   readPrefs,
   rememberDraft,
   repoWhere,
+  reviewSuggestion,
   serializeDraft,
   storeDraft,
   storePrefs,
@@ -601,6 +602,57 @@ describe("PR URL + role (Review type, Attach a PR)", () => {
     const chat = { ...draft, type: "chat", where: WHERE_NONE };
     expect(usesPullRequest(chat)).toBe(false);
     expect(submitBlocker(chat, "start", null)).toBeNull();
+  });
+
+  it("a Development draft whose prompt names a PR in a local repository suggests Review on it", () => {
+    const repos = new Set(["github.com/arnac-io/arnac"]);
+    const dev = { type: "development", prUrl: "" };
+    expect(
+      reviewSuggestion(
+        {
+          ...dev,
+          prompt:
+            "review Dans pr (https://github.com/arnac-io/arnac/pull/28046).",
+        },
+        repos,
+      ),
+    ).toEqual({
+      type: "review",
+      url: "https://github.com/arnac-io/arnac/pull/28046",
+      number: 28046,
+    });
+    expect(
+      reviewSuggestion(
+        {
+          ...dev,
+          prompt:
+            "see https://github.com/other/repo/pull/1 then github.com/Arnac-io/arnac/pull/9/files",
+        },
+        repos,
+      ),
+    ).toMatchObject({ number: 9 });
+    const prompt = "review https://github.com/arnac-io/arnac/pull/28046";
+    expect(reviewSuggestion({ ...dev, prompt }, new Set())).toBeUndefined();
+    expect(
+      reviewSuggestion(
+        { ...dev, prompt: "fix https://github.com/arnac-io/arnac/issues/3" },
+        repos,
+      ),
+    ).toBeUndefined();
+    expect(
+      reviewSuggestion({ ...dev, prompt, prUrl: "https://x/pull/1" }, repos),
+    ).toBeUndefined();
+    expect(
+      reviewSuggestion({ ...dev, prompt, type: "review" }, repos),
+    ).toBeUndefined();
+    expect(reviewSuggestion({ ...dev, prompt, type: "chat" }, repos)).toBe(
+      undefined,
+    );
+    expect(
+      reviewSuggestion({ ...dev, prompt }, repos, [
+        { id: "development", folder: "worktree" },
+      ]),
+    ).toBeUndefined();
   });
 
   it("the role defaults from the PR (viewerIsAuthor → author, else reviewer) unless overridden", () => {

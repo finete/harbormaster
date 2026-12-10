@@ -46,7 +46,10 @@ on Task (Review and Chat are per-draft choices, never sticky):
 
 - **Task**: a repository gets its own branch + worktree, tracked on the board.
   The PR field is hidden; `Attach a PR…` reveals it for the "continue my
-  own PR" case (always role `author`).
+  own PR" case (always role `author`). A prompt that names a PR in a local
+  repository adds `Review #<n> instead`: one click switches the draft to
+  Review with that URL (the prompt stays as review focus). Otherwise the
+  task runs on a new branch and never links to the PR.
 - **Review**: the task works on an existing pull request (see "Review mode").
 - **Chat**: never a worktree. With a repository the agent runs in place in the
   repository's primary checkout, so questions have the code as context (edits
