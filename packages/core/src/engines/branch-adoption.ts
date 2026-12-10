@@ -35,14 +35,22 @@ export interface PushedBranchInput {
   targetBranch: string | undefined;
   defaultBranch: string | undefined;
   baseRef: string | undefined;
+  /**
+   * Origin branches other tasks on the board work on. A HEAD at one of them
+   * is that task's work, not this one's: a stacked child that starts with
+   * `git reset --hard origin/<parent branch>` sits exactly at its parent's
+   * PR head until it pushes its own branch.
+   */
+  claimedBranches?: ReadonlySet<string>;
 }
 
 /**
  * The origin branch an agent pushed the task's HEAD to under another name
  * (`git push origin HEAD:other`), or `undefined`. A HEAD that is still a
  * base's tip (target, default, the ref it branched off) is no work of its
- * own, the task's own branch at HEAD wins, and an ambiguous HEAD (several
- * other branches) picks none.
+ * own, nor is a HEAD at a branch another task works on, the task's own
+ * branch at HEAD wins, and an ambiguous HEAD (several other branches) picks
+ * none.
  */
 export function pushedBranchToFollow(
   input: PushedBranchInput,
@@ -54,6 +62,9 @@ export function pushedBranchToFollow(
   );
   const branches = input.remoteBranchesAtHead;
   if (branches.some((branch) => bases.has(branch))) return undefined;
+  if (branches.some((branch) => input.claimedBranches?.has(branch))) {
+    return undefined;
+  }
   if (input.taskBranch && branches.includes(input.taskBranch)) {
     return undefined;
   }

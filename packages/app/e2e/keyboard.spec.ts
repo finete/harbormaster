@@ -165,6 +165,42 @@ test("selection starts on the first card and arrow keys move it", async () => {
   );
 });
 
+test('"/" filters the board: only matching cards stay, the selection follows, Esc clears then leaves', async () => {
+  await window.keyboard.press("/");
+  const filter = window.getByTestId("board-filter");
+  await expect(filter).toBeFocused();
+  // Typed letters are shortcut keys too: they land in the field only.
+  await filter.pressSequentially("gamma");
+  await expect(cardLocator("Keyboard Alpha")).toHaveCount(0);
+  await expect(cardLocator("Keyboard Beta")).toHaveCount(0);
+  await expect(cardLocator("Keyboard Gamma")).toHaveAttribute(
+    "data-selected",
+    "true",
+  );
+  await filter.fill("no such task");
+  await expect(window.getByTestId("board-filter-empty")).toBeVisible();
+
+  await window.keyboard.press("Escape");
+  await expect(filter).toHaveValue("");
+  await expect(filter).toBeFocused();
+  await expect(cardLocator("Keyboard Alpha")).toBeVisible();
+  await window.keyboard.press("Escape");
+  await expect(filter).not.toBeFocused();
+  await expect(window.getByTestId("board-view")).toBeVisible();
+
+  // No card matched a moment ago, so the selection restarts at the first
+  // card; step back to where the previous test left it (Beta).
+  await expect(cardLocator("Keyboard Alpha")).toHaveAttribute(
+    "data-selected",
+    "true",
+  );
+  await window.keyboard.press("ArrowDown");
+  await expect(cardLocator("Keyboard Beta")).toHaveAttribute(
+    "data-selected",
+    "true",
+  );
+});
+
 test("Enter opens the selected task's workspace", async () => {
   const taskId = await cardLocator("Keyboard Beta").getAttribute("data-testid");
   if (!taskId) throw new Error("card missing data-testid");

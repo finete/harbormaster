@@ -33,6 +33,7 @@ import {
   buildSelectionGrid,
   moveSelection,
   resolveSelection,
+  visibleGroupsForColumn,
 } from "../lib/board-selection";
 import {
   type BoardViewChoice,
@@ -73,7 +74,9 @@ import { useDragGuards } from "../lib/use-drag-guards";
 import { BoardColumn } from "./BoardColumn";
 import { BoardKeyLegend } from "./BoardKeyLegend";
 import { BoardViewSwitch } from "./BoardViewSwitch";
+import { FilterInput } from "./FilterInput";
 import { type MoveChoice, MoveToDialog } from "./MoveToDialog";
+import { filterBoardColumns } from "./sidebar-model";
 import { TaskCard } from "./TaskCard";
 
 /**
@@ -179,7 +182,17 @@ export function Board({
     [storedView, types],
   );
   const viewChoices = useMemo(() => boardViewChoices(types), [types]);
-  const columns = useBoardView(view);
+  const viewColumns = useBoardView(view);
+  // The header's filter (`/`): every consumer below (render, keyboard
+  // grid, usage pins, drops) reads the filtered columns, so they agree on
+  // what is on screen.
+  const [query, setQuery] = useState("");
+  const filterRef = useRef<HTMLInputElement>(null);
+  const columns = useMemo(
+    () => filterBoardColumns(viewColumns, query),
+    [viewColumns, query],
+  );
+  const filtering = query.trim().length > 0;
   const presence = usePresenceMap();
   const manualRefresh = useManualRefresh();
   const unreadTaskIds = useUnreadTaskIds(focusedTaskId);
@@ -520,6 +533,11 @@ export function Board({
           event.preventDefault();
           setShowArchived((prev) => !prev);
           return;
+        case "/":
+          event.preventDefault();
+          filterRef.current?.focus();
+          filterRef.current?.select();
+          return;
         case "x":
           if (selectedTask && canDone(selectedTask)) {
             event.preventDefault();
@@ -602,7 +620,26 @@ export function Board({
           selectedKey={boardViewKey(view)}
           onSelect={selectView}
         />
+        <FilterInput
+          value={query}
+          onChange={setQuery}
+          inputRef={filterRef}
+          testId="board-filter"
+          className="ml-auto w-56"
+          blurOnEnter
+        />
       </div>
+      {filtering &&
+        columns.every(
+          (column) => visibleGroupsForColumn(column, showArchived).length === 0,
+        ) && (
+          <p
+            data-testid="board-filter-empty"
+            className="px-3 pt-2 text-[13px] text-muted-foreground"
+          >
+            No tasks match "{query.trim()}".
+          </p>
+        )}
       <DndContext
         sensors={sensors}
         collisionDetection={columnCollisionDetection}

@@ -14,6 +14,7 @@ import {
   Flag,
   FolderX,
   Inbox as InboxIcon,
+  Loader2,
   Mail,
   MoreHorizontal,
   SquareCheck,
@@ -162,6 +163,21 @@ export function InboxView({
   const [snoozeFor, setSnoozeFor] = useState<string | null>(null);
   const [editSignal, setEditSignal] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, ApprovalDraft>>({});
+  // The item button running in core, per item id (a createTask can take
+  // seconds): the item's buttons are disabled and repeat presses or keys
+  // are ignored.
+  const [resolving, setResolving] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  const resolvingRef = useRef(new Map<string, string>());
+  const setItemResolving = useCallback(
+    (id: string, actionId: string | undefined) => {
+      if (actionId) resolvingRef.current.set(id, actionId);
+      else resolvingRef.current.delete(id);
+      setResolving(new Map(resolvingRef.current));
+    },
+    [],
+  );
   const listRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   // Take focus from whatever had it (a now-hidden terminal), so the keys work.
@@ -272,9 +288,11 @@ export function InboxView({
         default:
           break;
       }
-      if (actionId.startsWith("button:") && entry.item) {
+      if (isItemButton(actionId) && entry.item) {
+        if (resolvingRef.current.has(entry.id)) return;
         const buttonId = actionId.slice("button:".length);
         const button = entry.item.buttons.find((b) => b.id === buttonId);
+        setItemResolving(entry.id, actionId);
         try {
           const result = await window.harbormaster.core.resolveInboxItem(
             entry.id,
@@ -295,10 +313,19 @@ export function InboxView({
           }
         } catch (error) {
           pushToast(error instanceof Error ? error.message : String(error));
+        } finally {
+          setItemResolving(entry.id, undefined);
         }
       }
     },
-    [model, onOpenTask, onShowBoard, onOpenAutomations, draftFor],
+    [
+      model,
+      onOpenTask,
+      onShowBoard,
+      onOpenAutomations,
+      draftFor,
+      setItemResolving,
+    ],
   );
 
   const actionByKey = useCallback(
@@ -463,6 +490,7 @@ export function InboxView({
                 group={group}
                 task={group.taskId ? tasks.get(group.taskId) : undefined}
                 selectedId={selectedId}
+                resolving={resolving}
                 now={now}
                 snoozeFor={snoozeFor}
                 onSnoozeFor={setSnoozeFor}
@@ -492,6 +520,7 @@ export function InboxView({
                   }))
                 }
                 editSignal={editSignal}
+                resolving={resolving.get(selected.id)}
                 onAction={(id) => void runAction(selected, id)}
                 now={now}
               />
@@ -531,6 +560,11 @@ function EmptyState({
   );
 }
 
+/** An item's own button (resolved through core), as opposed to Open, Dismiss, …. */
+function isItemButton(actionId: string): boolean {
+  return actionId.startsWith("button:");
+}
+
 function contextLine(row: { task: Task } | undefined): string {
   if (!row) return "";
   const repo = row.task.repositoryId?.split("/").slice(-1)[0];
@@ -541,6 +575,7 @@ function GroupBlock({
   group,
   task,
   selectedId,
+  resolving,
   now,
   snoozeFor,
   onSnoozeFor,
@@ -551,6 +586,7 @@ function GroupBlock({
   group: InboxGroup;
   task: { task: Task; phase: TaskPhase } | undefined;
   selectedId: string | null;
+  resolving: ReadonlyMap<string, string>;
   now: number;
   snoozeFor: string | null;
   onSnoozeFor: (id: string | null) => void;
@@ -572,6 +608,7 @@ function GroupBlock({
           entry={entry}
           context={contextLine(task)}
           selected={entry.id === selectedId}
+          resolving={resolving.get(entry.id)}
           now={now}
           snoozeOpen={snoozeFor === entry.id}
           onSnoozeOpenChange={(open) => onSnoozeFor(open ? entry.id : null)}
@@ -588,6 +625,7 @@ function InboxRow({
   entry,
   context,
   selected,
+  resolving,
   now,
   snoozeOpen,
   onSnoozeOpenChange,
@@ -598,6 +636,8 @@ function InboxRow({
   entry: InboxEntry;
   context: string;
   selected: boolean;
+  /** The item button running right now: its buttons are disabled. */
+  resolving: string | undefined;
   now: number;
   snoozeOpen: boolean;
   onSnoozeOpenChange: (open: boolean) => void;
@@ -673,11 +713,16 @@ function InboxRow({
             className="h-6 gap-1 px-2 text-xs"
             data-testid="inbox-primary"
             title={actionTitle(primary)}
+            disabled={!!resolving && isItemButton(primary.id)}
+            aria-busy={resolving === primary.id || undefined}
             onClick={(event) => {
               event.stopPropagation();
               onAction(primary.id);
             }}
           >
+            {resolving === primary.id && (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            )}
             {primary.label}
             {primary.key && <Kbd>{primary.key}</Kbd>}
           </Button>
@@ -705,6 +750,7 @@ function InboxRow({
               <DropdownMenuItem
                 key={action.id}
                 data-testid={`inbox-menu-${action.id}`}
+                disabled={!!resolving && isItemButton(action.id)}
                 onSelect={() => onAction(action.id)}
               >
                 {action.label}
@@ -1012,6 +1058,7 @@ function DetailPane({
   draft,
   onDraftChange,
   editSignal,
+  resolving,
   onAction,
   now,
 }: {
@@ -1020,6 +1067,8 @@ function DetailPane({
   draft: ApprovalDraft | undefined;
   onDraftChange: (draft: ApprovalDraft) => void;
   editSignal: number;
+  /** The item button running right now: its buttons are disabled. */
+  resolving: string | undefined;
   onAction: (actionId: string) => void;
   now: number;
 }): JSX.Element {
@@ -1089,8 +1138,13 @@ function DetailPane({
                 variant={index === 0 ? "default" : "secondary"}
                 data-testid={`inbox-action-${action.id}`}
                 title={actionTitle(action)}
+                disabled={!!resolving && isItemButton(action.id)}
+                aria-busy={resolving === action.id || undefined}
                 onClick={() => onAction(action.id)}
               >
+                {resolving === action.id && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                )}
                 {action.label}
                 {action.key && <Kbd>{action.key}</Kbd>}
               </Button>

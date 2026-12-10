@@ -4,6 +4,7 @@ import {
   activityTimestamp,
   archivedTasks,
   clampSidebarWidth,
+  filterBoardColumns,
   groupRows,
   importedNotStartedIds,
   matchesQuery,
@@ -178,6 +179,38 @@ describe("archivedTasks", () => {
       "older",
     ]);
     expect(archivedTasks(columns, "login").map((t) => t.id)).toEqual(["older"]);
+  });
+});
+
+describe("filterBoardColumns", () => {
+  const columns: BoardColumn[] = [
+    {
+      state: "working",
+      title: "Working",
+      groups: [
+        {
+          id: "a",
+          tasks: [
+            task({ id: "login", title: "Fix login" }),
+            task({ id: "docs", title: "Ship docs" }),
+          ],
+        },
+        { id: "b", tasks: [task({ id: "other", title: "Other" })] },
+      ],
+    },
+    { state: "done", title: "Done", groups: [] },
+  ];
+
+  it("returns the columns as they are without a query", () => {
+    expect(filterBoardColumns(columns, "  ")).toBe(columns);
+  });
+
+  it("keeps every column, only matching tasks, and drops emptied groups", () => {
+    const filtered = filterBoardColumns(columns, "LOGIN");
+    expect(filtered.map((column) => column.title)).toEqual(["Working", "Done"]);
+    expect(filtered[0]?.groups).toEqual([
+      { id: "a", tasks: [expect.objectContaining({ id: "login" })] },
+    ]);
   });
 });
 

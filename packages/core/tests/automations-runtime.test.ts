@@ -196,6 +196,69 @@ describe("automations runtime through createCore", () => {
     ).toHaveLength(1);
   });
 
+  it("a createTask button pressed again while it runs creates one task", async () => {
+    const { core } = await setup({
+      "automations/general.yaml": `automations:
+  - id: offer
+    label: offer
+    on: harbormaster.task.appeared
+    do:
+      - action: inbox
+        with:
+          title: "Offer"
+          buttons:
+            - { label: Make, action: createTask, with: { title: "Made" } }
+`,
+    });
+    await core.commands.createTask({ title: "Seed", initialPrompt: "" });
+    await core.commands.refresh();
+    const [item] = await core.commands.listInbox();
+    if (!item) throw new Error("no inbox item");
+
+    const [first, second] = await Promise.all([
+      core.commands.resolveInboxItem(item.id, { buttonId: "b0" }),
+      core.commands.resolveInboxItem(item.id, { buttonId: "b0" }),
+    ]);
+
+    const made = (await core.commands.listBoard()).flatMap((column) =>
+      column.groups.flatMap((group) =>
+        group.tasks.filter((task) => task.title === "Made"),
+      ),
+    );
+    expect(made).toHaveLength(1);
+    expect(first.taskId).toBe(made[0]?.id);
+    expect(second.taskId).toBe(made[0]?.id);
+    // Another resolve while one runs waits for it and answers for itself:
+    // the item is already resolved, so it makes nothing and snoozes nothing.
+    await core.commands.createTask({ title: "Seed 2", initialPrompt: "" });
+    await core.commands.refresh();
+    const again = (await core.commands.listInbox()).find(
+      (candidate) => candidate.id !== item.id,
+    );
+    if (!again) throw new Error("no second inbox item");
+    const [created, dismissed, snoozed] = await Promise.all([
+      core.commands.resolveInboxItem(again.id, { buttonId: "b0" }),
+      core.commands.resolveInboxItem(again.id),
+      core.commands.resolveInboxItem(again.id, {
+        snoozeUntil: "2026-03-02T10:00:00.000Z",
+      }),
+    ]);
+    expect(created.taskId).toBeDefined();
+    expect(dismissed.taskId).toBeUndefined();
+    expect(dismissed.item.resolvedBy).toBe("b0");
+    expect(snoozed.taskId).toBeUndefined();
+    expect(snoozed.item.snoozedUntil).toBeUndefined();
+    // Once it finished, a later press finds it resolved and makes nothing.
+    await core.commands.resolveInboxItem(item.id, { buttonId: "b0" });
+    expect(
+      (await core.commands.listBoard()).flatMap((column) =>
+        column.groups.flatMap((group) =>
+          group.tasks.filter((task) => task.title === "Made"),
+        ),
+      ),
+    ).toHaveLength(2);
+  });
+
   it("files `priority: false` items under Other, records the source, snoozes to a time, and applies the priority filter", async () => {
     const { core } = await setup(
       {

@@ -277,14 +277,21 @@ export class LocalGitWorktreeAccess implements GitWorktreeAccess {
       // A reviewer reads the PR as GitHub has it now, without taking the
       // branch: git checks a branch out in one worktree only (the author's
       // task may hold it), and a local copy may lag behind the PR.
-      let path = this.taskWorktreePath(repo, `review-${branch}`);
-      for (let n = 2; await pathExists(path); n++) {
-        path = this.taskWorktreePath(repo, `review-${branch}-${n}`);
+      const path = await this.reserveReviewPath(repo, branch);
+      try {
+        await run(
+          "git",
+          ["worktree", "add", "--detach", path, head],
+          repo.root,
+          { timeoutMs: LONG_RUN_TIMEOUT_MS },
+        );
+      } catch (error) {
+        // The folder is this call's own reservation: drop it and git's
+        // bookkeeping for it, so a retry does not skip to the next suffix.
+        await rm(path, { recursive: true, force: true }).catch(() => {});
+        await run("git", ["worktree", "prune"], repo.root).catch(() => {});
+        throw error;
       }
-      await mkdir(dirname(path), { recursive: true });
-      await run("git", ["worktree", "add", "--detach", path, head], repo.root, {
-        timeoutMs: LONG_RUN_TIMEOUT_MS,
-      });
       return {
         worktree: await this.inspect(path),
         createdBranch: false,
@@ -315,6 +322,31 @@ export class LocalGitWorktreeAccess implements GitWorktreeAccess {
       timeoutMs: LONG_RUN_TIMEOUT_MS,
     });
     return { worktree: await this.inspect(path), createdBranch: false };
+  }
+
+  /**
+   * Claim the first free `review-<branch>[-n]` folder by creating it (a
+   * non-recursive mkdir fails with EEXIST when it is taken), so two reviews
+   * of one PR started at once never share a folder: probing with an exists
+   * check let both pick the same one and both `git worktree add` into it.
+   * Git accepts an empty existing folder as the worktree path.
+   */
+  private async reserveReviewPath(
+    repo: RepositoryInfo,
+    branch: string,
+  ): Promise<string> {
+    const first = this.taskWorktreePath(repo, `review-${branch}`);
+    await mkdir(dirname(first), { recursive: true });
+    for (let n = 1; ; n++) {
+      const path =
+        n === 1 ? first : this.taskWorktreePath(repo, `review-${branch}-${n}`);
+      try {
+        await mkdir(path);
+        return path;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
   }
 
   async removeWorktree(
