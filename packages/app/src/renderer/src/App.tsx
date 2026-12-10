@@ -238,6 +238,8 @@ export function App({
     readDraft(window.localStorage),
   );
   const [draftFocused, setDraftFocused] = useState(false);
+  const draftFocusedRef = useRef(draftFocused);
+  draftFocusedRef.current = draftFocused;
   const [draftFocusSignal, setDraftFocusSignal] = useState(0);
   useEffect(() => {
     storeDraft(window.localStorage, draft);
@@ -577,12 +579,14 @@ export function App({
 
   // A submitted draft. "Start" turns the draft row into the real task in the
   // same place (top of the rail) and focuses it - it is our own fresh task, so
-  // no takeover check. Park/background return focus to the origin task:
+  // no takeover check. Park/background return focus to the origin task.
+  // Neither moves focus if the user went to another task while it ran:
   // launching never steals focus (/docs/design-decisions.md "Launching tasks
   // from an agent"). The draft's choices become the next draft's defaults.
   const onDraftSubmitted = useCallback(
     (outcome: NewTaskOutcome) => {
       const originId = draft?.originTaskId ?? null;
+      const stillOnDraft = draftFocusedRef.current;
       if (draft) {
         const prefs = rememberDraft(newTaskPrefs, draft);
         setNewTaskPrefs(prefs);
@@ -596,10 +600,12 @@ export function App({
           prev.has(id) ? prev : new Set(prev).add(id),
         );
         prependOpened(id);
-        setFocusedTaskId(id);
+        if (stillOnDraft) setFocusedTaskId(id);
         return;
       }
-      if (originId && openedTaskIds.has(originId)) setFocusedTaskId(originId);
+      if (stillOnDraft && originId && openedTaskIds.has(originId)) {
+        setFocusedTaskId(originId);
+      }
       pushToast(
         outcome.action === "background"
           ? `Launched ${outcome.task.title} \u2014 queued`
