@@ -116,10 +116,41 @@ function runStep(step) {
   });
 }
 
+/**
+ * Turns the display on now and keeps the Mac awake, display included, until
+ * this process exits. The gate runs unattended for minutes, and a power
+ * change mid-run breaks e2e specs that are fine on their own:
+ * - on battery a Mac idle-sleeps a minute after its display turns off: one
+ *   release gate slept 10 minutes mid-e2e, and the spec under way timed out
+ *   (its app froze while asleep and only quit on the next dark wake);
+ * - a display powering on (or attaching) re-lays out every window, even
+ *   the invisible test ones, and the `resize` that brings cancels a live
+ *   dnd-kit drag (the board drag specs then wait for a drop that never
+ *   comes).
+ * `-u` wakes a display that is off before any spec starts (it lapses after
+ * 5 s), `-d -i` keep display and system awake, `-w` ends both with the
+ * gate however the gate ends. A dock plugged in mid-run still re-lays out.
+ */
+function holdWakeAssertion() {
+  if (process.platform !== "darwin") return;
+  const caffeinate = spawn(
+    "caffeinate",
+    ["-d", "-i", "-u", "-w", String(process.pid)],
+    { stdio: "ignore" },
+  );
+  caffeinate.on("error", (error) => {
+    console.warn(
+      `gate: caffeinate failed (${error.message}); the Mac may sleep mid-run`,
+    );
+  });
+  caffeinate.unref();
+}
+
 function seconds(ms) {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+holdWakeAssertion();
 const results = [];
 let failed = false;
 const started = Date.now();

@@ -57,10 +57,26 @@ export async function dragTo(
     await window.waitForTimeout(20);
   }
   await window.waitForTimeout(50);
+  await expectDragLive(window);
   const probe = await probeDrag(window, sourceTestId);
   await window.mouse.up();
   await window.waitForTimeout(250);
   return probe;
+}
+
+/**
+ * Mid-gesture: the drag is still live (its overlay is up). dnd-kit's
+ * PointerSensor cancels a drag on any window `resize` or `visibilitychange`,
+ * and macOS fires one at the (offscreen) test window when the display
+ * layout changes (a display attached or waking): the drag then silently
+ * ends, and whatever the spec waits for next (a drop preview, a moved card)
+ * never comes. Say so here, at the gesture, rather than in that wait.
+ */
+export async function expectDragLive(window: Page): Promise<void> {
+  await expect(
+    window.getByTestId("drag-overlay-card"),
+    "the drag was cancelled mid-gesture (a window resize or visibilitychange, e.g. a display attached or waking, cancels a dnd-kit drag)",
+  ).toHaveCount(1, { timeout: 2_000 });
 }
 
 /** Snapshot of the mid-drag DOM (see `DragProbe`). */
