@@ -386,10 +386,9 @@ export function reviewSuggestion(
     (entry) => entry.folder === "pr-checkout",
   );
   if (!review) return undefined;
-  for (const [candidate] of draft.prompt.matchAll(/\S+\/pull\/\d+\S*/g)) {
-    const url = candidate
-      .replace(/^[<([{"'`]+/, "")
-      .replace(/[>)\]}"'`.,;:!?]+$/, "");
+  for (const [url] of draft.prompt.matchAll(
+    /[^\s<>()[\]{}"'`]+\/pull\/\d+(?!\w)/g,
+  )) {
     const ref = parsePullRequestUrl(url);
     if (ref && repositoryIds.has(ref.repositoryId)) {
       return { type: review.id, url, number: ref.number };

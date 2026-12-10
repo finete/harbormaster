@@ -630,7 +630,16 @@ describe("PR URL + role (Review type, Attach a PR)", () => {
         },
         repos,
       ),
-    ).toMatchObject({ number: 9 });
+    ).toMatchObject({ number: 9, url: "github.com/Arnac-io/arnac/pull/9" });
+    expect(
+      reviewSuggestion(
+        {
+          ...dev,
+          prompt: "look at [this](https://github.com/arnac-io/arnac/pull/5)",
+        },
+        repos,
+      ),
+    ).toMatchObject({ url: "https://github.com/arnac-io/arnac/pull/5" });
     const prompt = "review https://github.com/arnac-io/arnac/pull/28046";
     expect(reviewSuggestion({ ...dev, prompt }, new Set())).toBeUndefined();
     expect(
