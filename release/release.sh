@@ -173,6 +173,13 @@ if [[ $DRY_RUN -eq 0 ]]; then
 fi
 echo "release: $TAG  (tap: $TAP_DIR${DRY_RUN:+, dry-run=$DRY_RUN})"
 
+# The gate holds its own wake assertion (scripts/gate.mjs holdWakeAssertion
+# says why); this one also covers the real smoke and the dist build after
+# it: an unattended release must not idle-sleep or power its display on/off.
+if [[ "$(uname)" == Darwin ]]; then
+  caffeinate -d -i -u -w $$ &
+fi
+
 # --- 0. gate + real smoke (refuse on failure) --------------------------------
 # The real smoke drives the user's own logged-in agents; its login preflight
 # fails with "missing login: ..." and that message stops the release.
