@@ -14,7 +14,6 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { Search, X } from "lucide-react";
 import type { JSX, RefObject } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -74,6 +73,7 @@ import { useDragGuards } from "../lib/use-drag-guards";
 import { BoardColumn } from "./BoardColumn";
 import { BoardKeyLegend } from "./BoardKeyLegend";
 import { BoardViewSwitch } from "./BoardViewSwitch";
+import { FilterInput } from "./FilterInput";
 import { type MoveChoice, MoveToDialog } from "./MoveToDialog";
 import { filterBoardColumns } from "./sidebar-model";
 import { TaskCard } from "./TaskCard";
@@ -613,51 +613,14 @@ export function Board({
           selectedKey={boardViewKey(view)}
           onSelect={selectView}
         />
-        <div className="relative ml-auto w-56">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-            aria-hidden
-          />
-          <input
-            ref={filterRef}
-            type="text"
-            data-testid="board-filter"
-            aria-label="Filter tasks"
-            placeholder="Filter tasks…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              // Esc clears the filter, then a second Esc leaves the field
-              // (back to the board's keys). Enter returns to the board keys.
-              if (event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                if (query) setQuery("");
-                else event.currentTarget.blur();
-              } else if (event.key === "Enter") {
-                event.preventDefault();
-                event.currentTarget.blur();
-              }
-            }}
-            spellCheck={false}
-            className="h-8 w-full rounded-lg border border-input bg-background pl-8 pr-7 text-[13px] text-foreground transition-colors duration-[120ms] ease-out placeholder:text-muted-foreground/70 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          />
-          {query && (
-            <button
-              type="button"
-              data-testid="board-filter-clear"
-              aria-label="Clear filter"
-              title="Clear (Esc)"
-              onClick={() => {
-                setQuery("");
-                filterRef.current?.focus();
-              }}
-              className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <X className="h-3 w-3" aria-hidden />
-            </button>
-          )}
-        </div>
+        <FilterInput
+          value={query}
+          onChange={setQuery}
+          inputRef={filterRef}
+          testId="board-filter"
+          className="ml-auto w-56"
+          blurOnEnter
+        />
       </div>
       {filtering &&
         columns.every(

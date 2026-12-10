@@ -533,14 +533,16 @@ export class CoreManager implements CoreCommands {
     { run: Promise<{ task: Task; warning?: string }>; objective: string }
   >();
   /**
-   * The running `resolveInboxItem` per item, joined by any resolve of it made
-   * while it runs: the item is marked resolved only after its button's action
-   * finishes (a `createTask` can take seconds), so a second press in that
-   * window would otherwise run the action again.
+   * The latest `resolveInboxItem` per item (and the options it was called
+   * with): the item is marked resolved only after its button's action
+   * finishes (a `createTask` can take seconds), so the same press again in
+   * that window joins it instead of running the action twice, and any other
+   * resolve of the item (another button, a snooze, a dismiss) runs after it
+   * and answers for itself.
    */
   private readonly inboxResolvesInFlight = new Map<
     string,
-    Promise<ResolveInboxItemResult>
+    { run: Promise<ResolveInboxItemResult>; options: string }
   >();
   /** Registered folders resolved to repositories (see `locationEntries`). */
   private locationCache:
@@ -3620,6 +3622,18 @@ export class CoreManager implements CoreCommands {
     try {
       // Already reported once for the whole batch by prefetchPullRequests.
       if (prefetched && "batchFailed" in prefetched) return false;
+      // Following a branch another author task works on (a stacked child
+      // linked to its parent's PR before that was refused): that PR is the
+      // other task's, so drop it and the branch now, before it can move this
+      // task too (a merge would carry it into Deploying). The task's own
+      // branch is looked up from the next tick on. Nothing is observed this
+      // tick, so no automation acts on the dropped link.
+      if (
+        snapshot.pushedBranch &&
+        claimedByOther(claimed, snapshot, snapshot.pushedBranch)
+      ) {
+        return await this.dropClaimedPushedBranch(snapshot);
+      }
       let status = prefetched
         ? prefetched.status
         : await this.deps.pullRequests.status(repositoryId, branch);
@@ -3692,6 +3706,28 @@ export class CoreManager implements CoreCommands {
       this.recordFailure(snapshot.title, error, warnings, connectivity);
     }
     return changed;
+  }
+
+  /** Forget `snapshot`'s pushed branch and the PR it brought; whether the task changed. */
+  private async dropClaimedPushedBranch(snapshot: Task): Promise<boolean> {
+    let applied = false;
+    await this.deps.tasks.patchTask(snapshot.id, (fresh) => {
+      if (
+        !sameObservation(fresh, snapshot) ||
+        fresh.pushedBranch !== snapshot.pushedBranch
+      ) {
+        return undefined;
+      }
+      applied = true;
+      const next: Task = {
+        ...fresh,
+        updatedAt: this.deps.clock.now().toISOString(),
+      };
+      delete next.pushedBranch;
+      delete next.pr;
+      return next;
+    });
+    return applied;
   }
 
   /**
@@ -5685,12 +5721,22 @@ export class CoreManager implements CoreCommands {
     itemId: string,
     options?: ResolveInboxItemOptions,
   ): Promise<ResolveInboxItemResult> {
+    const key = `${options?.buttonId ?? ""}\0${options?.snoozeUntil ?? ""}`;
     const running = this.inboxResolvesInFlight.get(itemId);
-    if (running) return running;
-    const run = this.runResolveInboxItem(itemId, options).finally(() => {
-      this.inboxResolvesInFlight.delete(itemId);
-    });
-    this.inboxResolvesInFlight.set(itemId, run);
+    if (running?.options === key) return running.run;
+    // After the running one, whatever it did: a press it already resolved
+    // finds the item resolved and returns it without acting.
+    const run: Promise<ResolveInboxItemResult> = (
+      running?.run ?? Promise.resolve()
+    )
+      .catch(() => undefined)
+      .then(() => this.runResolveInboxItem(itemId, options))
+      .finally(() => {
+        if (this.inboxResolvesInFlight.get(itemId)?.run === run) {
+          this.inboxResolvesInFlight.delete(itemId);
+        }
+      });
+    this.inboxResolvesInFlight.set(itemId, { run, options: key });
     return run;
   }
 
@@ -6429,39 +6475,55 @@ function ownBranchToRecheck(task: Task): string | undefined {
     : undefined;
 }
 
-/** Author task ids working on each branch (own or pushed), keyed by `<repository id>\0<branch>`. */
-type BranchOwners = ReadonlyMap<string, ReadonlySet<string>>;
+/** Author task ids working on each branch (own or pushed), by repository id, then branch. */
+type BranchOwners = ReadonlyMap<
+  string,
+  ReadonlyMap<string, ReadonlySet<string>>
+>;
 
 function branchOwners(tasks: readonly Task[]): BranchOwners {
-  const owners = new Map<string, Set<string>>();
+  const owners = new Map<string, Map<string, Set<string>>>();
   for (const task of tasks) {
     // A reviewer task sits on the PR's head branch but never authors it.
     if (!task.repositoryId || task.pr?.role === "reviewer") continue;
+    const branches =
+      owners.get(task.repositoryId) ?? new Map<string, Set<string>>();
+    owners.set(task.repositoryId, branches);
     for (const branch of [task.branch, task.pushedBranch]) {
       if (!branch) continue;
-      const key = `${task.repositoryId}\0${branch}`;
-      const ids = owners.get(key) ?? new Set<string>();
+      const ids = branches.get(branch) ?? new Set<string>();
       ids.add(task.id);
-      owners.set(key, ids);
+      branches.set(branch, ids);
     }
   }
   return owners;
 }
 
-/** Branches in `task`'s repository that some other task works on. */
+/** Branches in `task`'s repository that some other author task works on. */
 function claimedByOthers(
   owners: BranchOwners | undefined,
   task: Task,
 ): Set<string> {
-  const prefix = `${task.repositoryId}\0`;
-  const claimed = new Set<string>();
-  for (const [key, ids] of owners ?? []) {
-    if (!key.startsWith(prefix)) continue;
-    if ([...ids].some((id) => id !== task.id)) {
-      claimed.add(key.slice(prefix.length));
-    }
-  }
-  return claimed;
+  const branches = task.repositoryId
+    ? owners?.get(task.repositoryId)
+    : undefined;
+  return new Set(
+    [...(branches ?? [])]
+      .filter(([, ids]) => [...ids].some((id) => id !== task.id))
+      .map(([branch]) => branch),
+  );
+}
+
+/** Whether some author task other than `task` works on `branch` in its repository. */
+function claimedByOther(
+  owners: BranchOwners | undefined,
+  task: Task,
+  branch: string,
+): boolean {
+  const ids = task.repositoryId
+    ? owners?.get(task.repositoryId)?.get(branch)
+    : undefined;
+  return [...(ids ?? [])].some((id) => id !== task.id);
 }
 
 /**

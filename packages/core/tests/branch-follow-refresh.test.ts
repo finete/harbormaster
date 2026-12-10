@@ -301,4 +301,35 @@ describe("refresh() follows the worktree's current branch", () => {
     expect(found?.pr?.number).toBe(42);
     expect(found?.pushedBranch).toBe("sergey/feature");
   });
+
+  it("drops a followed branch and its PR once another author task works on that branch", async () => {
+    const prs = new BatchedPullRequests({ "feature-x": openPr(42) });
+    const { core, task: child, worktree, repo } = await fixture(prs);
+    await commit(worktree, "work");
+    await git(["push", "-q", "origin", "HEAD:feature-x"], worktree);
+    await core.commands.refresh();
+    expect((await core.commands.getTask(child.id))?.pushedBranch).toBe(
+      "feature-x",
+    );
+    // The branch turns out to be another task's (a stacked child linked to
+    // its parent's PR before that was refused looks just like this).
+    const owner = await core.commands.createTask({
+      title: "Feature X",
+      initialPrompt: "do it",
+      repositoryId: repo.id,
+      start: true,
+    });
+    const ownerTree = (await core.commands.getTaskWorkspace(owner.id))
+      ?.worktreePath as string;
+    await git(["checkout", "-q", "-b", "feature-x"], ownerTree);
+
+    await core.commands.refresh();
+
+    const found = await core.commands.getTask(child.id);
+    expect(found?.pr).toBeUndefined();
+    expect(found?.pushedBranch).toBeUndefined();
+    const ownerNow = await core.commands.getTask(owner.id);
+    expect(ownerNow?.branch).toBe("feature-x");
+    expect(ownerNow?.pr?.number).toBe(42);
+  });
 });

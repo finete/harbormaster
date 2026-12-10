@@ -32,7 +32,6 @@ import {
   Pencil,
   Pin,
   Plus,
-  Search,
   Workflow,
   X,
 } from "lucide-react";
@@ -110,6 +109,7 @@ import {
 } from "../lib/use-open-in";
 import { cn } from "../lib/utils";
 import { describeThrown, pushToast } from "../toast";
+import { FilterInput } from "./FilterInput";
 import {
   type ContextMenuItem,
   SidebarRowContextMenu,
@@ -1313,17 +1313,6 @@ export function Sidebar({
     event.preventDefault();
   };
 
-  const onSearchKeyDown = (
-    event: ReactKeyboardEvent<HTMLInputElement>,
-  ): void => {
-    if (event.key !== "Escape") return;
-    // The Escape that just cancelled a drag must not also clear the filter.
-    if (dragGuards.dragKeyGuardRef.current) return;
-    event.preventDefault();
-    if (query) setQuery("");
-    else searchRef.current?.blur();
-  };
-
   if (collapsed) {
     return (
       <div
@@ -1542,39 +1531,14 @@ export function Sidebar({
         </button>
       </div>
       <div className="px-3 pb-2">
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-            aria-hidden
-          />
-          <input
-            ref={searchRef}
-            type="text"
-            data-testid="sidebar-search"
-            aria-label="Filter tasks"
-            placeholder="Filter tasks…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={onSearchKeyDown}
-            spellCheck={false}
-            className="h-8 w-full rounded-lg border border-input bg-background pl-8 pr-7 text-[13px] text-foreground transition-colors duration-[120ms] ease-out placeholder:text-muted-foreground/70 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          />
-          {query && (
-            <button
-              type="button"
-              data-testid="sidebar-search-clear"
-              aria-label="Clear filter"
-              title="Clear (Esc)"
-              onClick={() => {
-                setQuery("");
-                searchRef.current?.focus();
-              }}
-              className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <X className="h-3 w-3" aria-hidden />
-            </button>
-          )}
-        </div>
+        <FilterInput
+          value={query}
+          onChange={setQuery}
+          inputRef={searchRef}
+          testId="sidebar-search"
+          // The Escape that just cancelled a drag must not also clear the filter.
+          escapeGuard={() => dragGuards.dragKeyGuardRef.current}
+        />
       </div>
       <DndContext
         sensors={sensors}
