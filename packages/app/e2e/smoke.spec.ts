@@ -694,3 +694,51 @@ test("dragging the sidebar's right edge resizes it within bounds; double-click r
     .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
     .toBe(280);
 });
+
+test("right-clicking a misspelled word in a text field offers its spelling fixes", async () => {
+  // The never-focused e2e window gets no spellcheck markers, so the
+  // right-click Chromium would send for a marked word is emitted directly.
+  const result = await app.evaluate(({ BrowserWindow, Menu }) => {
+    const [win] = BrowserWindow.getAllWindows();
+    if (!win) throw new Error("no window");
+    const { webContents } = win;
+    const shown: string[][] = [];
+    const calls: string[] = [];
+    const popup = Menu.prototype.popup;
+    const replace = webContents.replaceMisspelling;
+    const addWord = webContents.session.addWordToSpellCheckerDictionary;
+    Menu.prototype.popup = function (this: Electron.Menu) {
+      shown.push(this.items.map((item) => item.label || item.type));
+      for (const item of this.items) {
+        if (item.type !== "separator") item.click();
+      }
+    };
+    webContents.replaceMisspelling = (word) => {
+      calls.push(`replace:${word}`);
+    };
+    webContents.session.addWordToSpellCheckerDictionary = (word) => {
+      calls.push(`add:${word}`);
+      return true;
+    };
+    try {
+      webContents.emit(
+        "context-menu",
+        { preventDefault() {} },
+        {
+          isEditable: true,
+          misspelledWord: "teh",
+          dictionarySuggestions: ["the"],
+        },
+      );
+    } finally {
+      Menu.prototype.popup = popup;
+      webContents.replaceMisspelling = replace;
+      webContents.session.addWordToSpellCheckerDictionary = addWord;
+    }
+    return { shown, calls };
+  });
+  expect(result).toEqual({
+    shown: [["the", "separator", "Add to Dictionary"]],
+    calls: ["replace:the", "add:teh"],
+  });
+});
