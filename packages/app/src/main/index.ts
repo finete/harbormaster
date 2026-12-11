@@ -234,6 +234,7 @@ import {
 } from "./review-transport";
 import { getLastUncleanExit, listRecentCrashReports } from "./run-sentinel";
 import { createSpawnHostRunner } from "./spawn-host-client";
+import { installSpellingMenu } from "./spelling-menu";
 import { stopTaskAgents } from "./stop-task-agents";
 import { systemFetch } from "./system-fetch";
 import { registerTerminalHostIpc } from "./terminal-host-ipc";
@@ -2557,6 +2558,7 @@ function createWindow(): void {
     checkInstalledUpdate();
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  installSpellingMenu(win.webContents);
 
   // Cmd+W (mac) or Ctrl+W (other) closes the focused task workspace, not the
   // window.  Using `isCloseTabChord` scopes Ctrl+W to mac-only for pty

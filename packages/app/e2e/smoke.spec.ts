@@ -694,3 +694,31 @@ test("dragging the sidebar's right edge resizes it within bounds; double-click r
     .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
     .toBe(280);
 });
+
+test("right-clicking a misspelled word in a text field offers its spelling fixes", async () => {
+  // The never-focused e2e window gets no spellcheck markers, so the
+  // right-click Chromium would send for a marked word is emitted directly.
+  const labels = await app.evaluate(({ BrowserWindow, Menu }) => {
+    const shown: string[][] = [];
+    const popup = Menu.prototype.popup;
+    Menu.prototype.popup = function (this: Electron.Menu) {
+      shown.push(this.items.map((item) => item.label || item.type));
+    };
+    try {
+      const [win] = BrowserWindow.getAllWindows();
+      win?.webContents.emit(
+        "context-menu",
+        { preventDefault() {} },
+        {
+          isEditable: true,
+          misspelledWord: "teh",
+          dictionarySuggestions: ["the"],
+        },
+      );
+    } finally {
+      Menu.prototype.popup = popup;
+    }
+    return shown;
+  });
+  expect(labels).toEqual([["the", "separator", "Add to Dictionary"]]);
+});
