@@ -352,6 +352,43 @@ function ActivityRow({
       </div>
     );
   }
+  if (entry.kind === "command") {
+    const by =
+      entry.caller.kind === "agent"
+        ? "agent"
+        : entry.caller.kind === "automation"
+          ? "automation"
+          : "you";
+    return (
+      <div
+        data-testid="automations-activity-row"
+        data-kind="command"
+        className="flex items-baseline gap-2 px-4 py-1 text-xs"
+        title={entry.at}
+      >
+        {time}
+        <span
+          className={cn(
+            "min-w-0 flex-1 truncate",
+            entry.outcome === "failed" && "text-status-needsYou",
+          )}
+        >
+          {entry.outcome === "failed" ? "Failed: " : ""}
+          {entry.detail ?? entry.command}
+        </span>
+        {entry.taskId && (
+          <TaskLink
+            taskId={entry.taskId}
+            title={taskTitle(entry.taskId)}
+            onOpenTask={onOpenTask}
+          />
+        )}
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+          {entry.command} · {by}
+        </span>
+      </div>
+    );
+  }
   const automationKey =
     entry.ruleId !== undefined && entry.file !== undefined
       ? { file: entry.file, automationId: entry.ruleId }

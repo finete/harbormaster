@@ -5,6 +5,7 @@
 // your move, ready to land, launch failed), which are recomputed, never
 // stored. Plain types; storage in access/json-inbox-access.ts.
 
+import type { CommandCaller, RunCommandResult } from "./command-registry.js";
 import type { UndoImportResult } from "./import.js";
 
 /** One button on an inbox item; `resolveInboxItem(id, { buttonId })` runs it. */
@@ -18,7 +19,9 @@ export interface InboxButton {
    * `showBoard`: returns `with.taskIds` (those still on the board) for the frontend to open
    * the board and highlight, WITHOUT resolving the item (its Undo stays available); `undoImport`: runs `undoImport(with.batchId)` and
    * resolves the item (the result comes back as `undo`); `openAutomations`: the frontend
-   * opens the Automations page, WITHOUT resolving the item (it stays until dismissed).
+   * opens the Automations page, WITHOUT resolving the item (it stays until dismissed);
+   * `run`: runs registry command `command` (docs/commands.md) with `with` as its
+   * arguments, as the user who pressed it, and resolves the item once it ran.
    */
   action:
     | "openTask"
@@ -27,7 +30,10 @@ export interface InboxButton {
     | "snooze"
     | "showBoard"
     | "undoImport"
-    | "openAutomations";
+    | "openAutomations"
+    | "run";
+  /** `run` only: the registry command id (`task.move`). */
+  command?: string;
   with?: Record<string, unknown>;
 }
 
@@ -69,6 +75,12 @@ export interface ResolveInboxItemOptions {
    * resolved). Ignored when `buttonId` is set.
    */
   snoozeUntil?: string;
+  /** A `run` button: answers its command's question with yes (see `RunCommandResult`). */
+  confirmed?: boolean;
+  /** A `run` button: the frontend's live pane cwds (`RunCommandOptions.protectedPaths`). */
+  protectedPaths?: readonly string[];
+  /** A `run` button: who pressed it (default the user; a task session through the CLI is an agent). */
+  caller?: CommandCaller;
 }
 
 /**
@@ -109,6 +121,8 @@ export interface ResolveInboxItemResult {
   taskIds?: string[];
   /** `undoImport`: what the undo removed and kept. */
   undo?: UndoImportResult;
+  /** `run`: what the command did, or the question to ask (the item then stays open). */
+  command?: RunCommandResult;
 }
 
 /** Resource Access: `<stateDir>/inbox/items.json`. */

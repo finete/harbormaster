@@ -343,7 +343,9 @@ function RecentActivity({
                   ? auditActionVerb(entry)
                   : entry.kind === "warning"
                     ? `Warning: ${entry.message}`
-                    : entry.event.type}
+                    : entry.kind === "command"
+                      ? (entry.detail ?? entry.command)
+                      : entry.event.type}
               </span>
               {entry.taskId && (
                 <TaskLink

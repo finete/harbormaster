@@ -441,6 +441,10 @@ export function activityEntries(
       }
       if (filter.automation) {
         if (entry.kind === "event") return false;
+        // A `run` action's command: the automation that ran it, any file.
+        if (entry.kind === "command") {
+          return entry.caller.automationId === filter.automation.automationId;
+        }
         // Audit entries keep their stored `ruleId` field (docs/automations.md "Commands").
         if (entry.ruleId !== filter.automation.automationId) return false;
         if (entry.file !== undefined && entry.file !== filter.automation.file) {

@@ -36,6 +36,7 @@ import type {
   ListEventsFilter,
   MessageActionInput,
   PendingAutomationMove,
+  RunActionInput,
   Snapshot,
   Source,
   SourceContext,
@@ -141,6 +142,12 @@ export interface AutomationActionExecutor {
   message(
     input: MessageActionInput,
     provenance: ActionProvenance,
+  ): Promise<ActionResult>;
+  /** `run`: one registry command as the automation (docs/commands.md). */
+  run(
+    input: RunActionInput,
+    provenance: ActionProvenance,
+    protectedPaths: readonly string[],
   ): Promise<ActionResult>;
 }
 
@@ -468,9 +475,14 @@ export class AutomationsRuntime {
           (entry.kind === "event" &&
             entry.event.subject === `task/${filter.taskId}`)) &&
         (!filter.automationId ||
-          (entry.kind !== "event" && entry.ruleId === filter.automationId)) &&
+          (entry.kind === "command"
+            ? entry.caller.automationId === filter.automationId
+            : entry.kind !== "event" &&
+              entry.ruleId === filter.automationId)) &&
         (!filter.file ||
-          (entry.kind !== "event" && entry.file === filter.file)),
+          (entry.kind !== "event" &&
+            entry.kind !== "command" &&
+            entry.file === filter.file)),
     );
     const limit = filter.limit ?? 500;
     return entries.slice(Math.max(0, entries.length - limit));
@@ -1047,6 +1059,12 @@ export class AutomationsRuntime {
           return await input.executor.message(
             action.with as unknown as MessageActionInput,
             provenance,
+          );
+        case "run":
+          return await input.executor.run(
+            action.with as unknown as RunActionInput,
+            provenance,
+            input.protectedPaths,
           );
         default:
           return {

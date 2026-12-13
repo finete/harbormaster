@@ -128,6 +128,8 @@ test("a task session calls the catalog through MCP and the CLI; the CLI reports 
     "import_undo",
     "resume_list",
     "resume_session",
+    "commands_list",
+    "run_command",
   ]);
   const byName = (name: string) =>
     log.calls.filter((call) => call.name === name).at(-1)?.result;

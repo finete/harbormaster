@@ -217,6 +217,22 @@ export function historyLines(
         };
       }
       if (entry.kind === "event") return { ...base, text: entry.event.type };
+      if (entry.kind === "command") {
+        const by =
+          entry.caller.kind === "agent"
+            ? "an agent"
+            : entry.caller.kind === "automation"
+              ? `automation ${entry.caller.automationId ?? ""}`.trim()
+              : "you";
+        return {
+          ...base,
+          text:
+            entry.outcome === "failed"
+              ? `Failed: ${entry.command}`
+              : (entry.detail ?? entry.command),
+          why: `${entry.command} by ${by}${entry.outcome === "failed" && entry.detail ? `: ${entry.detail}` : ""}`,
+        };
+      }
       return {
         ...base,
         text: `Warning: ${entry.message}`,

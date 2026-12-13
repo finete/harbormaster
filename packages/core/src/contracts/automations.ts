@@ -10,6 +10,7 @@
 // This file replaces `contracts/rules.ts`, which now only re-exports it with
 // the pre-rename names as deprecated aliases.
 
+import type { CommandCaller } from "./command-registry.js";
 import type {
   PullRequestRole,
   TaskKind,
@@ -248,7 +249,7 @@ export interface Source {
 
 /** One `do` entry as written in YAML. */
 export interface AutomationActionSpec {
-  /** `move` | `inbox` | `createTask` | `message`, or `js:./file.mjs#fn`. */
+  /** `move` | `inbox` | `createTask` | `message` | `run`, or `js:./file.mjs#fn`. */
   action: string;
   with?: Record<string, unknown>;
   /** 1-based line in the automations file. */
@@ -390,11 +391,25 @@ export interface InboxActionInput {
   body?: string;
   /** `false` files the item under Other instead of Priority (default true). */
   priority?: boolean;
+  /**
+   * Each button either names a built-in `action`, or `run`s a registry
+   * command (docs/commands.md) with `with` as its arguments when pressed.
+   */
   buttons?: Array<{
     label: string;
-    action: "openTask" | "createTask" | "dismiss" | "snooze";
+    action?: "openTask" | "createTask" | "dismiss" | "snooze";
+    /** Registry command id (`task.move`); `with` = its arguments. */
+    run?: string;
     with?: Record<string, unknown>;
   }>;
+}
+
+/** `run` action input: run one registry command (docs/commands.md) as the automation. */
+export interface RunActionInput {
+  /** Registry command id (`task.move`). */
+  command: string;
+  /** Its arguments (templated like any `with`). */
+  args?: Record<string, unknown>;
 }
 
 /** `createTask` action input. */
@@ -467,7 +482,7 @@ export interface AuditActionEntry extends AuditBase {
   eventType: string;
   /** The automation's `label` when it fired (absent in older entries or unlabeled automations). */
   ruleLabel?: string;
-  /** `move` / `inbox` / `createTask` / `message` / `js:…`. */
+  /** `move` / `inbox` / `createTask` / `message` / `run` / `js:…`. */
   action: string;
   /** Rendered (templated) input. */
   with?: Record<string, unknown>;
@@ -503,8 +518,29 @@ export interface AuditWarningEntry extends AuditBase {
   eventId?: string;
 }
 
+/**
+ * One registry command that changed something (docs/commands.md), with who
+ * ran it: an agent (its task), an automation, or the user through an inbox
+ * button or the CLI. Read-only commands are not recorded.
+ */
+export interface AuditCommandEntry extends AuditBase {
+  kind: "command";
+  /** Registry id (`task.move`). */
+  command: string;
+  caller: CommandCaller;
+  /** The arguments it ran with. */
+  args?: Record<string, unknown>;
+  outcome: "applied" | "failed";
+  /** The summary line, or the error. */
+  detail?: string;
+}
+
 /** One line of `<stateDir>/events/YYYY-MM-DD.jsonl`. */
-export type AuditEntry = AuditEventEntry | AuditActionEntry | AuditWarningEntry;
+export type AuditEntry =
+  | AuditEventEntry
+  | AuditActionEntry
+  | AuditWarningEntry
+  | AuditCommandEntry;
 
 // --- Commands -----------------------------------------------------------
 

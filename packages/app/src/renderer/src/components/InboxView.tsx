@@ -30,6 +30,7 @@ import type {
   TaskMessage,
   TaskPhase,
 } from "../../../preload/api";
+import { requestConfirm } from "../confirm";
 import { flattenBoard, useBoard, useTaskTypes } from "../core-client";
 import {
   groupEntries,
@@ -294,11 +295,38 @@ export function InboxView({
         const button = entry.item.buttons.find((b) => b.id === buttonId);
         setItemResolving(entry.id, actionId);
         try {
-          const result = await window.harbormaster.core.resolveInboxItem(
+          let result = await window.harbormaster.core.resolveInboxItem(
             entry.id,
             { buttonId },
           );
-          if (button?.action === "openTask" && result.taskId) {
+          // A `run` button whose command asks first (destructive): ask, then
+          // press again with the answer; nothing happened before that.
+          if (result.command?.status === "needs-confirmation") {
+            const question = result.command;
+            const yes = await requestConfirm({
+              key: null,
+              title: question.title,
+              message: question.message,
+              lines: question.lines,
+              confirmLabel: button?.label ?? "Continue",
+            });
+            if (!yes) return;
+            result = await window.harbormaster.core.resolveInboxItem(entry.id, {
+              buttonId,
+              confirmed: true,
+            });
+          }
+          if (button?.action === "run" && result.command?.status === "done") {
+            const ran = result.command;
+            const opened = ran.taskId;
+            pushToast(
+              ran.summary,
+              "success",
+              opened
+                ? { label: "Open", run: () => onOpenTask(opened) }
+                : undefined,
+            );
+          } else if (button?.action === "openTask" && result.taskId) {
             onOpenTask(result.taskId);
           } else if (button?.action === "showBoard") {
             onShowBoard?.(result.taskIds ?? []);

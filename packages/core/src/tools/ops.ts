@@ -21,7 +21,13 @@ import type { TaskUsageQuery, TaskUsageRow } from "../contracts/usage.js";
 import { formatDoctorReport } from "../engines/doctor.js";
 import { totalTokens } from "../engines/usage.js";
 import { formatTokenCount } from "../utilities/format-token-count.js";
-import type { ToolCaller, ToolInputSchema, ToolResult } from "./catalog.js";
+import {
+  commandCallerOf,
+  formatRunCommandText,
+  type ToolCaller,
+  type ToolInputSchema,
+  type ToolResult,
+} from "./catalog.js";
 
 export interface OpDefinition {
   /** Stable snake_case name (`inbox_list`); the CLI maps its verbs onto it. */
@@ -33,6 +39,8 @@ export interface OpDefinition {
     commands: CoreCommands,
     /** The calling session (from its launch env); task-scoped ops read `taskId` here, never from `args`. */
     caller: ToolCaller,
+    /** The host's live pane cwds (`RunCommandOptions.protectedPaths`). */
+    protectedPaths?: readonly string[],
   ): Promise<ToolResult>;
 }
 
@@ -230,6 +238,16 @@ export function formatAuditLine(entry: AuditEntry): string {
       const label = entry.ruleLabel ? ` [${entry.ruleLabel}]` : "";
       return `${entry.at} ${entry.outcome} ${entry.action}${input}${from}${task} because ${entry.eventType} matched automation ${entry.ruleId}${label} (${entry.file}:${entry.line})${detail}`;
     }
+    case "command": {
+      const by =
+        entry.caller.kind === "agent"
+          ? `agent${entry.caller.taskId ? ` (task/${entry.caller.taskId})` : ""}`
+          : entry.caller.kind === "automation"
+            ? `automation ${entry.caller.automationId ?? "?"}`
+            : "user";
+      const detail = entry.detail ? `: ${entry.detail}` : "";
+      return `${entry.at} ${entry.outcome} command ${entry.command}${task} by ${by}${detail}`;
+    }
     case "warning": {
       const where = entry.ruleId
         ? ` [automation ${entry.ruleId}${entry.file ? ` ${entry.file}:${entry.line ?? "?"}` : ""}]`
@@ -270,11 +288,12 @@ const inboxResolve: OpDefinition = {
     properties: {
       id: { type: "string" },
       button: { type: "string" },
+      confirmed: { type: "boolean" },
     },
     required: ["id"],
     additionalProperties: false,
   },
-  async handler(args, commands) {
+  async handler(args, commands, caller, protectedPaths) {
     const id = str(args, "id");
     if (!id) throw new Error("id is required");
     const pressed = str(args, "button")?.trim();
@@ -336,9 +355,31 @@ const inboxResolve: OpDefinition = {
     }
     const result = await commands.resolveInboxItem(
       id,
-      button ? { buttonId: button.id } : {},
+      button
+        ? {
+            buttonId: button.id,
+            caller: commandCallerOf(caller),
+            ...(protectedPaths ? { protectedPaths } : {}),
+            ...(args.confirmed === true || args.confirmed === "true"
+              ? { confirmed: true }
+              : {}),
+          }
+        : {},
     );
-    const what = button ? button.label : "Dismissed";
+    if (result.command?.status === "needs-confirmation") {
+      return {
+        text: formatRunCommandText(result.command).replace(
+          "Run it again with confirmed: true",
+          "Press it again with --confirmed",
+        ),
+        details: result,
+      };
+    }
+    const what = button
+      ? result.command?.status === "done"
+        ? `${button.label}: ${result.command.summary}`
+        : button.label
+      : "Dismissed";
     return {
       text: result.taskId ? `${what}: task ${result.taskId}` : what,
       details: result,
@@ -912,6 +953,7 @@ export async function dispatchOpCall(
   name: string,
   args: unknown,
   caller: ToolCaller = {},
+  protectedPaths?: readonly string[],
 ): Promise<ToolResult> {
   const resolved = Object.hasOwn(OP_ALIASES, name)
     ? (OP_ALIASES[name] ?? name)
@@ -926,5 +968,5 @@ export async function dispatchOpCall(
     args && typeof args === "object" && !Array.isArray(args)
       ? (args as Record<string, unknown>)
       : {};
-  return op.handler(record, commands, caller);
+  return op.handler(record, commands, caller, protectedPaths);
 }

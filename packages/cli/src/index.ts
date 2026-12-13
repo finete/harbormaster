@@ -14,7 +14,8 @@
 //   harbormaster import list|apply|undo ...   (onto the import_* catalog tools)
 //   harbormaster resume list [query] | resume <sessionId> ...   (onto resume_list / resume_session)
 //   harbormaster inbox list [--priority|--other] [--json]
-//   harbormaster inbox resolve <id> [<button>]
+//   harbormaster inbox resolve <id> [<button>] [--confirmed]
+//   harbormaster commands_list [--query <q>] | run_command --command <id> [--args '<json>'] [--confirmed]
 //   harbormaster events [--task <id>] [--automation <id> [--file <f>]] [--since <time>] [--limit <n>] [--json]
 //   harbormaster automations list | automations on | automations off | automations check [--task <id>] [--replay <from>]
 //   (`rules ...` and `events --rule` still work for one release and say so on stderr)
@@ -146,7 +147,17 @@ export function toolArgsFromFlags(
     }
     if (schema.type === "boolean") args[key] = raw === "true";
     else if (schema.type === "array") args[key] = raw.split(",");
-    else args[key] = raw;
+    else if (schema.type === "object") {
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error();
+        }
+        args[key] = parsed;
+      } catch {
+        throw new UsageError(`--${key} must be a JSON object`);
+      }
+    } else args[key] = raw;
   }
   return args;
 }
@@ -171,7 +182,7 @@ function usage(): string {
     "  hook cursor --event <event>               Cursor hook: session binding, presence, usage, inbox (session-start|before-submit-prompt|post-tool-use|stop)",
     "  inbox claim --task <id> [--idle true|false]  Claim a task's inbox messages as JSON",
     "  inbox list [--priority|--other] [--json]  Items that need you (automation items, approvals)",
-    "  inbox resolve <id> [<button>]             Press an item's button (default: dismiss)",
+    "  inbox resolve <id> [<button>] [--confirmed]  Press an item's button (default: dismiss)",
     "  import list [--older] [--hidden] [--json]  The user's existing agent work that could come onto the board (only when asked)",
     "  import apply <candidateId>... [--preselected] [--fork <id>]... [--older] [--json]",
     "                                            Import listed items as tasks (titles/sessions: import_apply --json)",
@@ -1217,17 +1228,29 @@ export async function main(
         );
       }
       if (verb === "resolve") {
-        const [id, button, ...extra] = flagArgs;
-        if (!id || id.startsWith("--") || extra.length > 0) {
-          throw new UsageError("usage: inbox resolve <id> [<button>]");
-        }
-        return await runOp(
-          "inbox_resolve",
-          { id, ...(button ? { button } : {}) },
-          new Map(),
-          socketPath,
-          io,
+        const confirmed = flagArgs.includes("--confirmed");
+        const [id, button, ...extra] = flagArgs.filter(
+          (token) => token !== "--confirmed",
         );
+        if (!id || id.startsWith("--") || extra.length > 0) {
+          throw new UsageError(
+            "usage: inbox resolve <id> [<button>] [--confirmed]",
+          );
+        }
+        // The caller travels so a task session pressing a `run` button stays
+        // an agent (a button never widens what its presser may run).
+        const result = await callOp(
+          socketPath,
+          "inbox_resolve",
+          {
+            id,
+            ...(button ? { button } : {}),
+            ...(confirmed ? { confirmed: true } : {}),
+          },
+          caller,
+        );
+        io.stdout(`${result.text}\n`);
+        return 0;
       }
       throw new UsageError(
         "usage: inbox claim|list|resolve (see harbormaster --help)",

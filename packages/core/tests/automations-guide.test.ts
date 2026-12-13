@@ -71,6 +71,7 @@ describe("the automations guide", () => {
       "inbox",
       "createTask",
       "message",
+      "run",
     ]);
     const definitions = AUTOMATIONS_SCHEMA.definitions as unknown as Record<
       string,

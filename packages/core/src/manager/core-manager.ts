@@ -17,6 +17,11 @@ import type {
   SourceStateAccess,
 } from "../contracts/automations.js";
 import type {
+  CommandInfo,
+  RunCommandOptions,
+  RunCommandResult,
+} from "../contracts/command-registry.js";
+import type {
   AgentTitleResult,
   CoreCommands,
   CreateTaskInput,
@@ -77,6 +82,7 @@ import type {
 } from "../contracts/import.js";
 import type {
   InboxAccess,
+  InboxButton,
   InboxItem,
   InboxPriorityInput,
   ListInboxOptions,
@@ -323,6 +329,11 @@ import {
   type AutomationActionExecutor,
   AutomationsRuntime,
 } from "./automations-runtime.js";
+import {
+  commandEffect,
+  listRegistryCommands,
+  runRegistryCommand,
+} from "./command-registry.js";
 import { DoctorRuntime } from "./doctor-runtime.js";
 import { type ImportedTaskSpec, ImportRuntime } from "./import-runtime.js";
 import { SessionFileWatch } from "./session-file-watch.js";
@@ -3799,12 +3810,23 @@ export class CoreManager implements CoreCommands {
             : {}),
           title: String(input.title),
           ...(input.body !== undefined ? { body: String(input.body) } : {}),
-          buttons: (input.buttons ?? []).map((button, index) => ({
-            id: `b${index}`,
-            label: String(button.label),
-            action: button.action,
-            ...(button.with ? { with: button.with } : {}),
-          })),
+          buttons: (input.buttons ?? []).map(
+            (button, index): InboxButton =>
+              button.run
+                ? {
+                    id: `b${index}`,
+                    label: String(button.label),
+                    action: "run",
+                    command: String(button.run),
+                    ...(button.with ? { with: button.with } : {}),
+                  }
+                : {
+                    id: `b${index}`,
+                    label: String(button.label),
+                    action: button.action ?? "dismiss",
+                    ...(button.with ? { with: button.with } : {}),
+                  },
+          ),
           ...(provenance.taskId ? { taskId: provenance.taskId } : {}),
           ruleId: provenance.ruleId,
           eventId: provenance.eventId,
@@ -3814,6 +3836,27 @@ export class CoreManager implements CoreCommands {
       createTask: async (input) => {
         const task = await this.createTaskFromAction(input);
         return { outcome: "applied", detail: task.id };
+      },
+      run: async (input, provenance, protectedPaths) => {
+        if (typeof input.command !== "string" || !input.command) {
+          throw new Error("run needs a command");
+        }
+        const result = await this.runCommand(
+          input.command,
+          input.args && typeof input.args === "object" ? input.args : {},
+          {
+            caller: {
+              kind: "automation",
+              automationId: provenance.ruleId,
+              ...(provenance.taskId ? { taskId: provenance.taskId } : {}),
+            },
+            protectedPaths,
+          },
+        );
+        return {
+          outcome: "applied",
+          detail: result.status === "done" ? result.summary : result.title,
+        };
       },
       message: async (input, provenance) => {
         const target = input.to ?? provenance.taskId;
@@ -5726,7 +5769,7 @@ export class CoreManager implements CoreCommands {
     itemId: string,
     options?: ResolveInboxItemOptions,
   ): Promise<ResolveInboxItemResult> {
-    const key = `${options?.buttonId ?? ""}\0${options?.snoozeUntil ?? ""}`;
+    const key = `${options?.buttonId ?? ""}\0${options?.snoozeUntil ?? ""}\0${options?.confirmed ? "y" : ""}`;
     const running = this.inboxResolvesInFlight.get(itemId);
     if (running?.options === key) return running.run;
     // After the running one, whatever it did: a press it already resolved
@@ -5814,6 +5857,34 @@ export class CoreManager implements CoreCommands {
     } else if (button?.action === "openAutomations") {
       // Only navigation: the item stays until the user dismisses it.
       return { item: existing };
+    } else if (button?.action === "run") {
+      if (!button.command) {
+        throw new Error(`Inbox item ${itemId}: run needs a command`);
+      }
+      // As the person who pressed it (an agent pressing a button through
+      // the CLI stays an agent: a button never widens what its caller may run).
+      const command = await this.runCommand(button.command, button.with ?? {}, {
+        caller: options?.caller ?? { kind: "user" },
+        ...(options?.protectedPaths
+          ? { protectedPaths: options.protectedPaths }
+          : {}),
+        ...(options?.confirmed ? { confirmed: true } : {}),
+      });
+      // A question leaves the item open: the frontend asks, then presses again.
+      if (command.status === "needs-confirmation") {
+        return { item: existing, command };
+      }
+      const item = await inbox.update(itemId, (current) => ({
+        ...current,
+        resolvedAt: now.toISOString(),
+        resolvedBy: button.id,
+      }));
+      this.deps.events.emit("inbox-changed", {});
+      return {
+        item: item ?? existing,
+        command,
+        ...(command.taskId ? { taskId: command.taskId } : {}),
+      };
     } else if (button?.action === "undoImport") {
       if (typeof button.with?.batchId !== "string") {
         throw new Error(`Inbox item ${itemId}: undoImport needs a batchId`);
@@ -5832,6 +5903,63 @@ export class CoreManager implements CoreCommands {
       ...(taskIds ? { taskIds } : {}),
       ...(undo ? { undo } : {}),
     };
+  }
+
+  listCommands(): CommandInfo[] {
+    return listRegistryCommands();
+  }
+
+  async runCommand(
+    id: string,
+    args: Record<string, unknown>,
+    options: RunCommandOptions,
+  ): Promise<RunCommandResult> {
+    const effect = commandEffect(id);
+    const record = async (
+      outcome: "applied" | "failed",
+      detail: string,
+      taskId: string | undefined,
+    ): Promise<void> => {
+      const audit = this.deps.rules?.audit;
+      if (!audit || effect === "read") return;
+      await audit
+        .append([
+          {
+            kind: "command",
+            at: this.deps.clock.now().toISOString(),
+            command: id,
+            caller: options.caller,
+            ...(Object.keys(args).length ? { args } : {}),
+            outcome,
+            detail,
+            ...(taskId ? { taskId } : {}),
+          },
+        ])
+        .catch(() => {});
+    };
+    const argTaskId = typeof args.taskId === "string" ? args.taskId : undefined;
+    try {
+      const result = await runRegistryCommand(id, args, {
+        host: {
+          commands: this,
+          postInboxItem: (fields) => this.addInboxItem(fields),
+        },
+        caller: options.caller,
+        protectedPaths: options.protectedPaths ?? [],
+        confirmed: options.confirmed === true,
+      });
+      if (result.status === "done") {
+        await record("applied", result.summary, argTaskId ?? result.taskId);
+      }
+      return result;
+    } catch (error) {
+      await record(
+        "failed",
+        error instanceof Error ? error.message : String(error),
+        argTaskId,
+      );
+      throw error;
+    }
   }
 
   async evaluateInboxPriority(items: InboxPriorityInput[]): Promise<boolean[]> {

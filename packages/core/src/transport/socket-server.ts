@@ -23,6 +23,11 @@ export interface ToolSocketServerOptions {
   host?: SocketHostInfo;
   /** Called after every tool call (success or failure), e.g. to log or nudge a pass. */
   onCall?: (tool: string, outcome: { ok: boolean; error?: string }) => void;
+  /**
+   * The host's live pane cwds, read per call: registry commands that remove
+   * worktrees (`run_command`, `run` inbox buttons) never remove these.
+   */
+  protectedPaths?: () => readonly string[];
 }
 
 export interface ToolSocketServer {
@@ -127,6 +132,7 @@ export async function startToolSocketServer(
             request.tool,
             request.args ?? {},
             request.caller ?? {},
+            options.protectedPaths?.(),
           );
           options.onCall?.(request.tool, { ok: true });
           write(socket, { id, ok: true, result });
@@ -138,6 +144,7 @@ export async function startToolSocketServer(
             request.op,
             request.args ?? {},
             request.caller ?? {},
+            options.protectedPaths?.(),
           );
           write(socket, { id, ok: true, result });
           return;

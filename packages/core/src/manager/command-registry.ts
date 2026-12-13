@@ -1,0 +1,750 @@
+// The command registry table (docs/commands.md; contracts/command-registry.ts):
+// one entry per operation agents, automations and inbox buttons can run, each
+// a thin mapping onto an existing `CoreCommands` method. What the registry
+// itself owns: argument validation against each entry's schema, the caller
+// rules (agents never finish their own task; `agents: false` entries are the
+// user's), and one confirmation step for destructive entries. CoreManager
+// runs it (`runCommand`) and records the audit line; frontends reach it only
+// through `CoreCommands.runCommand`.
+
+import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
+import type {
+  CommandCaller,
+  CommandInfo,
+  CommandInputSchema,
+  RunCommandResult,
+} from "../contracts/command-registry.js";
+import {
+  type CoreCommands,
+  isToDoneConfirmation,
+  type ToDoneOptions,
+  type ToDoneResult,
+} from "../contracts/commands.js";
+import type { InboxButton, InboxItem } from "../contracts/inbox.js";
+
+/** What an entry may use beyond the command API. */
+export interface CommandHost {
+  commands: CoreCommands;
+  /** Files an inbox item (CoreManager's own `addInboxItem`). */
+  postInboxItem(
+    fields: Omit<InboxItem, "id" | "createdAt">,
+  ): Promise<InboxItem>;
+}
+
+export interface CommandRunContext {
+  host: CommandHost;
+  caller: CommandCaller;
+  protectedPaths: readonly string[];
+  /** The caller said yes to the question (automations always have). */
+  confirmed: boolean;
+}
+
+interface CommandSpec extends CommandInfo {
+  /**
+   * The argument naming a task an agent may not run this on when it is the
+   * agent's own (Done / Drop / Archive: the user or an automation finishes a
+   * task; the agent reports with `report_status`).
+   */
+  notOwnTask?: string;
+  /** Destructive entry that builds its own question (with what it will lose). */
+  asksItself?: true;
+  run(
+    args: Record<string, unknown>,
+    context: CommandRunContext,
+  ): Promise<RunCommandResult>;
+}
+
+const TASK_ID = {
+  type: "string",
+  minLength: 1,
+  description: "Task id",
+} as const;
+
+function done(
+  summary: string,
+  extra: { result?: unknown; taskId?: string } = {},
+): RunCommandResult {
+  return { status: "done", summary, ...extra };
+}
+
+function str(args: Record<string, unknown>, key: string): string | undefined {
+  const value = args[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+function requireStr(args: Record<string, unknown>, key: string): string {
+  const value = str(args, key);
+  if (value === undefined) throw new Error(`${key} is required`);
+  return value;
+}
+
+async function taskTitle(
+  commands: CoreCommands,
+  taskId: string,
+): Promise<string> {
+  const task = await commands.getTask(taskId);
+  if (!task) throw new Error(`Task not found: ${taskId}`);
+  return task.title;
+}
+
+/** The pane line from `engines/cleanup.ts`: a registry caller closes no pane. */
+const PANE_CLOSED_LINE = "Its terminal pane will be closed.";
+
+/**
+ * Done / Drop / Archive through the registry. Unconfirmed calls never act
+ * (`completeTask` returns both questions before anything happens), so the
+ * first call only collects the question: the active tasks below it (left on
+ * the board, nested, agents still running: the registry stops no process)
+ * and what Done will remove. Confirmed answers both at once.
+ */
+async function finishTask(
+  verb: "Done" | "Drop" | "Archive",
+  args: Record<string, unknown>,
+  context: CommandRunContext,
+): Promise<RunCommandResult> {
+  const { commands } = context.host;
+  const taskId = requireStr(args, "taskId");
+  const title = await taskTitle(commands, taskId);
+  const call = (force: ToDoneOptions["force"]): Promise<ToDoneResult> => {
+    const options: ToDoneOptions = {
+      protectedPaths: [...context.protectedPaths],
+      ...(force ? { force } : {}),
+    };
+    return verb === "Archive"
+      ? commands.archiveTask(taskId, options)
+      : commands.toDone(taskId, {
+          ...options,
+          outcome: verb === "Drop" ? "dropped" : "completed",
+        });
+  };
+  if (context.confirmed) {
+    const result = await call({ confirmed: true, leaveChildren: true });
+    if (isToDoneConfirmation(result)) {
+      throw new Error(`${verb} of "${title}" still needs an answer`);
+    }
+    const warning = result.warning ? ` (${result.warning})` : "";
+    return done(`${verb}: ${title}${warning}`, {
+      result: result.task,
+      taskId,
+    });
+  }
+  const lines: string[] = [];
+  let question = await call(undefined);
+  if (
+    isToDoneConfirmation(question) &&
+    question.requiresConfirmation === "activeChildren"
+  ) {
+    const active = question.activeTasks ?? [];
+    lines.push(
+      `${active.length} active task${active.length === 1 ? "" : "s"} below it stay on the board, nested under it, agents still running: ${active.map((task) => task.title).join(", ")}`,
+    );
+    question = await call({ leaveChildren: true });
+  }
+  if (!isToDoneConfirmation(question)) {
+    // Nothing to ask (an archived task archived again): already the case.
+    return done(`${verb}: ${title} (nothing to do)`, { taskId });
+  }
+  for (const line of question.lines ?? []) {
+    if (line !== PANE_CLOSED_LINE) lines.push(line);
+  }
+  if (question.closesPane) {
+    lines.push(
+      "Its terminal pane stays open; the worktree is removed once the pane closes.",
+    );
+  }
+  return {
+    status: "needs-confirmation",
+    title: `${verb} "${title}"?`,
+    message: question.detail,
+    lines,
+  };
+}
+
+/** Built-in button actions an `inbox.post` item may carry (besides `run`). */
+const POSTABLE_ACTIONS = ["openTask", "createTask", "dismiss", "snooze"];
+
+const SPECS: readonly CommandSpec[] = [
+  {
+    id: "task.get",
+    title: "Get a task",
+    description: "One task by id: title, type, phase, stage, branch, PR.",
+    effect: "read",
+    inputSchema: {
+      type: "object",
+      properties: { taskId: TASK_ID },
+      required: ["taskId"],
+      additionalProperties: false,
+    },
+    async run(args, { host }) {
+      const taskId = requireStr(args, "taskId");
+      const task = await host.commands.getTask(taskId);
+      if (!task) throw new Error(`Task not found: ${taskId}`);
+      return done(`${task.title} (${task.phase}, stage ${task.stage})`, {
+        result: task,
+        taskId,
+      });
+    },
+  },
+  {
+    id: "task.stages",
+    title: "List a task's stages",
+    description:
+      "The stages of the task's type `task.move` can target, with whether each is available now and what entering it does.",
+    effect: "read",
+    inputSchema: {
+      type: "object",
+      properties: { taskId: TASK_ID },
+      required: ["taskId"],
+      additionalProperties: false,
+    },
+    async run(args, { host }) {
+      const taskId = requireStr(args, "taskId");
+      const options = await host.commands.listStageOptions(taskId);
+      const summary = options
+        .map(
+          (option) =>
+            `${option.stageId} (${option.label}, ${option.phase})${option.available ? "" : ` unavailable: ${option.unavailableReason ?? "not now"}`}`,
+        )
+        .join("; ");
+      return done(summary || "No stages", { result: options, taskId });
+    },
+  },
+  {
+    id: "task.create",
+    title: "Create a task",
+    description:
+      "A new task on the board (not started unless `start`). `pr` (number or URL) binds it to a pull request; `role: reviewer` makes a review task.",
+    effect: "write",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", minLength: 1 },
+        prompt: { type: "string", description: "The agent's first prompt" },
+        type: { type: "string", minLength: 1, description: "Task type id" },
+        repository: { type: "string", description: "Repository id" },
+        pr: { type: ["integer", "string"] },
+        role: { enum: ["author", "reviewer"] },
+        start: { type: "boolean", description: "Launch the agent now" },
+      },
+      required: ["title"],
+      additionalProperties: false,
+    },
+    async run(args, { host }) {
+      const prompt = str(args, "prompt");
+      const type = str(args, "type");
+      const repository = str(args, "repository");
+      const task = await host.commands.createTaskFromAction({
+        title: requireStr(args, "title"),
+        ...(prompt !== undefined ? { prompt } : {}),
+        ...(type ? { type } : {}),
+        ...(repository ? { repository } : {}),
+        ...(args.pr !== undefined ? { pr: args.pr as number | string } : {}),
+        ...(args.role ? { role: args.role as "author" | "reviewer" } : {}),
+        ...(args.start === true ? { start: true } : {}),
+      });
+      return done(`Created: ${task.title}`, { result: task, taskId: task.id });
+    },
+  },
+  {
+    id: "task.move",
+    title: "Move a task to a stage",
+    description:
+      "Move a task to another stage of its type (a stage id from `task.stages`, or a phase id: backlog, in-progress, waiting). Never into Done: use task.done / task.drop. Agents may move their own task. `enter` runs the stage's on-entry action (push + open PR, merge); default true for a person, false for agents and automations.",
+    effect: "write",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: TASK_ID,
+        stage: { type: "string", minLength: 1 },
+        enter: { type: "boolean" },
+        inputs: {
+          type: "object",
+          additionalProperties: { type: "string" },
+          description: "Values for the stage's input fields",
+        },
+        environmentId: {
+          type: "string",
+          description: "Deploy stages: the environment to enter",
+        },
+      },
+      required: ["taskId", "stage"],
+      additionalProperties: false,
+    },
+    async run(args, { host, caller }) {
+      const taskId = requireStr(args, "taskId");
+      const enter =
+        typeof args.enter === "boolean" ? args.enter : caller.kind === "user";
+      const environmentId = str(args, "environmentId");
+      const task = await host.commands.moveTask(
+        taskId,
+        requireStr(args, "stage"),
+        {
+          enter,
+          ...(args.inputs
+            ? { inputs: args.inputs as Record<string, string> }
+            : {}),
+          ...(environmentId ? { environmentId } : {}),
+        },
+      );
+      return done(`Moved ${task.title} to ${task.stage}`, {
+        result: task,
+        taskId,
+      });
+    },
+  },
+  {
+    id: "task.rename",
+    title: "Rename a task",
+    description:
+      "Set a task's title. From an agent it never replaces a title the user wrote (docs/task-titles.md).",
+    effect: "write",
+    inputSchema: {
+      type: "object",
+      properties: { taskId: TASK_ID, title: { type: "string", minLength: 1 } },
+      required: ["taskId", "title"],
+      additionalProperties: false,
+    },
+    async run(args, { host, caller }) {
+      const taskId = requireStr(args, "taskId");
+      const title = requireStr(args, "title");
+      if (caller.kind === "agent") {
+        const result = await host.commands.setTaskTitleFromAgent(taskId, title);
+        return done(
+          result.applied
+            ? `Renamed to ${result.title}`
+            : `Kept the user's title: ${result.title}`,
+          { result, taskId },
+        );
+      }
+      const task = await host.commands.updateTaskState(taskId, { title });
+      return done(`Renamed to ${task.title}`, { result: task, taskId });
+    },
+  },
+  {
+    id: "task.setParent",
+    title: "Nest a task under another",
+    description:
+      "Make a task (with its subtree) a child of `parentTaskId`, or standalone again with `null`. Lineage only: branch, worktree and session stay.",
+    effect: "write",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: TASK_ID,
+        parentTaskId: { type: ["string", "null"] },
+      },
+      required: ["taskId", "parentTaskId"],
+      additionalProperties: false,
+    },
+    async run(args, { host }) {
+      const taskId = requireStr(args, "taskId");
+      const parent = str(args, "parentTaskId") ?? null;
+      const task = await host.commands.setTaskParent(taskId, parent);
+      return done(
+        parent
+          ? `Nested ${task.title} under ${parent}`
+          : `${task.title} is standalone`,
+        { result: task, taskId },
+      );
+    },
+  },
+  {
+    id: "task.reopen",
+    title: "Reopen a Done task",
+    description:
+      "Bring a Done task back; `objective` becomes its session's first message.",
+    effect: "write",
+    inputSchema: {
+      type: "object",
+      properties: { taskId: TASK_ID, objective: { type: "string" } },
+      required: ["taskId"],
+      additionalProperties: false,
+    },
+    async run(args, { host }) {
+      const taskId = requireStr(args, "taskId");
+      const objective = str(args, "objective");
+      const result = await host.commands.reopenTask(
+        taskId,
+        objective ? { objective } : undefined,
+      );
+      const warning = result.warning ? ` (${result.warning})` : "";
+      return done(`Reopened ${result.task.title}${warning}`, {
+        result: result.task,
+        taskId,
+      });
+    },
+  },
+  {
+    id: "task.done",
+    title: "Mark a task Done",
+    description:
+      "Finish a task as completed: its worktree is removed and its local branch deleted. Asks first. Agents cannot finish their own task (report with report_status).",
+    effect: "destructive",
+    notOwnTask: "taskId",
+    asksItself: true,
+    inputSchema: {
+      type: "object",
+      properties: { taskId: TASK_ID },
+      required: ["taskId"],
+      additionalProperties: false,
+    },
+    run: (args, context) => finishTask("Done", args, context),
+  },
+  {
+    id: "task.drop",
+    title: "Drop a task",
+    description:
+      "Finish a task as dropped (abandoned), with Done's cleanup. Asks first. Agents cannot drop their own task.",
+    effect: "destructive",
+    notOwnTask: "taskId",
+    asksItself: true,
+    inputSchema: {
+      type: "object",
+      properties: { taskId: TASK_ID },
+      required: ["taskId"],
+      additionalProperties: false,
+    },
+    run: (args, context) => finishTask("Drop", args, context),
+  },
+  {
+    id: "task.archive",
+    title: "Archive a task",
+    description:
+      "Take a task off the board (completing it first when not Done). Asks first. Agents cannot archive their own task.",
+    effect: "destructive",
+    notOwnTask: "taskId",
+    asksItself: true,
+    inputSchema: {
+      type: "object",
+      properties: { taskId: TASK_ID },
+      required: ["taskId"],
+      additionalProperties: false,
+    },
+    run: (args, context) => finishTask("Archive", args, context),
+  },
+  {
+    id: "inbox.list",
+    title: "List inbox items",
+    description: "Open inbox items with their buttons.",
+    effect: "read",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    async run(_args, { host }) {
+      const items = await host.commands.listInbox();
+      return done(`${items.length} open item${items.length === 1 ? "" : "s"}`, {
+        result: items,
+      });
+    },
+  },
+  {
+    id: "inbox.post",
+    title: "Post an inbox item",
+    description:
+      "Put an item in the user's inbox. Each button is a built-in `action` (openTask, createTask, dismiss, snooze) or `run`s a registry command with `with` as its arguments when the user presses it (destructive commands ask the user first). `taskId` defaults to the calling task.",
+    effect: "write",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", minLength: 1 },
+        body: { type: "string", description: "Markdown" },
+        priority: {
+          type: "boolean",
+          description: "false files it under Other (default Priority)",
+        },
+        taskId: TASK_ID,
+        buttons: {
+          type: "array",
+          maxItems: 6,
+          items: {
+            type: "object",
+            properties: {
+              label: { type: "string", minLength: 1 },
+              action: { enum: POSTABLE_ACTIONS },
+              run: { type: "string", description: "Registry command id" },
+              with: { type: "object" },
+            },
+            required: ["label"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["title"],
+      additionalProperties: false,
+    },
+    async run(args, { host, caller }) {
+      const raw = Array.isArray(args.buttons)
+        ? (args.buttons as Array<Record<string, unknown>>)
+        : [];
+      const buttons = raw.map((button, index) =>
+        inboxButtonFrom(button, index),
+      );
+      const taskId = str(args, "taskId") ?? caller.taskId;
+      const body = str(args, "body");
+      const item = await host.postInboxItem({
+        kind:
+          caller.kind === "agent"
+            ? "agent"
+            : caller.kind === "automation"
+              ? "rule"
+              : "command",
+        source: caller.kind === "agent" ? "agent" : "harbormaster",
+        title: requireStr(args, "title"),
+        ...(body !== undefined ? { body } : {}),
+        ...(args.priority === false ? { priority: false } : {}),
+        buttons,
+        ...(taskId ? { taskId } : {}),
+        ...(caller.automationId ? { ruleId: caller.automationId } : {}),
+      });
+      return done(`Posted inbox item ${item.id}`, {
+        result: item,
+        ...(taskId ? { taskId } : {}),
+      });
+    },
+  },
+  {
+    id: "message.approve",
+    title: "Approve a task message",
+    description:
+      "Deliver a message waiting for approval. The user's gate: agents cannot run it.",
+    effect: "write",
+    agents: false,
+    inputSchema: {
+      type: "object",
+      properties: { messageId: { type: "string", minLength: 1 } },
+      required: ["messageId"],
+      additionalProperties: false,
+    },
+    async run(args, { host }) {
+      const message = await host.commands.approveMessage(
+        requireStr(args, "messageId"),
+      );
+      return done(`Approved (${message.status})`, { result: message });
+    },
+  },
+  {
+    id: "message.reject",
+    title: "Reject a task message",
+    description:
+      "Reject a message waiting for approval. The user's gate: agents cannot run it.",
+    effect: "write",
+    agents: false,
+    inputSchema: {
+      type: "object",
+      properties: { messageId: { type: "string", minLength: 1 } },
+      required: ["messageId"],
+      additionalProperties: false,
+    },
+    async run(args, { host }) {
+      const message = await host.commands.rejectMessage(
+        requireStr(args, "messageId"),
+      );
+      return done("Rejected", { result: message });
+    },
+  },
+  {
+    id: "automations.enable",
+    title: "Turn automations on or off",
+    description: "Pause or resume every automation.",
+    effect: "write",
+    inputSchema: {
+      type: "object",
+      properties: { enabled: { type: "boolean" } },
+      required: ["enabled"],
+      additionalProperties: false,
+    },
+    async run(args, { host }) {
+      const enabled = args.enabled === true;
+      await host.commands.setAutomationsEnabled(enabled);
+      return done(enabled ? "Automations on" : "Automations paused");
+    },
+  },
+  {
+    id: "source.enable",
+    title: "Turn an event source on or off",
+    description: "Enable or disable one event source (`github`, an addon id).",
+    effect: "write",
+    inputSchema: {
+      type: "object",
+      properties: {
+        source: { type: "string", minLength: 1 },
+        enabled: { type: "boolean" },
+      },
+      required: ["source", "enabled"],
+      additionalProperties: false,
+    },
+    async run(args, { host }) {
+      const source = requireStr(args, "source");
+      const enabled = args.enabled === true;
+      await host.commands.setSourceEnabled(source, enabled);
+      return done(`${source} ${enabled ? "on" : "off"}`);
+    },
+  },
+  {
+    id: "board.refresh",
+    title: "Refresh the board",
+    description: "Re-read PRs and worktrees and run the automations once, now.",
+    effect: "write",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    async run(_args, { host, protectedPaths }) {
+      const result = await host.commands.refresh({
+        protectedPaths: [...protectedPaths],
+      });
+      return done(
+        result.warnings.length
+          ? `Refreshed with ${result.warnings.length} warning${result.warnings.length === 1 ? "" : "s"}: ${result.warnings.join("; ")}`
+          : "Refreshed",
+        { result },
+      );
+    },
+  },
+];
+
+/** A posted button: exactly one of `action` / `run`; a `run` names a known command whose arguments fit. */
+function inboxButtonFrom(
+  button: Record<string, unknown>,
+  index: number,
+): InboxButton {
+  const label = String(button.label);
+  const withArgs =
+    button.with && typeof button.with === "object"
+      ? (button.with as Record<string, unknown>)
+      : undefined;
+  const run = typeof button.run === "string" ? button.run : undefined;
+  const action = typeof button.action === "string" ? button.action : undefined;
+  if (run && action) {
+    throw new Error(`Button "${label}": give either action or run, not both`);
+  }
+  if (run) {
+    validateCommandArgs(run, withArgs ?? {});
+    return {
+      id: `b${index}`,
+      label,
+      action: "run",
+      command: run,
+      ...(withArgs ? { with: withArgs } : {}),
+    };
+  }
+  if (!action || !POSTABLE_ACTIONS.includes(action)) {
+    throw new Error(
+      `Button "${label}": action must be one of ${POSTABLE_ACTIONS.join(", ")}, or give run`,
+    );
+  }
+  return {
+    id: `b${index}`,
+    label,
+    action: action as InboxButton["action"],
+    ...(withArgs ? { with: withArgs } : {}),
+  };
+}
+
+const ajv = new Ajv({ allErrors: true, strict: false, coerceTypes: true });
+const validators = new Map<string, ValidateFunction>();
+
+function findSpec(id: string): CommandSpec {
+  const spec = SPECS.find((candidate) => candidate.id === id);
+  if (!spec) {
+    throw new Error(
+      `Unknown command "${id}". Available: ${SPECS.map((s) => s.id).join(", ")}`,
+    );
+  }
+  return spec;
+}
+
+function describeError(error: ErrorObject): string {
+  const where = error.instancePath
+    ? error.instancePath.slice(1).replace(/\//g, ".")
+    : "args";
+  if (error.keyword === "additionalProperties") {
+    return `${where}: unknown argument "${String(error.params.additionalProperty)}"`;
+  }
+  if (error.keyword === "required") {
+    return `${where}: missing "${String(error.params.missingProperty)}"`;
+  }
+  return `${where} ${error.message ?? "is invalid"}`;
+}
+
+/**
+ * Checks `args` against the command's schema and returns the coerced copy
+ * (templated automation values arrive as strings: "true" → true, "12" → 12).
+ */
+export function validateCommandArgs(
+  id: string,
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  const spec = findSpec(id);
+  let validate = validators.get(id);
+  if (!validate) {
+    validate = ajv.compile(spec.inputSchema as object);
+    validators.set(id, validate);
+  }
+  const copy = structuredClone(args);
+  if (!validate(copy)) {
+    throw new Error(
+      `${id}: ${(validate.errors ?? []).map(describeError).join("; ")}`,
+    );
+  }
+  return copy;
+}
+
+/** The registry as `listCommands` shows it. */
+export function listRegistryCommands(): CommandInfo[] {
+  return SPECS.map(
+    (spec): CommandInfo => ({
+      id: spec.id,
+      title: spec.title,
+      description: spec.description,
+      effect: spec.effect,
+      inputSchema: spec.inputSchema as CommandInputSchema,
+      ...(spec.agents === false ? { agents: false as const } : {}),
+    }),
+  );
+}
+
+/** The registry entry's effect (throws for an unknown id). */
+export function commandEffect(id: string): CommandInfo["effect"] {
+  return findSpec(id).effect;
+}
+
+/**
+ * Runs one entry: validate, apply the caller rules, ask first when
+ * destructive and not confirmed (automations never ask), then run.
+ */
+export async function runRegistryCommand(
+  id: string,
+  rawArgs: Record<string, unknown>,
+  context: CommandRunContext,
+): Promise<RunCommandResult> {
+  const spec = findSpec(id);
+  const args = validateCommandArgs(id, rawArgs);
+  const { caller } = context;
+  if (caller.kind === "agent") {
+    if (spec.agents === false) {
+      throw new Error(`${id} is the user's: agents cannot run it`);
+    }
+    if (
+      spec.notOwnTask &&
+      caller.taskId &&
+      args[spec.notOwnTask] === caller.taskId
+    ) {
+      throw new Error(
+        `${id}: an agent cannot finish its own task. Report with report_status; the user or an automation finishes it.`,
+      );
+    }
+  }
+  const confirmed = context.confirmed || caller.kind === "automation";
+  if (spec.effect === "destructive" && !confirmed && !spec.asksItself) {
+    return {
+      status: "needs-confirmation",
+      title: `${spec.title}?`,
+      message: spec.description,
+      lines: [],
+    };
+  }
+  return spec.run(args, { ...context, confirmed });
+}
