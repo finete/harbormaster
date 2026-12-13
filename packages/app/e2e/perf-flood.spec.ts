@@ -22,6 +22,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -138,6 +139,60 @@ while [ ! -f "${trigger}" ]; do sleep 0.1; done
 ) &
 while true; do cat '${recording}'; done
 `;
+}
+
+/**
+ * Why the drag to In progress produced no worktree, for the failure message:
+ * where dnd-kit says the card dropped (its screen-reader announcement:
+ * "dropped on the In progress column" / "dropped outside the board"),
+ * which column the card is in now, any error toast (a rejected Start
+ * shows only as a toast), and main.log's start path (`[ipc]`, `core:git`,
+ * `core:worktree`, `core:launch`, errors). One flaky run of this spec had
+ * only "received undefined" to go on, and its artifacts did not survive.
+ */
+async function describeStart(
+  window: Page,
+  taskId: string,
+  stateDir: string,
+): Promise<string> {
+  const page = await window
+    .evaluate((id) => {
+      const card = document.querySelector(`[data-testid="card-${id}"]`);
+      return {
+        announcements: [
+          ...document.querySelectorAll('[id^="DndLiveRegion"]'),
+        ].map((node) => node.textContent ?? ""),
+        cardColumn:
+          card
+            ?.closest("[data-board-column]")
+            ?.getAttribute("data-board-column") ?? null,
+        toasts:
+          document.querySelector('[data-testid="toast-host"]')?.textContent ??
+          "",
+      };
+    }, taskId)
+    .catch((error: unknown) => ({ unreadable: String(error) }));
+  let mainLog: string[];
+  try {
+    mainLog = readFileSync(
+      path.join(stateDir, "electron-profile", "logs", "main.log"),
+      "utf8",
+    )
+      .split("\n")
+      .filter((line) =>
+        /\[(ipc|core:git|core:worktree|core:launch)\]|\[(WARN|ERROR)\]|uncaught/i.test(
+          line,
+        ),
+      )
+      .slice(-20);
+  } catch (error) {
+    mainLog = [`main.log unreadable: ${String(error)}`];
+  }
+  return [
+    `renderer: ${JSON.stringify(page)}`,
+    "main.log (start path):",
+    ...mainLog,
+  ].join("\n");
 }
 
 interface RendererStats {
@@ -455,18 +510,25 @@ test.describe("perf: UI stays responsive while a pi pane floods output", () => {
     if (!cardTestId) throw new Error("card missing data-testid");
     const taskId = cardTestId.replace("card-", "");
     await dragTo(window, card, window.getByTestId("column-in-progress"));
-    await expect
-      .poll(
-        async () =>
-          (
-            await window.evaluate(
-              (id) => window.harbormaster.core.getTaskWorkspace(id),
-              taskId,
-            )
-          )?.worktreePath,
-        { timeout: 20_000 },
-      )
-      .toBeTruthy();
+    // Dropping on In progress is Start: core creates the worktree.
+    try {
+      await expect
+        .poll(
+          async () =>
+            (
+              await window.evaluate(
+                (id) => window.harbormaster.core.getTaskWorkspace(id),
+                taskId,
+              )
+            )?.worktreePath,
+          { timeout: 20_000 },
+        )
+        .toBeTruthy();
+    } catch (error) {
+      throw new Error(
+        `The drop on In progress started no worktree.\n${await describeStart(window, taskId, path.join(root, "state"))}\n\n${String(error)}`,
+      );
+    }
     await cardLocator(window, title).click();
     const panel = window.getByTestId("terminal-panel").first();
     await expect(panel).toContainText("fake-pi ready", { timeout: 20_000 });
