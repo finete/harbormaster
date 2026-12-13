@@ -65,16 +65,21 @@ export async function dragTo(
 }
 
 /**
- * Mid-gesture: the drag is still live (its overlay is up). dnd-kit's
- * PointerSensor cancels a drag on any window `resize` or `visibilitychange`,
- * and macOS fires one at the (offscreen) test window when the display
- * layout changes (a display attached or waking): the drag then silently
- * ends, and whatever the spec waits for next (a drop preview, a moved card)
- * never comes. Say so here, at the gesture, rather than in that wait.
+ * Mid-gesture: the drag is still live. dnd-kit's PointerSensor cancels a
+ * drag on any window `resize` or `visibilitychange`, and macOS fires one at
+ * the (offscreen) test window when the display layout changes (a display
+ * attached or waking): the drag then silently ends, and whatever the spec
+ * waits for next (a drop preview, a moved card) never comes. Say so here, at
+ * the gesture, rather than in that wait.
+ *
+ * Liveness is the in-flow source card's `aria-pressed` (dnd-kit's
+ * useDraggable sets it only while that card is the active drag), not the
+ * overlay: on a cancel the overlay stays up for its 250 ms drop animation,
+ * so a cancel late in the gesture would still pass an overlay check.
  */
 export async function expectDragLive(window: Page): Promise<void> {
   await expect(
-    window.getByTestId("drag-overlay-card"),
+    window.locator('[data-testid^="card-"][aria-pressed="true"]'),
     "the drag was cancelled mid-gesture (a window resize or visibilitychange, e.g. a display attached or waking, cancels a dnd-kit drag)",
   ).toHaveCount(1, { timeout: 2_000 });
 }

@@ -480,7 +480,8 @@ test.describe("perf: UI stays responsive while a pi pane floods output", () => {
     ];
 
     // Let the flood reach steady state before sampling: wait until main has
-    // forwarded at least one whole replay of the recording to the renderer.
+    // forwarded at least one whole replay of the recording to the renderer
+    // (far past the IPC batcher's first 64K window, so no settle sleep).
     // Not a screen check: the loop redraws the pane continuously, so any
     // text is on screen only for its slice of each replay (Pi's startup
     // header, "escape interrupt", is in about 1 in 12 samples idle and 1 in
@@ -494,10 +495,6 @@ test.describe("perf: UI stays responsive while a pi pane floods output", () => {
         timeout: 20_000,
       })
       .toBeGreaterThan(replayChars);
-    // Intentional fixed wait: the counter confirms the flood started, but the
-    // IPC batcher needs ~1s to fill its first 64K window to steady-state
-    // throughput. There is no observable signal for "batcher at peak rate".
-    await window.waitForTimeout(1_500);
 
     const flood = await measurePhase(app, window, hoverTargets);
     console.log(

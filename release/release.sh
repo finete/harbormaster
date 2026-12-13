@@ -176,7 +176,8 @@ echo "release: $TAG  (tap: $TAP_DIR${DRY_RUN:+, dry-run=$DRY_RUN})"
 # The gate holds its own wake assertion (scripts/gate.mjs holdWakeAssertion
 # says why); this one also covers the real smoke and the dist build after
 # it: an unattended release must not idle-sleep or power its display on/off.
-if [[ "$(uname)" == Darwin ]]; then
+# A dry run only prints those steps, so it holds nothing.
+if [[ $DRY_RUN -eq 0 && "$(uname)" == Darwin ]]; then
   caffeinate -d -i -u -w $$ &
 fi
 

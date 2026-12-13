@@ -130,9 +130,12 @@ function runStep(step) {
  * `-u` wakes a display that is off before any spec starts (it lapses after
  * 5 s), `-d -i` keep display and system awake, `-w` ends both with the
  * gate however the gate ends. A dock plugged in mid-run still re-lays out.
+ * Only runs that include the app e2e step hold it: the other steps take
+ * seconds and launch no windows, so `--only=lint` must not wake a display.
  */
 function holdWakeAssertion() {
   if (process.platform !== "darwin") return;
+  if (only && !only.includes("e2e")) return;
   const caffeinate = spawn(
     "caffeinate",
     ["-d", "-i", "-u", "-w", String(process.pid)],
