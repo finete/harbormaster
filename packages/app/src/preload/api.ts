@@ -544,6 +544,7 @@ export interface HarbormasterApi {
       taskId: string,
       options?: { force?: ToDoneForce },
     ): Promise<ToDoneResult>;
+    deleteArchivedTask(taskId: string): Promise<void>;
     /** Import existing work (docs/import.md): what can be imported. See `CoreCommands.listImportCandidates`. */
     listImportCandidates(
       input?: ListImportCandidatesInput,

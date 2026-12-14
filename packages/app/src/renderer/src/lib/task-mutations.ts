@@ -374,6 +374,33 @@ export function archiveTaskMutation(taskId: string): Promise<void> {
   return completeTaskMutation(taskId, "archiveTask");
 }
 
+export async function deleteArchivedTaskMutation(task: Task): Promise<void> {
+  if (!task.archivedAt) return;
+  try {
+    const reviewUrl = reviewUrlFor(task.id);
+    const unsent = await unsentReviewComments(reviewUrl);
+    const confirmed = await requestConfirm({
+      key: null,
+      title: "Delete archived task permanently?",
+      message: `“${task.title}” will be removed from Harbormaster. This cannot be undone.`,
+      lines: [
+        ...(task.repositoryId
+          ? [
+              "Harbormaster also removes any remaining clean worktree it owns for this task.",
+            ]
+          : []),
+        ...(unsent > 0 ? [doneLosesCommentsLine(unsent)] : []),
+      ],
+      confirmLabel: "Delete permanently",
+    });
+    if (!confirmed) return;
+    await window.harbormaster.core.deleteArchivedTask(task.id);
+    await endReviewSession(reviewUrl);
+  } catch (error) {
+    pushToast(describeThrown(error), "error");
+  }
+}
+
 async function completeTaskMutation(
   taskId: string,
   verb: "toDone" | "archiveTask",

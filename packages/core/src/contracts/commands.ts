@@ -330,6 +330,7 @@ export interface RefreshOptions {
 }
 
 export interface DeleteTaskOptions {
+  archivedOnly?: boolean;
   /**
    * Leave the task's worktree (and branch) on disk. By default delete also
    * removes the worktree, its PR-review sibling checkouts, and a merged
