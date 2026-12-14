@@ -10,7 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AuditEntry } from "../src/contracts/automations.js";
+import type { CoreCommands } from "../src/contracts/commands.js";
 import { createCore } from "../src/index.js";
+import { runRegistryCommand } from "../src/manager/command-registry.js";
 import { dispatchToolCall } from "../src/tools/catalog.js";
 import { dispatchOpCall } from "../src/tools/ops.js";
 
@@ -73,8 +75,8 @@ describe("command registry", () => {
     );
   });
 
-  it("validates arguments with readable errors and coerces templated strings", async () => {
-    const core = await setup();
+  it("validates arguments with readable errors, coercing only an automation's templated strings", async () => {
+    const core = await setup({}, true);
     const user = { caller: { kind: "user" as const } };
     await expect(
       core.commands.runCommand("task.fly", {}, user),
@@ -89,11 +91,18 @@ describe("command registry", () => {
         user,
       ),
     ).rejects.toThrow(/unknown argument "colour"/);
-    // "false" (a rendered template) is a boolean false.
+    // A person's or agent's null / "false" is not a boolean: nothing pauses.
+    for (const enabled of [null, "false"]) {
+      await expect(
+        core.commands.runCommand("automations.enable", { enabled }, user),
+      ).rejects.toThrow(/enabled must be boolean/);
+    }
+    expect((await core.commands.listAutomations()).enabled).toBe(true);
+    // An automation's "false" (a rendered template) is a boolean false.
     await core.commands.runCommand(
       "automations.enable",
       { enabled: "false" },
-      user,
+      { caller: { kind: "automation", automationId: "a" }, confirmed: true },
     );
     expect((await core.commands.listAutomations()).enabled).toBe(false);
   });
@@ -117,7 +126,21 @@ describe("command registry", () => {
       "waiting-on-reply",
     );
 
-    for (const id of ["task.done", "task.drop", "task.archive"]) {
+    // A stage's on-entry action (push, PR, merge) is the user's.
+    await expect(
+      core.commands.runCommand(
+        "task.move",
+        { taskId: task.id, stage: "waiting-on-reply", enter: true },
+        agent,
+      ),
+    ).rejects.toThrow(/agents cannot run a stage's on-entry action/);
+
+    for (const id of [
+      "task.done",
+      "task.drop",
+      "task.archive",
+      "task.delete",
+    ]) {
       await expect(
         core.commands.runCommand(
           id,
@@ -164,9 +187,11 @@ describe("command registry", () => {
       ),
     ).toEqual([
       "task.move applied agent",
+      "task.move failed agent",
       "task.done failed agent",
       "task.drop failed agent",
       "task.archive failed agent",
+      "task.delete failed agent",
       "message.approve failed agent",
       "task.done applied agent",
     ]);
@@ -211,11 +236,33 @@ describe("command registry", () => {
     });
     if (!item) throw new Error("no item");
 
-    // Archive asks first and leaves the item open.
+    // An agent's button asks first even for a plain write, naming the
+    // command: the label is the agent's words, the command is what runs.
+    const renameAsked = await core.commands.resolveInboxItem(item.id, {
+      buttonId: "b0",
+    });
+    expect(renameAsked.command).toMatchObject({
+      status: "needs-confirmation",
+      title: "Rename?",
+      lines: [
+        `Posted by an agent: runs task.rename {"taskId":"${task.id}","title":"Feature (reviewed)"}`,
+      ],
+    });
+    expect((await core.commands.getTask(task.id))?.title).toBe("Feature");
+
+    // Archive asks first (its own question, naming the command too) and
+    // leaves the item open.
     const asked = await core.commands.resolveInboxItem(item.id, {
       buttonId: "b1",
     });
-    expect(asked.command).toMatchObject({ status: "needs-confirmation" });
+    expect(asked.command).toMatchObject({
+      status: "needs-confirmation",
+      title: `Archive "Feature"?`,
+    });
+    if (asked.command?.status !== "needs-confirmation") throw new Error();
+    expect(asked.command.lines[0]).toMatch(
+      /^Posted by an agent: runs task\.archive/,
+    );
     expect(asked.item.resolvedAt).toBeUndefined();
     expect((await core.commands.getTask(task.id))?.archivedAt).toBeUndefined();
 
@@ -289,6 +336,21 @@ describe("command registry", () => {
         user,
       ),
     ).rejects.toThrow(/task.move: args: missing "stage"/);
+    // An agent's button can't borrow the user's press for the user's gate.
+    await expect(
+      core.commands.runCommand(
+        "inbox.post",
+        {
+          title: "All good?",
+          buttons: [
+            { label: "OK", run: "message.approve", with: { messageId: "m" } },
+          ],
+        },
+        { caller: { kind: "agent", taskId: "t" } },
+      ),
+    ).rejects.toThrow(
+      /message.approve is the user's; an agent's button cannot run it/,
+    );
     expect(await core.commands.listInbox()).toEqual([]);
   });
 
@@ -342,6 +404,182 @@ describe("command registry", () => {
     ).toEqual(["task.rename automation", "task.move user"]);
     expect(audit[0]?.caller.automationId).toBe("tidy");
   });
+
+  it("refuses board.refresh from an automation instead of waiting on the refresh it runs in", async () => {
+    const core = await setup(
+      {
+        "automations/general.yaml": `automations:
+  - id: loop
+    label: loop
+    on: harbormaster.task.appeared
+    do:
+      - action: run
+        with: { command: board.refresh }
+`,
+      },
+      true,
+    );
+    await core.commands.createTask({ title: "Seed", initialPrompt: "" });
+    // Both settle (before the fix the first never did, and every later
+    // refresh joined it).
+    await core.commands.refresh();
+    await core.commands.refresh();
+    const audit = commandEntries(await core.commands.listEvents());
+    expect(audit).toMatchObject([
+      {
+        command: "board.refresh",
+        outcome: "failed",
+        detail: "board.refresh cannot run from an automation",
+      },
+    ]);
+  });
+
+  it("automations check flags a run naming no command", async () => {
+    const core = await setup({
+      "automations/general.yaml": `automations:
+  - id: typo
+    label: typo
+    on: harbormaster.task.appeared
+    do:
+      - action: run
+        with: { command: task.mvoe, args: { taskId: "\${task.id}" } }
+      - action: inbox
+        with:
+          title: Hi
+          buttons:
+            - { label: Go, run: task.archvie }
+            - { label: Fine, run: task.get }
+            - { label: Later, action: snooze }
+`,
+    });
+    const { warnings } = await core.commands.automationsCheck();
+    expect(warnings.filter((w) => w.includes("unknown command"))).toEqual([
+      expect.stringMatching(
+        /^general\.yaml:\d+: automation typo: unknown command "task\.mvoe"/,
+      ),
+      expect.stringMatching(/unknown command "task\.archvie"/),
+    ]);
+  });
+
+  it("never lets an agent or automation lose work when finishing a task", async () => {
+    // A task whose Done would discard changes: only the user may confirm it.
+    const calls: unknown[] = [];
+    const commands = {
+      getTask: async () => ({ id: "t", title: "Dirty" }),
+      toDone: async (
+        _id: string,
+        options: { force?: { confirmed?: boolean } },
+      ) => {
+        calls.push(options.force);
+        if (options.force?.confirmed) return { task: { id: "t" } };
+        return {
+          requiresConfirmation: "done",
+          detail: "Dirty",
+          lines: ["3 uncommitted changes will be discarded."],
+          discardsChanges: true,
+        };
+      },
+    } as unknown as CoreCommands;
+    const host = { commands, postInboxItem: async () => ({}) as never };
+    for (const caller of [
+      { kind: "automation" as const, automationId: "a" },
+      { kind: "agent" as const, taskId: "other" },
+    ]) {
+      await expect(
+        runRegistryCommand(
+          "task.done",
+          { taskId: "t" },
+          { host, caller, protectedPaths: [], confirmed: true },
+        ),
+      ).rejects.toThrow(/would discard uncommitted changes: only the user/);
+    }
+    expect(
+      calls.every((force) => !(force as { confirmed?: boolean })?.confirmed),
+    ).toBe(true);
+    const byUser = await runRegistryCommand(
+      "task.done",
+      { taskId: "t" },
+      { host, caller: { kind: "user" }, protectedPaths: [], confirmed: true },
+    );
+    expect(byUser).toMatchObject({ status: "done" });
+  });
+
+  it("deletes a task after asking, and reads or changes settings (changing is the user's)", async () => {
+    const core = await setup();
+    const task = await core.commands.createTask({
+      title: "Scratch",
+      initialPrompt: "",
+    });
+    const user = { caller: { kind: "user" as const } };
+    const asked = await core.commands.runCommand(
+      "task.delete",
+      { taskId: task.id },
+      user,
+    );
+    expect(asked).toMatchObject({
+      status: "needs-confirmation",
+      title: `Delete "Scratch"?`,
+    });
+    expect(await core.commands.getTask(task.id)).toBeDefined();
+    await expect(
+      core.commands.runCommand(
+        "task.delete",
+        { taskId: task.id, discardChanges: true },
+        { caller: { kind: "agent", taskId: "other" }, confirmed: true },
+      ),
+    ).rejects.toThrow(/only the user can discard uncommitted changes/);
+    await core.commands.runCommand(
+      "task.delete",
+      { taskId: task.id },
+      { ...user, confirmed: true },
+    );
+    expect(await core.commands.getTask(task.id)).toBeUndefined();
+
+    const agent = { caller: { kind: "agent" as const, taskId: "t" } };
+    const read = await core.commands.runCommand(
+      "settings.get",
+      { query: "maxConcurrent" },
+      agent,
+    );
+    expect(read).toMatchObject({
+      status: "done",
+      summary: "launch.maxConcurrent = 6",
+    });
+    await expect(
+      core.commands.runCommand(
+        "settings.set",
+        { changes: { "messages.directRoutes": "any-task" } },
+        agent,
+      ),
+    ).rejects.toThrow(/user's: agents cannot run it/);
+    await core.commands.runCommand(
+      "settings.set",
+      { changes: { "launch.maxConcurrent": 4 } },
+      user,
+    );
+    expect(
+      (await core.commands.getSettings()).values["launch.maxConcurrent"],
+    ).toBe(4);
+    await expect(
+      core.commands.runCommand(
+        "settings.set",
+        { changes: { "launch.maxConcurrent": "lots" } },
+        user,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("refuses an agent approving a message through inbox resolve", async () => {
+    const core = await setup();
+    await expect(
+      dispatchOpCall(
+        core.commands,
+        "inbox_resolve",
+        { id: "approval:m1", button: "approve" },
+        { taskId: "t" },
+      ),
+    ).rejects.toThrow(/message.approve is the user's: agents cannot run it/);
+  });
 });
 
 describe("run_command / commands_list tools", () => {
@@ -362,6 +600,13 @@ describe("run_command / commands_list tools", () => {
     expect(listed.text).toContain("args: taskId*, stage*");
     // The user's gate is not offered to agents.
     expect(listed.text).not.toContain("message.approve");
+    const detailed = await dispatchToolCall(
+      core.commands,
+      "commands_list",
+      { query: "task.move", details: true },
+      { taskId: task.id },
+    );
+    expect(detailed.text).toContain('schema: {"type":"object"');
 
     await expect(
       dispatchToolCall(

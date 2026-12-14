@@ -298,44 +298,45 @@ const inboxResolve: OpDefinition = {
     if (!id) throw new Error("id is required");
     const pressed = str(args, "button")?.trim();
     if (id.startsWith(APPROVAL_ITEM_PREFIX)) {
+      // Through the registry as the real caller: an agent is refused
+      // (`message.approve` / `message.reject` are the user's gate).
       const messageId = id.slice(APPROVAL_ITEM_PREFIX.length);
       const verb = pressed?.toLowerCase();
-      if (verb === "approve") {
-        const message = await commands.approveMessage(messageId);
-        return {
-          text:
-            message.status === "failed"
-              ? `Not delivered: ${message.failureReason ?? "the target can no longer receive it"}`
-              : `Approved (${message.status})`,
-          details: { message },
-        };
-      }
-      if (
+      const bothWays =
         verb === APPROVE_BOTH_WAYS_BUTTON ||
-        verb === "approve and allow both ways"
-      ) {
-        const message = await commands.approveMessage(messageId, {
-          allowBothWays: true,
-        });
-        return {
-          text:
-            message.status === "failed"
-              ? `Not delivered: ${message.failureReason ?? "the target can no longer receive it"}. No direct messages were allowed.`
-              : `Approved (${message.status}); the two tasks may now message each other directly${
-                  message.releasedCount
-                    ? `; also released ${message.releasedCount} waiting message${message.releasedCount === 1 ? "" : "s"} between them`
-                    : ""
-                }`,
-          details: { message },
-        };
+        verb === "approve and allow both ways";
+      if (verb !== "approve" && verb !== "reject" && !bothWays) {
+        throw new Error(
+          `an approval resolves with approve, ${APPROVE_BOTH_WAYS_BUTTON} (task messages only) or reject`,
+        );
       }
-      if (verb === "reject") {
-        const message = await commands.rejectMessage(messageId);
+      const result = await commands.runCommand(
+        verb === "reject" ? "message.reject" : "message.approve",
+        { messageId, ...(bothWays ? { allowBothWays: true } : {}) },
+        { caller: commandCallerOf(caller) },
+      );
+      const message = (result.status === "done" ? result.result : undefined) as
+        | (TaskMessage & { releasedCount?: number })
+        | undefined;
+      if (verb === "reject" || !message) {
         return { text: "Rejected", details: { message } };
       }
-      throw new Error(
-        `an approval resolves with approve, ${APPROVE_BOTH_WAYS_BUTTON} (task messages only) or reject`,
-      );
+      if (message.status === "failed") {
+        return {
+          text: `Not delivered: ${message.failureReason ?? "the target can no longer receive it"}${bothWays ? ". No direct messages were allowed." : ""}`,
+          details: { message },
+        };
+      }
+      return {
+        text: bothWays
+          ? `Approved (${message.status}); the two tasks may now message each other directly${
+              message.releasedCount
+                ? `; also released ${message.releasedCount} waiting message${message.releasedCount === 1 ? "" : "s"} between them`
+                : ""
+            }`
+          : `Approved (${message.status})`,
+        details: { message },
+      };
     }
     const item = (
       await commands.listInbox({ includeSnoozed: true, includeResolved: true })
@@ -368,8 +369,8 @@ const inboxResolve: OpDefinition = {
     );
     if (result.command?.status === "needs-confirmation") {
       return {
-        text: formatRunCommandText(result.command).replace(
-          "Run it again with confirmed: true",
+        text: formatRunCommandText(
+          result.command,
           "Press it again with --confirmed",
         ),
         details: result,

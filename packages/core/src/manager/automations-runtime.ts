@@ -405,10 +405,13 @@ export class AutomationsRuntime {
     input: AutomationsCheckInput,
     tasks: readonly Task[],
     config: GlobalConfig,
+    /** Whether a `run` names a registry command (CoreManager passes the registry's check). */
+    isCommand?: (id: string) => boolean,
   ): Promise<AutomationsCheckResult> {
     const warnings: string[] = [];
     await this.prepareFolder();
     const files = await this.loadFiles(warnings, true);
+    if (isCommand) warnings.push(...unknownCommands(files, isCommand));
     const sources = await this.activeSources(config, warnings, true);
     const known = new Set(sources.all.map((source) => source.id));
     const states = new Map<string, SourceState>();
@@ -1123,6 +1126,42 @@ export class AutomationsRuntime {
       warnings.push(problem);
     }
   }
+}
+
+/**
+ * `run` actions and `run` buttons naming no registry command: the schema
+ * takes any string, so a typo would otherwise fail only when the event
+ * fires. A templated id (`${...}`) is left to run time.
+ */
+function unknownCommands(
+  files: readonly ParsedAutomationFile[],
+  isCommand: (id: string) => boolean,
+): string[] {
+  const problems: string[] = [];
+  for (const file of files) {
+    for (const automation of file.automations) {
+      for (const action of automation.do) {
+        const ids: unknown[] = [];
+        if (action.action === "run") ids.push(action.with?.command);
+        if (action.action === "inbox" && Array.isArray(action.with?.buttons)) {
+          for (const button of action.with.buttons as unknown[]) {
+            if (button && typeof button === "object" && "run" in button) {
+              ids.push((button as { run: unknown }).run);
+            }
+          }
+        }
+        for (const id of ids) {
+          if (typeof id !== "string" || id.includes("${") || isCommand(id)) {
+            continue;
+          }
+          problems.push(
+            `${file.file}:${action.line ?? automation.line}: automation ${automation.id}: unknown command "${id}" (harbormaster commands_list lists them)`,
+          );
+        }
+      }
+    }
+  }
+  return problems;
 }
 
 /** The file the audit log named before the rename (activity of old entries folds under it). */

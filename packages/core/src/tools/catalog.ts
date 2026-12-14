@@ -959,13 +959,16 @@ export function commandCallerOf(caller: ToolCaller): CommandCaller {
 }
 
 /** `run_command`'s answer as text: what happened, or the question and how to answer it. */
-export function formatRunCommandText(result: RunCommandResult): string {
+export function formatRunCommandText(
+  result: RunCommandResult,
+  retry = "Run it again with confirmed: true",
+): string {
   if (result.status === "done") return result.summary;
   return [
     `Needs confirmation: ${result.title}`,
     result.message,
     ...result.lines.map((line) => `- ${line}`),
-    "Nothing happened yet. Run it again with confirmed: true to go ahead.",
+    `Nothing happened yet. ${retry} to go ahead.`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -983,16 +986,21 @@ const commandsList: ToolDefinition = {
   name: "commands_list",
   title: "List the commands run_command can run",
   description:
-    "Every Harbormaster operation you can run with run_command (move, rename, nest, reopen, finish or archive tasks, post inbox items with buttons, turn automations or sources on/off, ...), each with its arguments (* = required) and effect. `query` filters by id or title. Pass `details` for full JSON Schemas.",
+    "Every Harbormaster operation you can run with run_command (move, rename, nest, reopen, finish, archive or delete tasks, post inbox items with buttons, read settings, turn automations or sources on/off, ...), each with its arguments (* = required) and effect. `query` filters by id or title; `details: true` adds each command's full JSON Schema.",
   inputSchema: {
     type: "object",
     properties: {
       query: { type: "string", description: "Substring of an id or title" },
+      details: {
+        type: "boolean",
+        description: "Include each command's JSON Schema",
+      },
     },
     additionalProperties: false,
   },
   async handler(args, { commands, caller }) {
     const query = readString(args, "query")?.toLowerCase();
+    const details = readBoolean(args, "details") === true;
     const agent = Boolean(caller.taskId);
     const infos = commands
       .listCommands()
@@ -1007,7 +1015,7 @@ const commandsList: ToolDefinition = {
       ? infos
           .map(
             (info) =>
-              `${info.id} (${info.effect}): ${info.description}\n    args: ${argumentNames(info)}`,
+              `${info.id} (${info.effect}): ${info.description}\n    args: ${argumentNames(info)}${details ? `\n    schema: ${JSON.stringify(info.inputSchema)}` : ""}`,
           )
           .join("\n")
       : "No matching commands.";
@@ -1019,7 +1027,7 @@ const runCommand: ToolDefinition = {
   name: "run_command",
   title: "Run a Harbormaster command",
   description:
-    'Run one command from commands_list by id, e.g. { command: "task.move", args: { taskId, stage: "waiting" } }. Destructive commands (task.done, task.drop, task.archive) first answer with what they would do; run again with confirmed: true to go ahead. You may move your own task between stages, but never finish, drop or archive it: report with report_status instead.',
+    'Run one command from commands_list by id, e.g. { command: "task.move", args: { taskId, stage: "waiting" } }. Destructive commands (task.done, task.drop, task.archive, task.delete) first answer with what they would do; run again with confirmed: true to go ahead. They never discard uncommitted changes or delete an unmerged branch for you: that is left to the user. You may move your own task between stages (without enter: a stage\'s on-entry action, like merging, is the user\'s), but never finish, drop, archive or delete it: report with report_status instead.',
   inputSchema: {
     type: "object",
     properties: {

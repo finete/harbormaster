@@ -43,7 +43,7 @@ control the other:
 | 17 | Terminal renderer | xterm's DOM renderer only; no `@xterm/addon-webgl`. See "Terminal renderer: DOM" below. |
 | 18 | Release re-platforming (2026-11-11) | See `docs/release-plan.md`. Supersedes #13's "extension-driven presence" and the mover engine: agent status via OSC 7501 parsed by the pty owner; one core tool catalog exposed as MCP + `harbormaster` CLI over a local socket; per-agent glue is inbox delivery only; board automation is an event → condition → action rules engine (CloudEvents + CEL + YAML, addon sources); one inbox for everything needing a human; TUI board and pi-home migration deleted. |
 | 19 | Column names | **Revised 2026-11-30 by `docs/language.md` N4:** phases Backlog / In progress / Waiting / Done; types own stages. Original: the second column is **Working** (`working`), not Dev; rules `move` targets equal the state ids (`working \| awaiting \| done`); an agent mid-turn is **running**, never "working". See "Column names: Working, and running agents" below. |
-| 20 | Command registry (2026-12-13) | See `docs/commands.md`. Every operation agents, automations and inbox buttons run is one registry entry (dotted id, JSON Schema, effect) mapped onto a core command, reached through `run_command` / `commands_list` (MCP + CLI), the `run` automation action and `run` inbox buttons. Destructive commands ask first; non-read runs are audited with who ran them. Revises "agents never move their own card": agents move their own card, never finish it. |
+| 20 | Command registry (2026-12-13) | See `docs/commands.md`. Every operation agents, automations and inbox buttons run is one registry entry (dotted id, JSON Schema, effect) mapped onto a core command, reached through `run_command` / `commands_list` (MCP + CLI), the `run` automation action and `run` inbox buttons. Destructive commands ask first; non-read runs are audited with who ran them. Revises "agents never move their own card": agents move their own card, never finish or delete it, and never run a stage's on-entry action (merge). Only the user loses work: an agent's or automation's Done that would discard changes or an unmerged branch is refused. Settings changes are the user's (Kandev keeps them to a separate configuration agent). |
 
 ## Layering
 
@@ -90,7 +90,7 @@ launch and never adds a row. `launch.maxConcurrent`
 everything and marks mid-turn launches `interrupted` (no auto-resume;
 queued launches start when the app comes up). **Revised 2026-12-13
 (`docs/commands.md`):** agents may move their own card between stages
-(`run_command task.move`, as in Kandev), but never finish, drop or archive
+(`run_command task.move`, as in Kandev), but never finish, drop, archive or delete
 their own task: the user or an automation does, and the agent reports with
 `report_status`. (Was: "Board columns stay with the movers: agents never
 move their own card.") A kickoff contract

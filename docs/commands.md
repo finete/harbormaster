@@ -15,12 +15,15 @@ a thin mapping onto an existing core command. The registry adds four things
 and nothing else:
 
 1. **Argument checks** against the schema, with readable errors (`task.move:
-   args: missing "stage"`). Templated strings are coerced (`"false"` → `false`).
+   args: missing "stage"`). Only an automation's templated strings are
+   coerced (`"false"` → `false`); from an agent or person, `null` or `"false"`
+   is not a boolean.
 2. **Caller rules** (below).
 3. **Ask first** for destructive commands: an unconfirmed run does nothing
    and answers `needs-confirmation` with what it would do (the same lines the
    Done dialog shows). Running it again with `confirmed: true` goes ahead.
-   Automations never ask: the user wrote them.
+   The automation executor confirms (the user wrote the automation);
+   `runCommand` itself never assumes it from the caller kind.
 4. **An audit line** (`kind: "command"` in the events log) for every
    non-read run, applied or failed, naming who ran it: `agent` (with its
    task), `automation` (with its id) or `user`. It shows in the task's
@@ -30,29 +33,48 @@ and nothing else:
 
 | Caller | Who | Asks first? |
 |---|---|---|
-| `user` | An inbox button pressed in the app; the CLI from a plain shell (no `HARBORMASTER_TASK_ID`) | yes, for destructive |
+| `user` | An inbox button pressed in the app; the CLI from a plain shell (no `HARBORMASTER_TASK_ID`) | yes, for destructive; every button an agent posted |
 | `agent` | A task session (`run_command`, or pressing a button through `harbormaster inbox resolve`) | yes, for destructive |
-| `automation` | A `run` action | never |
+| `automation` | A `run` action | no (the executor confirms) |
 
 **Agents may move their own card, but never finish it.** Revised from "agents
 never move their own card" (design decision, 2026-12-13): an agent can
 `task.move` its own task between stages (Kandev's model), but `task.done`,
-`task.drop` and `task.archive` on its own task are refused. Done removes the
-worktree the agent is running in, and finishing is the user's (or an
-automation's) call; the agent reports with `report_status`. `moveTask`
-already refuses a Done stage, so a move can never finish a task either.
-`task.move` defaults `enter` (the stage's on-entry action: push + open PR,
-merge) to `false` for agents and automations and `true` for a person; an
-agent passes `enter: true` explicitly to push or merge.
+`task.drop`, `task.archive` and `task.delete` on its own task are refused.
+Done removes the worktree the agent is running in, and finishing is the
+user's (or an automation's) call; the agent reports with `report_status`.
+`moveTask` already refuses a Done stage, so a move can never finish a task
+either. `task.move`'s `enter` (the stage's on-entry action: push + open PR,
+merge) defaults to `true` for a person and `false` for automations; agents
+cannot pass it at all, since that would let an agent merge its own PR. An
+agent that wants a merge posts an inbox button the user presses.
+
+**Only the user loses work.** For an agent or an automation, Done, Drop and
+Archive ask core's question first and refuse when confirming would discard
+uncommitted changes or delete an unmerged branch (the same line an
+automation's `move: done` holds: it stays, ready to land). `task.delete`
+keeps an unmerged branch, refuses a dirty worktree, and only the user may
+pass `discardChanges`.
 
 **`agents: false` commands are the user's.** `message.approve` and
-`message.reject` are the gate agent messages pass through, so agents cannot
-run them, and `commands_list` does not offer them to agents.
+`message.reject` are the gate agent messages pass through, and `settings.set`
+could open that gate (`messages.directRoutes`), so agents cannot run them, and
+`commands_list` does not offer them to agents. `harbormaster inbox resolve
+approval:<id> approve` goes through `message.approve` as its real caller, so
+an agent is refused there too. (Kandev draws the same line: its task agents
+can delete and archive tasks, but only a separate configuration agent touches
+settings.)
 
 **A button never widens what its presser may run.** An inbox `run` button
 runs as whoever presses it: the user in the app, but an agent that presses a
 button through `harbormaster inbox resolve` stays an agent, so it cannot
-post itself a "Done" button and press it.
+post itself a "Done" button and press it. Nor can an agent post a button that
+runs an `agents: false` command, and every `run` button an agent posts asks
+the user first, naming the command and its arguments: the label is the
+agent's words, the command is what runs.
+
+**`board.refresh` is not for automations.** Automation actions run inside a
+refresh, so an action awaiting one would wait on itself.
 
 **Live panes are protected.** The host passes its live pane cwds
 (`protectedPaths`) with every run (the app's socket and inbox IPC do), so a
@@ -74,16 +96,21 @@ agents still running (the confirmation says so).
 | `task.reopen` | write | `reopenTask` |
 | `task.done` / `task.drop` | destructive | `toDone` (completed / dropped) |
 | `task.archive` | destructive | `archiveTask` |
+| `task.delete` | destructive | `deleteTask` |
 | `inbox.list` | read | `listInbox` |
 | `inbox.post` | write | a new inbox item with buttons (below) |
 | `message.approve` / `message.reject` | write, `agents: false` | `approveMessage` / `rejectMessage` |
 | `automations.enable` | write | `setAutomationsEnabled` |
 | `source.enable` | write | `setSourceEnabled` |
-| `board.refresh` | write | `refresh` |
+| `board.refresh` | write, not from automations | `refresh` |
+| `settings.get` | read | `getSettings` (the Settings page's keys) |
+| `settings.set` | write, `agents: false` | `updateSettings` (validated like the Settings page) |
 
-Not yet in the registry: deleting a task, settings, launching (agents keep
-`launch_task`, which carries the kickoff contract). Adding one is one entry
-in the table; nothing else changes.
+Launching: `task.create` with `start: true` creates and starts a task from a
+button or automation; agents keep `launch_task`, which carries the kickoff
+contract. Starting an agent on an existing card is the app's (it owns the
+panes), so it is not a core command. Adding a command is one entry in the
+table; nothing else changes.
 
 ## Surfaces
 
@@ -91,7 +118,7 @@ in the table; nothing else changes.
 without new glue:
 
 ```
-harbormaster commands_list [--query move]
+harbormaster commands_list [--query move] [--details]
 harbormaster run_command --command task.move --args '{"taskId":"…","stage":"waiting-on-reply"}'
 harbormaster run_command --command task.archive --args '{"taskId":"…"}' --confirmed
 ```
@@ -118,16 +145,18 @@ arguments:
   with:
     title: "Approved: ${task.title}"
     buttons:
-      - { label: Merge, run: task.move, with: { taskId: "${task.id}", stage: deploying, enter: true } }
+      - { label: Merge, run: task.move, with: { taskId: "${task.id}", stage: deploying } }
       - { label: Archive, run: task.archive, with: { taskId: "${task.id}" } }
       - { label: Later, action: snooze }
 ```
 
 Pressing it runs the command as the user. A destructive one opens the usual
 confirmation dialog first (the item stays open until confirmed); the result's
-summary shows as a toast with **Open** when it names a task. `inbox.post`
-checks every `run` button's command and arguments when the item is posted, so
-a broken button fails at the author, not at the user's click.
+summary shows as a toast with **Open** when it names a task. Both `inbox.post`
+and the `inbox` action check every `run` button's command and arguments when
+the item is posted, so a broken button fails at the author, not at the user's
+click; `harbormaster automations check` also flags a `run` that names no
+command.
 
 ## Transport
 

@@ -2,8 +2,9 @@
 // one entry per operation agents, automations and inbox buttons can run, each
 // a thin mapping onto an existing `CoreCommands` method. What the registry
 // itself owns: argument validation against each entry's schema, the caller
-// rules (agents never finish their own task; `agents: false` entries are the
-// user's), and one confirmation step for destructive entries. CoreManager
+// rules (agents never finish or delete their own task, never run a stage's
+// on-entry action; `agents: false` entries are the user's; only the user
+// ever loses work), and one confirmation step for destructive entries. CoreManager
 // runs it (`runCommand`) and records the audit line; frontends reach it only
 // through `CoreCommands.runCommand`.
 
@@ -35,17 +36,22 @@ export interface CommandRunContext {
   host: CommandHost;
   caller: CommandCaller;
   protectedPaths: readonly string[];
-  /** The caller said yes to the question (automations always have). */
+  /** The caller said yes to the question (the automation executor always does). */
   confirmed: boolean;
 }
 
 interface CommandSpec extends CommandInfo {
   /**
    * The argument naming a task an agent may not run this on when it is the
-   * agent's own (Done / Drop / Archive: the user or an automation finishes a
-   * task; the agent reports with `report_status`).
+   * agent's own (Done / Drop / Archive / Delete: the user or an automation
+   * finishes a task; the agent reports with `report_status`).
    */
   notOwnTask?: string;
+  /**
+   * Never from an automation action: `board.refresh` runs automations, so
+   * an action awaiting it would wait on the refresh it runs inside.
+   */
+  automations?: false;
   /** Destructive entry that builds its own question (with what it will lose). */
   asksItself?: true;
   run(
@@ -117,6 +123,20 @@ async function finishTask(
           outcome: verb === "Drop" ? "dropped" : "completed",
         });
   };
+  if (context.confirmed && context.caller.kind !== "user") {
+    // Agents and automations never lose work: the same question first, and
+    // a Done that would discard changes or delete an unmerged branch is
+    // left to the user (like an automation's `move: done`, which stays).
+    const question = await call({ leaveChildren: true });
+    if (
+      isToDoneConfirmation(question) &&
+      (question.discardsChanges || question.deletesUnmergedBranch)
+    ) {
+      throw new Error(
+        `${verb} of "${title}" would ${question.discardsChanges ? "discard uncommitted changes" : "delete an unmerged branch"}: only the user can do that (from the app, or an inbox button they press)`,
+      );
+    }
+  }
   if (context.confirmed) {
     const result = await call({ confirmed: true, leaveChildren: true });
     if (isToDoneConfirmation(result)) {
@@ -249,7 +269,7 @@ const SPECS: readonly CommandSpec[] = [
     id: "task.move",
     title: "Move a task to a stage",
     description:
-      "Move a task to another stage of its type (a stage id from `task.stages`, or a phase id: backlog, in-progress, waiting). Never into Done: use task.done / task.drop. Agents may move their own task. `enter` runs the stage's on-entry action (push + open PR, merge); default true for a person, false for agents and automations.",
+      "Move a task to another stage of its type (a stage id from `task.stages`, or a phase id: backlog, in-progress, waiting). Never into Done: use task.done / task.drop. Agents may move their own task. `enter` runs the stage's on-entry action (push + open PR, merge); default true for a person, false for automations; agents cannot pass it.",
     effect: "write",
     inputSchema: {
       type: "object",
@@ -272,6 +292,13 @@ const SPECS: readonly CommandSpec[] = [
     },
     async run(args, { host, caller }) {
       const taskId = requireStr(args, "taskId");
+      if (caller.kind === "agent" && args.enter === true) {
+        // On-entry actions push, open PRs and merge: landing is the user's
+        // (or their automation's). An agent asks with an inbox button.
+        throw new Error(
+          "task.move: agents cannot run a stage's on-entry action (enter: true). Move without it, or post an inbox button the user presses.",
+        );
+      }
       const enter =
         typeof args.enter === "boolean" ? args.enter : caller.kind === "user";
       const environmentId = str(args, "environmentId");
@@ -422,6 +449,63 @@ const SPECS: readonly CommandSpec[] = [
     run: (args, context) => finishTask("Archive", args, context),
   },
   {
+    id: "task.delete",
+    title: "Delete a task",
+    description:
+      "Remove a task from the board for good (no reopen), with its worktree unless `keepWorkspace`. Refuses while a session runs in the worktree, and when it has uncommitted changes unless `discardChanges` (the user's alone). An unmerged branch is kept. Never an agent's own task.",
+    effect: "destructive",
+    notOwnTask: "taskId",
+    asksItself: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: TASK_ID,
+        keepWorkspace: {
+          type: "boolean",
+          description: "Leave the worktree and branch on disk",
+        },
+        discardChanges: {
+          type: "boolean",
+          description: "Remove the worktree even with uncommitted changes",
+        },
+      },
+      required: ["taskId"],
+      additionalProperties: false,
+    },
+    async run(args, { host, caller, confirmed, protectedPaths }) {
+      const taskId = requireStr(args, "taskId");
+      const title = await taskTitle(host.commands, taskId);
+      const keepWorkspace = args.keepWorkspace === true;
+      const discardChanges = args.discardChanges === true;
+      if (discardChanges && caller.kind !== "user") {
+        throw new Error(
+          "task.delete: only the user can discard uncommitted changes",
+        );
+      }
+      if (!confirmed) {
+        return {
+          status: "needs-confirmation",
+          title: `Delete "${title}"?`,
+          message: "The task leaves the board for good; it can't be reopened.",
+          lines: [
+            keepWorkspace
+              ? "Its worktree and branch stay on disk."
+              : "Its worktree is removed (a merged branch too; an unmerged one is kept).",
+            ...(discardChanges && !keepWorkspace
+              ? ["Uncommitted changes in it are discarded."]
+              : []),
+          ],
+        };
+      }
+      await host.commands.deleteTask(taskId, {
+        protectedPaths,
+        ...(keepWorkspace ? { keepWorkspace: true } : {}),
+        ...(discardChanges ? { removeDirty: true } : {}),
+      });
+      return done(`Deleted: ${title}`, { taskId });
+    },
+  },
+  {
     id: "inbox.list",
     title: "List inbox items",
     description: "Open inbox items with their buttons.",
@@ -442,7 +526,7 @@ const SPECS: readonly CommandSpec[] = [
     id: "inbox.post",
     title: "Post an inbox item",
     description:
-      "Put an item in the user's inbox. Each button is a built-in `action` (openTask, createTask, dismiss, snooze) or `run`s a registry command with `with` as its arguments when the user presses it (destructive commands ask the user first). `taskId` defaults to the calling task.",
+      "Put an item in the user's inbox. Each button is a built-in `action` (openTask, createTask, dismiss, snooze) or `run`s a registry command with `with` as its arguments when the user presses it (destructive commands ask the user first; every `run` button an agent posts asks first, naming the command). An agent's button cannot run a command agents may not run. `taskId` defaults to the calling task.",
     effect: "write",
     inputSchema: {
       type: "object",
@@ -478,7 +562,7 @@ const SPECS: readonly CommandSpec[] = [
         ? (args.buttons as Array<Record<string, unknown>>)
         : [];
       const buttons = raw.map((button, index) =>
-        inboxButtonFrom(button, index),
+        inboxButtonFrom(button, index, caller),
       );
       const taskId = str(args, "taskId") ?? caller.taskId;
       const body = str(args, "body");
@@ -512,13 +596,21 @@ const SPECS: readonly CommandSpec[] = [
     agents: false,
     inputSchema: {
       type: "object",
-      properties: { messageId: { type: "string", minLength: 1 } },
+      properties: {
+        messageId: { type: "string", minLength: 1 },
+        allowBothWays: {
+          type: "boolean",
+          description:
+            "Also let the two tasks message each other directly from now on",
+        },
+      },
       required: ["messageId"],
       additionalProperties: false,
     },
     async run(args, { host }) {
       const message = await host.commands.approveMessage(
         requireStr(args, "messageId"),
+        args.allowBothWays === true ? { allowBothWays: true } : undefined,
       );
       return done(`Approved (${message.status})`, { result: message });
     },
@@ -584,8 +676,10 @@ const SPECS: readonly CommandSpec[] = [
   {
     id: "board.refresh",
     title: "Refresh the board",
-    description: "Re-read PRs and worktrees and run the automations once, now.",
+    description:
+      "Re-read PRs and worktrees and run the automations once, now. Not from an automation (it runs inside one).",
     effect: "write",
+    automations: false,
     inputSchema: {
       type: "object",
       properties: {},
@@ -603,12 +697,93 @@ const SPECS: readonly CommandSpec[] = [
       );
     },
   },
+  {
+    id: "settings.get",
+    title: "Read settings",
+    description:
+      "The Settings page's settings: each key with its value, default, type and help. `query` filters by key or title.",
+    effect: "read",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Substring of a key or title" },
+      },
+      additionalProperties: false,
+    },
+    async run(args, { host }) {
+      const query = str(args, "query")?.toLowerCase();
+      const snapshot = await host.commands.getSettings();
+      const settings = snapshot.description
+        .filter(
+          (setting) =>
+            !query ||
+            setting.key.toLowerCase().includes(query) ||
+            setting.title.toLowerCase().includes(query),
+        )
+        .map((setting) => ({
+          key: setting.key,
+          title: setting.title,
+          type: setting.type,
+          value: snapshot.values[setting.key] ?? null,
+          default: setting.default,
+          help: setting.help,
+          ...(setting.values ? { values: setting.values } : {}),
+          ...(setting.min !== undefined ? { min: setting.min } : {}),
+          ...(setting.max !== undefined ? { max: setting.max } : {}),
+        }));
+      return done(
+        settings
+          .map((setting) => `${setting.key} = ${JSON.stringify(setting.value)}`)
+          .join("; ") || "No matching settings",
+        { result: settings },
+      );
+    },
+  },
+  {
+    id: "settings.set",
+    title: "Change settings",
+    description:
+      'Set settings by key (`settings.get` lists them): `{ changes: { "launch.maxConcurrent": 4 } }`; `null` resets a key to its default. Checked like the Settings page. The user\'s: agents cannot run it.',
+    effect: "write",
+    agents: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        changes: {
+          type: "object",
+          minProperties: 1,
+          additionalProperties: {
+            type: ["boolean", "number", "string", "null"],
+          },
+        },
+      },
+      required: ["changes"],
+      additionalProperties: false,
+    },
+    async run(args, { host }) {
+      const changes = args.changes as Record<
+        string,
+        boolean | number | string | null
+      >;
+      await host.commands.updateSettings(changes);
+      return done(
+        `Settings: ${Object.entries(changes)
+          .map(([key, value]) =>
+            value === null
+              ? `${key} reset`
+              : `${key} = ${JSON.stringify(value)}`,
+          )
+          .join(", ")}`,
+      );
+    },
+  },
 ];
 
 /** A posted button: exactly one of `action` / `run`; a `run` names a known command whose arguments fit. */
 function inboxButtonFrom(
   button: Record<string, unknown>,
   index: number,
+  caller: CommandCaller,
 ): InboxButton {
   const label = String(button.label);
   const withArgs =
@@ -620,16 +795,7 @@ function inboxButtonFrom(
   if (run && action) {
     throw new Error(`Button "${label}": give either action or run, not both`);
   }
-  if (run) {
-    validateCommandArgs(run, withArgs ?? {});
-    return {
-      id: `b${index}`,
-      label,
-      action: "run",
-      command: run,
-      ...(withArgs ? { with: withArgs } : {}),
-    };
-  }
+  if (run) return runButton(index, label, run, withArgs, caller);
   if (!action || !POSTABLE_ACTIONS.includes(action)) {
     throw new Error(
       `Button "${label}": action must be one of ${POSTABLE_ACTIONS.join(", ")}, or give run`,
@@ -643,7 +809,46 @@ function inboxButtonFrom(
   };
 }
 
-const ajv = new Ajv({ allErrors: true, strict: false, coerceTypes: true });
+/**
+ * A `run` button, checked when it is posted (an unknown command or bad
+ * arguments fail at the author, never at the user's press): an agent's
+ * button never runs a command agents may not run (the press runs as the
+ * user). An automation's templated arguments are coerced and stored as
+ * such, so the press validates strictly.
+ */
+export function runButton(
+  index: number,
+  label: string,
+  command: string,
+  withArgs: Record<string, unknown> | undefined,
+  caller: CommandCaller,
+): InboxButton {
+  const spec = findSpec(command);
+  if (caller.kind === "agent" && spec.agents === false) {
+    throw new Error(
+      `Button "${label}": ${command} is the user's; an agent's button cannot run it`,
+    );
+  }
+  const args = validateCommandArgs(command, withArgs ?? {}, {
+    coerce: caller.kind === "automation",
+  });
+  return {
+    id: `b${index}`,
+    label,
+    action: "run",
+    command,
+    ...(withArgs ? { with: args } : {}),
+  };
+}
+
+// Coercion only for automations (templated values arrive as strings); an
+// agent's or person's `null` must not quietly pass as `false`.
+const strictAjv = new Ajv({ allErrors: true, strict: false });
+const coercingAjv = new Ajv({
+  allErrors: true,
+  strict: false,
+  coerceTypes: true,
+});
 const validators = new Map<string, ValidateFunction>();
 
 function findSpec(id: string): CommandSpec {
@@ -670,18 +875,23 @@ function describeError(error: ErrorObject): string {
 }
 
 /**
- * Checks `args` against the command's schema and returns the coerced copy
- * (templated automation values arrive as strings: "true" → true, "12" → 12).
+ * Checks `args` against the command's schema and returns a copy; `coerce`
+ * (automations' templated values arrive as strings) converts "true" → true,
+ * "12" → 12.
  */
 export function validateCommandArgs(
   id: string,
   args: Record<string, unknown>,
+  { coerce = false }: { coerce?: boolean } = {},
 ): Record<string, unknown> {
   const spec = findSpec(id);
-  let validate = validators.get(id);
+  const key = `${coerce ? "c" : "s"}\0${id}`;
+  let validate = validators.get(key);
   if (!validate) {
-    validate = ajv.compile(spec.inputSchema as object);
-    validators.set(id, validate);
+    validate = (coerce ? coercingAjv : strictAjv).compile(
+      spec.inputSchema as object,
+    );
+    validators.set(key, validate);
   }
   const copy = structuredClone(args);
   if (!validate(copy)) {
@@ -713,7 +923,7 @@ export function commandEffect(id: string): CommandInfo["effect"] {
 
 /**
  * Runs one entry: validate, apply the caller rules, ask first when
- * destructive and not confirmed (automations never ask), then run.
+ * destructive and not confirmed (the automation executor confirms), then run.
  */
 export async function runRegistryCommand(
   id: string,
@@ -721,8 +931,13 @@ export async function runRegistryCommand(
   context: CommandRunContext,
 ): Promise<RunCommandResult> {
   const spec = findSpec(id);
-  const args = validateCommandArgs(id, rawArgs);
   const { caller } = context;
+  const args = validateCommandArgs(id, rawArgs, {
+    coerce: caller.kind === "automation",
+  });
+  if (caller.kind === "automation" && spec.automations === false) {
+    throw new Error(`${id} cannot run from an automation`);
+  }
   if (caller.kind === "agent") {
     if (spec.agents === false) {
       throw new Error(`${id} is the user's: agents cannot run it`);
@@ -733,11 +948,11 @@ export async function runRegistryCommand(
       args[spec.notOwnTask] === caller.taskId
     ) {
       throw new Error(
-        `${id}: an agent cannot finish its own task. Report with report_status; the user or an automation finishes it.`,
+        `${id}: an agent cannot finish its own task (done, drop, archive or delete). Report with report_status; the user or an automation finishes it.`,
       );
     }
   }
-  const confirmed = context.confirmed || caller.kind === "automation";
+  const { confirmed } = context;
   if (spec.effect === "destructive" && !confirmed && !spec.asksItself) {
     return {
       status: "needs-confirmation",
@@ -746,5 +961,10 @@ export async function runRegistryCommand(
       lines: [],
     };
   }
-  return spec.run(args, { ...context, confirmed });
+  return spec.run(args, context);
+}
+
+/** Whether `id` names a registry command (`automationsCheck` flags typos). */
+export function isRegistryCommand(id: string): boolean {
+  return SPECS.some((spec) => spec.id === id);
 }

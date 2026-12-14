@@ -17,6 +17,7 @@ import type {
   SourceStateAccess,
 } from "../contracts/automations.js";
 import type {
+  CommandCaller,
   CommandInfo,
   RunCommandOptions,
   RunCommandResult,
@@ -331,7 +332,9 @@ import {
 } from "./automations-runtime.js";
 import {
   commandEffect,
+  isRegistryCommand,
   listRegistryCommands,
+  runButton,
   runRegistryCommand,
 } from "./command-registry.js";
 import { DoctorRuntime } from "./doctor-runtime.js";
@@ -3802,6 +3805,11 @@ export class CoreManager implements CoreCommands {
       move: (task, move, protectedPaths, warnings) =>
         this.executeAutomationMove(task, move, protectedPaths, warnings),
       inbox: async (input, provenance) => {
+        const caller: CommandCaller = {
+          kind: "automation",
+          automationId: provenance.ruleId,
+          ...(provenance.taskId ? { taskId: provenance.taskId } : {}),
+        };
         const item = await this.addInboxItem({
           kind: "rule",
           ...(provenance.source ? { source: provenance.source } : {}),
@@ -3813,13 +3821,13 @@ export class CoreManager implements CoreCommands {
           buttons: (input.buttons ?? []).map(
             (button, index): InboxButton =>
               button.run
-                ? {
-                    id: `b${index}`,
-                    label: String(button.label),
-                    action: "run",
-                    command: String(button.run),
-                    ...(button.with ? { with: button.with } : {}),
-                  }
+                ? runButton(
+                    index,
+                    String(button.label),
+                    String(button.run),
+                    button.with,
+                    caller,
+                  )
                 : {
                     id: `b${index}`,
                     label: String(button.label),
@@ -3851,6 +3859,9 @@ export class CoreManager implements CoreCommands {
               ...(provenance.taskId ? { taskId: provenance.taskId } : {}),
             },
             protectedPaths,
+            // The user wrote the automation: that is the yes (and the
+            // registry still never lets it lose work).
+            confirmed: true,
           },
         );
         return {
@@ -5731,7 +5742,12 @@ export class CoreManager implements CoreCommands {
       this.deps.tasks.listTasks(),
       this.deps.config.load(),
     ]);
-    return this.requireRules().check(input ?? {}, tasks, config);
+    return this.requireRules().check(
+      input ?? {},
+      tasks,
+      config,
+      isRegistryCommand,
+    );
   }
 
   async listAutomations(): Promise<AutomationsListing> {
@@ -5806,6 +5822,7 @@ export class CoreManager implements CoreCommands {
     let taskId: string | undefined;
     let taskIds: string[] | undefined;
     let undo: UndoImportResult | undefined;
+    let ranCommand: RunCommandResult | undefined;
     if (!button && options?.snoozeUntil) {
       if (Number.isNaN(Date.parse(options.snoozeUntil))) {
         throw new Error(`Not a time: ${options.snoozeUntil}`);
@@ -5861,30 +5878,19 @@ export class CoreManager implements CoreCommands {
       if (!button.command) {
         throw new Error(`Inbox item ${itemId}: run needs a command`);
       }
-      // As the person who pressed it (an agent pressing a button through
-      // the CLI stays an agent: a button never widens what its caller may run).
-      const command = await this.runCommand(button.command, button.with ?? {}, {
-        caller: options?.caller ?? { kind: "user" },
-        ...(options?.protectedPaths
-          ? { protectedPaths: options.protectedPaths }
-          : {}),
-        ...(options?.confirmed ? { confirmed: true } : {}),
-      });
+      const caller = options?.caller ?? { kind: "user" };
+      const command = await this.pressRunButton(
+        existing,
+        button,
+        caller,
+        options,
+      );
       // A question leaves the item open: the frontend asks, then presses again.
       if (command.status === "needs-confirmation") {
         return { item: existing, command };
       }
-      const item = await inbox.update(itemId, (current) => ({
-        ...current,
-        resolvedAt: now.toISOString(),
-        resolvedBy: button.id,
-      }));
-      this.deps.events.emit("inbox-changed", {});
-      return {
-        item: item ?? existing,
-        command,
-        ...(command.taskId ? { taskId: command.taskId } : {}),
-      };
+      ranCommand = command;
+      taskId = command.taskId;
     } else if (button?.action === "undoImport") {
       if (typeof button.with?.batchId !== "string") {
         throw new Error(`Inbox item ${itemId}: undoImport needs a batchId`);
@@ -5902,6 +5908,51 @@ export class CoreManager implements CoreCommands {
       ...(taskId ? { taskId } : {}),
       ...(taskIds ? { taskIds } : {}),
       ...(undo ? { undo } : {}),
+      ...(ranCommand ? { command: ranCommand } : {}),
+    };
+  }
+
+  /**
+   * A `run` button, as the person who pressed it (an agent pressing a
+   * button through the CLI stays an agent: a button never widens what its
+   * caller may run). An agent's button asks the user first whatever the
+   * command, naming it: its label is the agent's words, the command is
+   * what runs.
+   */
+  private async pressRunButton(
+    item: InboxItem,
+    button: InboxButton,
+    caller: CommandCaller,
+    options: ResolveInboxItemOptions | undefined,
+  ): Promise<RunCommandResult> {
+    const id = button.command ?? "";
+    const args = button.with ?? {};
+    const run = (confirmed: boolean) =>
+      this.runCommand(id, args, {
+        caller,
+        ...(options?.protectedPaths
+          ? { protectedPaths: options.protectedPaths }
+          : {}),
+        ...(confirmed ? { confirmed: true } : {}),
+      });
+    const confirmed = options?.confirmed === true;
+    if (item.kind !== "agent" || caller.kind !== "user" || confirmed) {
+      return run(confirmed);
+    }
+    const posted = `Posted by an agent: runs ${id}${Object.keys(args).length ? ` ${JSON.stringify(args)}` : ""}`;
+    if (commandEffect(id) === "destructive") {
+      // Its own question (with what it loses) asks before anything happens.
+      const question = await run(false);
+      return question.status === "needs-confirmation"
+        ? { ...question, lines: [posted, ...question.lines] }
+        : question;
+    }
+    const info = listRegistryCommands().find((entry) => entry.id === id);
+    return {
+      status: "needs-confirmation",
+      title: `${button.label}?`,
+      message: info?.description ?? id,
+      lines: [posted],
     };
   }
 
