@@ -1043,6 +1043,21 @@ test("Review type: a pasted PR URL resolves into a PR card, Repository / Base / 
   expect(git(["branch", "--show-current"], worktree).trim()).toBe("");
   expect(binding?.detached).toBe(true);
 
+  const chip = window
+    .getByTestId(`sidebar-task-row-${taskId}`)
+    .getByTestId("pr-chip");
+  await expect(chip).toHaveText("re-review #7");
+  await expect(chip).toHaveAttribute(
+    "title",
+    /Your review was requested again/,
+  );
+  await expect(chip).toHaveClass(/text-status-needsYou/);
+  const resize = window.getByTestId("sidebar-resize-handle");
+  await resize.press("Shift+ArrowLeft");
+  await resize.press("Shift+ArrowLeft");
+  await expect(chip).toBeInViewport({ ratio: 1 });
+  await resize.dblclick();
+
   await window.getByTestId("board-button").click();
   await expect(
     window.getByTestId(`card-${taskId}`).getByTestId("badge-rereview"),
