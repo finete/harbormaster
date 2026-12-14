@@ -1055,6 +1055,7 @@ test("Review type: a pasted PR URL resolves into a PR card, Repository / Base / 
   const resize = window.getByTestId("sidebar-resize-handle");
   await resize.press("Shift+ArrowLeft");
   await resize.press("Shift+ArrowLeft");
+  await expect(window.getByTestId("sidebar")).toHaveCSS("width", "220px");
   await expect(chip).toBeInViewport({ ratio: 1 });
   await resize.dblclick();
 
