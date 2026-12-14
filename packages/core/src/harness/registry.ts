@@ -4,7 +4,15 @@
 // are added per call from the current config, so editing the config needs
 // no restart. A custom agent can never shadow a built-in id.
 
-import type { HarnessAdapter } from "../contracts/harness.js";
+import {
+  AgentInstallAccess,
+  executableOnPath,
+} from "../access/agent-install-access.js";
+import { resolveCursorCommand } from "../access/cursor-code-access.js";
+import type {
+  HarnessAdapter,
+  HarnessDescriptor,
+} from "../contracts/harness.js";
 import {
   type CustomAgentConfig,
   DEFAULT_HARNESS_ID,
@@ -13,11 +21,63 @@ import {
   type RepositoryConfig,
 } from "../contracts/model.js";
 import type { PresenceReaderOptions } from "./adapter-common.js";
-import { ClaudeCodeHarnessAdapter } from "./claude-code-adapter.js";
-import { CodexHarnessAdapter } from "./codex-adapter.js";
-import { CursorHarnessAdapter } from "./cursor-adapter.js";
+import {
+  CLAUDE_CODE_DESCRIPTOR,
+  ClaudeCodeHarnessAdapter,
+} from "./claude-code-adapter.js";
+import { CODEX_DESCRIPTOR, CodexHarnessAdapter } from "./codex-adapter.js";
+import { CURSOR_DESCRIPTOR, CursorHarnessAdapter } from "./cursor-adapter.js";
 import { CustomHarnessAdapter } from "./custom-adapter.js";
-import { PiHarnessAdapter } from "./pi-adapter.js";
+import { PI_DESCRIPTOR, PiHarnessAdapter } from "./pi-adapter.js";
+
+export function desktopAgentCommands(
+  env: NodeJS.ProcessEnv,
+  {
+    platform = process.platform,
+    home,
+    systemRoot,
+  }: {
+    platform?: NodeJS.Platform;
+    home?: string;
+    systemRoot?: string;
+  } = {},
+): Record<string, string> {
+  if (platform !== "darwin" && platform !== "linux") return {};
+  const installs = new AgentInstallAccess(env, platform, home, systemRoot);
+  const commands: Record<string, string> = {};
+  function fallback(
+    descriptor: HarnessDescriptor,
+    find: () => string | undefined,
+    key = descriptor.commandEnv[0],
+  ) {
+    const binary = descriptor.commands[0]?.[0];
+    if (!key || !binary || descriptor.commandEnv.some((name) => env[name]))
+      return;
+    if (descriptor === CURSOR_DESCRIPTOR) {
+      if (resolveCursorCommand(env, descriptor.isShim)) return;
+    } else if (executableOnPath(binary, env, descriptor.isShim)) {
+      return;
+    }
+    const path = find();
+    if (path) commands[key] = path;
+  }
+  fallback(
+    CLAUDE_CODE_DESCRIPTOR,
+    () => installs.claude(),
+    "HARBORMASTER_CLAUDE_COMMAND",
+  );
+  fallback(CODEX_DESCRIPTOR, () => installs.codex());
+  fallback(CURSOR_DESCRIPTOR, () => installs.cursor());
+  fallback(PI_DESCRIPTOR, () => installs.pi());
+  if (
+    commands.HARBORMASTER_PI_COMMAND &&
+    !env.HARBORMASTER_PI_LIST_MODELS_COMMAND
+  ) {
+    commands.HARBORMASTER_PI_LIST_MODELS_COMMAND =
+      commands.HARBORMASTER_PI_COMMAND;
+  }
+  return commands;
+}
 
 export interface HarnessRegistryOptions extends PresenceReaderOptions {
   /** Absolute `harbormaster` CLI path handed to every adapter (hooks, MCP). */

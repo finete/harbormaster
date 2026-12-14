@@ -58,6 +58,7 @@ import {
   createCore,
   createHarnessRegistry,
   DEFAULT_STATE_DIR,
+  desktopAgentCommands,
   execFileRunner,
   type HarnessAdapter,
   HOOK_PRESENCE_STARTING,
@@ -337,6 +338,7 @@ function safeSend(
 // given so fake binaries stay first.
 if (!process.env.HARBORMASTER_WINDOW_OFFSCREEN) {
   applyLoginShellPath();
+  Object.assign(process.env, desktopAgentCommands(process.env));
 }
 
 // Headless core command API, hosted in the main process (see

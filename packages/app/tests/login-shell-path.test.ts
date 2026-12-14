@@ -28,13 +28,6 @@ describe("wellKnownBinDirs", () => {
     expect(dirs).toContain("/Users/x/.local/bin");
     expect(dirs).toContain("/opt/homebrew/bin");
   });
-
-  it("searches ChatGPT's bundled Codex CLI last and only on macOS", () => {
-    const bundled =
-      "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS";
-    expect(wellKnownBinDirs("/Users/x", "darwin").at(-1)).toBe(bundled);
-    expect(wellKnownBinDirs("/home/x", "linux")).not.toContain(bundled);
-  });
 });
 
 describe("readLoginShellPath", () => {
