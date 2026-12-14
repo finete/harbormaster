@@ -205,8 +205,14 @@ describe("automations ops and their aliases", () => {
         calls.push(["listAutomations", undefined]);
         return LISTING;
       },
-      setAutomationsEnabled: async (enabled: boolean) => {
-        calls.push(["setAutomationsEnabled", enabled]);
+      // `automations on|off` goes through the registry as its caller.
+      runCommand: async (
+        id: string,
+        args: { enabled?: boolean },
+        options: { caller: unknown },
+      ) => {
+        calls.push([id, { ...args, caller: options.caller }]);
+        return { status: "done", summary: "" };
       },
       automationsCheck: async (input: unknown) => {
         calls.push(["automationsCheck", input]);
@@ -240,8 +246,8 @@ describe("automations ops and their aliases", () => {
     expect(calls).toEqual([
       ["listAutomations", undefined],
       ["listAutomations", undefined],
-      ["setAutomationsEnabled", false],
-      ["setAutomationsEnabled", true],
+      ["automations.enable", { enabled: false, caller: { kind: "user" } }],
+      ["automations.enable", { enabled: true, caller: { kind: "user" } }],
       ["automationsCheck", { taskId: "t-1", replayFrom: "2026-01-01" }],
     ]);
     const check = await dispatchOpCall(commands, "automations_check", {});

@@ -22,6 +22,8 @@ export interface CommandCaller {
   taskId?: string;
   /** The automation that ran it (`automation` callers), for the audit log. */
   automationId?: string;
+  /** That automation's file (ids are unique per file only). */
+  automationFile?: string;
 }
 
 /** A JSON Schema object describing a command's arguments. */

@@ -918,8 +918,12 @@ describe("harbormaster automations: the deprecated rules names", () => {
             legacy: [],
           };
         },
-        setAutomationsEnabled: async (enabled: boolean) => {
-          calls.push({ name: "enable", args: enabled });
+        // `automations on|off` runs `automations.enable` as its caller.
+        runCommand: async (id: string, args: { enabled: boolean }) => {
+          if (id === "automations.enable") {
+            calls.push({ name: "enable", args: args.enabled });
+          }
+          return { status: "done", summary: "" };
         },
         automationsCheck: async (input: unknown) => {
           calls.push({ name: "check", args: input });

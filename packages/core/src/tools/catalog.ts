@@ -963,7 +963,17 @@ export function formatRunCommandText(
   result: RunCommandResult,
   retry = "Run it again with confirmed: true",
 ): string {
-  if (result.status === "done") return result.summary;
+  if (result.status === "done") {
+    // MCP clients see only this text: the result itself (items, the new
+    // task's id) must be in it, not just the summary.
+    return [
+      result.summary,
+      ...(result.taskId ? [`taskId: ${result.taskId}`] : []),
+      ...(result.result !== undefined
+        ? [`result: ${JSON.stringify(result.result)}`]
+        : []),
+    ].join("\n");
+  }
   return [
     `Needs confirmation: ${result.title}`,
     result.message,

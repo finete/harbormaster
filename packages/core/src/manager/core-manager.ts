@@ -2415,6 +2415,15 @@ export class CoreManager implements CoreCommands {
     const config = await this.deps.config.load();
     const env = { environments: this.deploymentEnvironments(task, config) };
     const inputs = normalizeStageInputs(behavior, options?.inputs);
+    // Pure, so before the on-entry action: an unknown environment must
+    // fail before a merge, never after it with the card left unmoved.
+    const record: StageRecord = behavior
+      ? behavior.recordFor(task, inputs, env, {
+          ...(options?.environmentId
+            ? { environmentId: options.environmentId }
+            : {}),
+        })
+      : {};
     let entered: StageBehaviorEnterResult = {};
     if (behavior && options?.enter !== false) {
       const assessment = behavior.assess(task, env);
@@ -2446,13 +2455,6 @@ export class CoreManager implements CoreCommands {
         });
       }
     }
-    const record: StageRecord = behavior
-      ? behavior.recordFor(task, inputs, env, {
-          ...(options?.environmentId
-            ? { environmentId: options.environmentId }
-            : {}),
-        })
-      : {};
     return this.landInStage(id, stage, record, touch, entered);
   }
 
@@ -3808,6 +3810,7 @@ export class CoreManager implements CoreCommands {
         const caller: CommandCaller = {
           kind: "automation",
           automationId: provenance.ruleId,
+          automationFile: provenance.file,
           ...(provenance.taskId ? { taskId: provenance.taskId } : {}),
         };
         const item = await this.addInboxItem({
@@ -3856,6 +3859,7 @@ export class CoreManager implements CoreCommands {
             caller: {
               kind: "automation",
               automationId: provenance.ruleId,
+              automationFile: provenance.file,
               ...(provenance.taskId ? { taskId: provenance.taskId } : {}),
             },
             protectedPaths,
@@ -5994,6 +5998,8 @@ export class CoreManager implements CoreCommands {
         host: {
           commands: this,
           postInboxItem: (fields) => this.addInboxItem(fields),
+          moveTask: (taskId, stageId, moveOptions, touch) =>
+            this.moveTaskCore(taskId, stageId, moveOptions, touch),
         },
         caller: options.caller,
         protectedPaths: options.protectedPaths ?? [],

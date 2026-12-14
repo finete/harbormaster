@@ -451,6 +451,26 @@ describe.skipIf(!gitAvailable)(
       ).toMatchObject({ id: "pre" });
     });
 
+    it("refuses an unknown environment before merging, and lists the stage's environments", async () => {
+      const f = await fixture();
+      const { task } = await reviewedTask(f);
+      const deploying = (await f.core.commands.listStageOptions(task.id)).find(
+        (option) => option.stageId === "deploying",
+      );
+      expect(deploying?.environments).toEqual(["__production"]);
+
+      await expect(
+        f.core.commands.moveTask(task.id, "deploying", {
+          environmentId: "nope",
+        }),
+      ).rejects.toThrow("Unknown deploy environment: nope");
+      // Never merged with the card left behind.
+      expect(f.pullRequests.squashMergeCalls).toEqual([]);
+      expect(await f.core.commands.getTask(task.id)).toMatchObject({
+        stage: "in-review",
+      });
+    });
+
     it("never merges an already-merged PR; it just enters the pipeline", async () => {
       const f = await fixture();
       const { task } = await reviewedTask(f);

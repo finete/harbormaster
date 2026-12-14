@@ -402,7 +402,19 @@ describe("command registry", () => {
     expect(
       audit.map((entry) => `${entry.command} ${entry.caller.kind}`),
     ).toEqual(["task.rename automation", "task.move user"]);
-    expect(audit[0]?.caller.automationId).toBe("tidy");
+    expect(audit[0]?.caller).toMatchObject({
+      automationId: "tidy",
+      automationFile: "general.yaml",
+    });
+    // The automation's sheet (filtered by file) shows its commands.
+    expect(
+      commandEntries(
+        await core.commands.listEvents({
+          automationId: "tidy",
+          file: "general.yaml",
+        }),
+      ).map((entry) => entry.command),
+    ).toEqual(["task.rename"]);
   });
 
   it("refuses board.refresh from an automation instead of waiting on the refresh it runs in", async () => {
@@ -480,7 +492,11 @@ describe("command registry", () => {
         };
       },
     } as unknown as CoreCommands;
-    const host = { commands, postInboxItem: async () => ({}) as never };
+    const host = {
+      commands,
+      postInboxItem: async () => ({}) as never,
+      moveTask: async () => ({}) as never,
+    };
     for (const caller of [
       { kind: "automation" as const, automationId: "a" },
       { kind: "agent" as const, taskId: "other" },
@@ -528,11 +544,13 @@ describe("command registry", () => {
         { caller: { kind: "agent", taskId: "other" }, confirmed: true },
       ),
     ).rejects.toThrow(/only the user can discard uncommitted changes/);
-    await core.commands.runCommand(
+    const deleted = await core.commands.runCommand(
       "task.delete",
       { taskId: task.id },
       { ...user, confirmed: true },
     );
+    // Nothing offers to open a task that is gone.
+    expect(deleted).not.toHaveProperty("taskId");
     expect(await core.commands.getTask(task.id)).toBeUndefined();
 
     const agent = { caller: { kind: "agent" as const, taskId: "t" } };
@@ -548,7 +566,7 @@ describe("command registry", () => {
     await expect(
       core.commands.runCommand(
         "settings.set",
-        { changes: { "messages.directRoutes": "any-task" } },
+        { changes: { "messaging.directRoutes": "any-task" } },
         agent,
       ),
     ).rejects.toThrow(/user's: agents cannot run it/);
@@ -567,6 +585,183 @@ describe("command registry", () => {
         user,
       ),
     ).rejects.toThrow();
+  });
+
+  it("refuses Done while a pane holds the worktree, for every caller", async () => {
+    // A cleanup deferred to the pane closing would discard what is written
+    // there meanwhile; the board's Done closes the pane first.
+    let forced = false;
+    const commands = {
+      getTask: async () => ({ id: "t", title: "Open" }),
+      toDone: async (
+        _id: string,
+        options: { force?: { confirmed?: boolean } },
+      ) => {
+        if (options.force?.confirmed) forced = true;
+        return {
+          requiresConfirmation: "done",
+          detail: "Open",
+          lines: ["The worktree /w will be removed."],
+          closesPane: true,
+        };
+      },
+    } as unknown as CoreCommands;
+    const host = {
+      commands,
+      postInboxItem: async () => ({}) as never,
+      moveTask: async () => ({}) as never,
+    };
+    for (const confirmed of [false, true]) {
+      await expect(
+        runRegistryCommand(
+          "task.done",
+          { taskId: "t" },
+          { host, caller: { kind: "user" }, protectedPaths: ["/w"], confirmed },
+        ),
+      ).rejects.toThrow(/open in a terminal pane. Close the pane first/);
+    }
+    expect(forced).toBe(false);
+  });
+
+  it("task.move: never out of Done, only fields the stage takes, and an automation's move leaves an import untouched", async () => {
+    const core = await setup();
+    const user = { caller: { kind: "user" as const } };
+    const task = await core.commands.createTask({
+      title: "Moving",
+      initialPrompt: "",
+      start: true,
+    });
+    await expect(
+      core.commands.runCommand(
+        "task.move",
+        { taskId: task.id, stage: "waiting-on-reply", inputs: { note: "x" } },
+        user,
+      ),
+    ).rejects.toThrow(/takes no input "note"/);
+    await expect(
+      core.commands.runCommand(
+        "task.move",
+        { taskId: task.id, stage: "waiting-on-reply", environmentId: "prod" },
+        user,
+      ),
+    ).rejects.toThrow(/takes no environment/);
+    expect((await core.commands.getTask(task.id))?.phase).toBe("in-progress");
+    await core.commands.runCommand(
+      "task.done",
+      { taskId: task.id },
+      { ...user, confirmed: true },
+    );
+    await expect(
+      core.commands.runCommand(
+        "task.move",
+        { taskId: task.id, stage: "in-progress" },
+        user,
+      ),
+    ).rejects.toThrow(/is Done; reopen it with task.reopen/);
+
+    // Who moved decides `touch` (Undo import keeps tasks the user touched).
+    const touches: boolean[] = [];
+    const host = {
+      commands: {
+        getTask: async () => ({ id: "t", title: "T", phase: "in-progress" }),
+      } as unknown as CoreCommands,
+      postInboxItem: async () => ({}) as never,
+      moveTask: async (
+        _id: string,
+        _stage: string,
+        _o: unknown,
+        touch: boolean,
+      ) => {
+        touches.push(touch);
+        return { title: "T", stage: "waiting" } as never;
+      },
+    };
+    for (const caller of [
+      { kind: "automation" as const, automationId: "a" },
+      { kind: "user" as const },
+    ]) {
+      await runRegistryCommand(
+        "task.move",
+        { taskId: "t", stage: "waiting" },
+        { host, caller, protectedPaths: [], confirmed: true },
+      );
+    }
+    expect(touches).toEqual([false, true]);
+  });
+
+  it("keeps settings-like commands and the inbox the user's, and reports an undelivered approval as a failure", async () => {
+    const core = await setup({}, true);
+    const agent = { caller: { kind: "agent" as const, taskId: "t" } };
+    for (const [id, args] of [
+      ["automations.enable", { enabled: false }],
+      ["source.enable", { source: "github", enabled: false }],
+      ["inbox.dismiss", { itemId: "i" }],
+    ] as const) {
+      await expect(core.commands.runCommand(id, args, agent)).rejects.toThrow(
+        /user's: agents cannot run it/,
+      );
+    }
+    // From an agent's shell too.
+    await expect(
+      dispatchOpCall(
+        core.commands,
+        "automations_enable",
+        { enabled: false },
+        {
+          taskId: "t",
+        },
+      ),
+    ).rejects.toThrow(/agents cannot run it/);
+    expect((await core.commands.listAutomations()).enabled).toBe(true);
+    const item = await core.commands.runCommand(
+      "inbox.post",
+      { title: "Keep me" },
+      { caller: { kind: "user" } },
+    );
+    const itemId = (item as { result: { id: string } }).result.id;
+    await expect(
+      dispatchOpCall(
+        core.commands,
+        "inbox_resolve",
+        { id: itemId },
+        { taskId: "t" },
+      ),
+    ).rejects.toThrow(/inbox.dismiss is the user's/);
+    expect((await core.commands.listInbox()).map((open) => open.id)).toEqual([
+      itemId,
+    ]);
+    const dismissed = await dispatchOpCall(
+      core.commands,
+      "inbox_resolve",
+      { id: itemId },
+      {},
+    );
+    expect(dismissed.text).toBe("Dismissed");
+    expect(await core.commands.listInbox()).toEqual([]);
+
+    // Approving a message whose target can no longer receive it fails.
+    const commands = {
+      approveMessage: async () => ({
+        status: "failed",
+        failureReason: "the target task is Done",
+      }),
+    } as unknown as CoreCommands;
+    await expect(
+      runRegistryCommand(
+        "message.approve",
+        { messageId: "m" },
+        {
+          host: {
+            commands,
+            postInboxItem: async () => ({}) as never,
+            moveTask: async () => ({}) as never,
+          },
+          caller: { kind: "user" },
+          protectedPaths: [],
+          confirmed: false,
+        },
+      ),
+    ).rejects.toThrow("Not delivered: the target task is Done");
   });
 
   it("refuses an agent approving a message through inbox resolve", async () => {
@@ -631,6 +826,9 @@ describe("run_command / commands_list tools", () => {
       { command: "task.done", args: { taskId: task.id }, confirmed: true },
       {},
     );
-    expect(finished.text).toBe("Done: Mine");
+    // MCP sees only the text: the result and task id are in it.
+    expect(finished.text).toMatch(
+      /^Done: Mine\ntaskId: id-1\nresult: \{"id":"id-1"/,
+    );
   });
 });

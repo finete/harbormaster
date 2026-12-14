@@ -100,7 +100,36 @@ export interface EvaluationContext {
   callJs(reference: string, argument: unknown): Promise<unknown>;
 }
 
-const BUILTIN_ACTIONS = new Set(["move", "inbox", "createTask", "message"]);
+const BUILTIN_ACTIONS = new Set([
+  "move",
+  "inbox",
+  "createTask",
+  "message",
+  "run",
+]);
+
+/**
+ * Registry commands that move a task (`run` actions): they count toward
+ * one move per task per tick, like a `move`.
+ */
+const MOVING_COMMANDS = new Set([
+  "task.move",
+  "task.done",
+  "task.drop",
+  "task.archive",
+  "task.reopen",
+  "task.delete",
+]);
+
+/** The task a `run` action's command moves, if it is a moving command. */
+function movedByRun(rendered: Record<string, unknown>): string | undefined {
+  const args = rendered.args as Record<string, unknown> | undefined;
+  return typeof rendered.command === "string" &&
+    MOVING_COMMANDS.has(rendered.command) &&
+    typeof args?.taskId === "string"
+    ? args.taskId
+    : undefined;
+}
 
 /**
  * Every (automation, event) pair whose `on` matches and whose condition
@@ -253,6 +282,21 @@ export async function planActions(
         });
         continue;
       }
+      if (spec.action === "run") {
+        const moved = movedByRun(rendered);
+        const winner = moved ? movedBy.get(moved) : undefined;
+        if (winner) {
+          actions.push({
+            ...base,
+            with: rendered,
+            status: "superseded",
+            detail: `automation ${winner} moves this task this tick`,
+            reason: "an earlier automation won",
+          });
+          continue;
+        }
+        if (moved) movedBy.set(moved, candidate.automation.id);
+      }
       if (spec.action !== "move") {
         actions.push({ ...base, with: rendered, status: "run" });
         continue;
@@ -370,7 +414,7 @@ function toActionSpecs(result: unknown): AutomationActionSpec[] {
       !BUILTIN_ACTIONS.has((entry as { action: string }).action)
     ) {
       throw new Error(
-        "a JS action must return { action: move|inbox|createTask|message, with } (or a list of them)",
+        "a JS action must return { action: move|inbox|createTask|message|run, with } (or a list of them)",
       );
     }
     const { action, with: input } = entry as {

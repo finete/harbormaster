@@ -117,6 +117,8 @@ export interface ActionResult {
 export interface ActionProvenance {
   /** The automation's id (named `ruleId` as stored on inbox items and messages). */
   ruleId: string;
+  /** The automations file it is in (ids are unique per file only). */
+  file: string;
   eventId: string;
   /** The event's source (`github`, an addon id). */
   source?: string;
@@ -483,9 +485,9 @@ export class AutomationsRuntime {
             : entry.kind !== "event" &&
               entry.ruleId === filter.automationId)) &&
         (!filter.file ||
-          (entry.kind !== "event" &&
-            entry.kind !== "command" &&
-            entry.file === filter.file)),
+          (entry.kind === "command"
+            ? entry.caller.automationFile === filter.file
+            : entry.kind !== "event" && entry.file === filter.file)),
     );
     const limit = filter.limit ?? 500;
     return entries.slice(Math.max(0, entries.length - limit));
@@ -1016,6 +1018,7 @@ export class AutomationsRuntime {
     }
     const provenance: ActionProvenance = {
       ruleId: action.candidate.automation.id,
+      file: action.candidate.automation.file,
       eventId: action.candidate.event.id,
       source: action.candidate.event.source,
       ...(action.candidate.taskId ? { taskId: action.candidate.taskId } : {}),

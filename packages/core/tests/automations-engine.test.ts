@@ -1298,6 +1298,18 @@ describe("matching and arbitration", () => {
         return [
           { action: "inbox", with: { title: "from js" } },
           { action: "move", with: { to: "waiting-on-reply" } },
+          // A `run` that moves the same task counts as its second move.
+          {
+            action: "run",
+            with: {
+              command: "task.move",
+              args: { taskId: "t1", stage: "in-progress" },
+            },
+          },
+          {
+            action: "run",
+            with: { command: "task.get", args: { taskId: "t1" } },
+          },
         ];
       },
     });
@@ -1306,6 +1318,8 @@ describe("matching and arbitration", () => {
     expect(plan.actions.map((a) => [a.source, a.action, a.status])).toEqual([
       ["js:./actions.mjs#custom", "inbox", "run"],
       ["js:./actions.mjs#custom", "move", "run"],
+      ["js:./actions.mjs#custom", "run", "superseded"],
+      ["js:./actions.mjs#custom", "run", "run"],
     ]);
     expect(seen[0]).toMatchObject({
       with: { label: "t1" },

@@ -354,19 +354,23 @@ const inboxResolve: OpDefinition = {
         `Inbox item ${id} has no button "${pressed}" (buttons: ${item.buttons.map((b) => `${b.id} ${b.label}`).join(", ") || "none"}; or dismiss)`,
       );
     }
-    const result = await commands.resolveInboxItem(
-      id,
-      button
-        ? {
-            buttonId: button.id,
-            caller: commandCallerOf(caller),
-            ...(protectedPaths ? { protectedPaths } : {}),
-            ...(args.confirmed === true || args.confirmed === "true"
-              ? { confirmed: true }
-              : {}),
-          }
-        : {},
-    );
+    if (!button || button.action === "dismiss") {
+      // As the real caller: the user's inbox, so an agent is refused.
+      const dismissed = await commands.runCommand(
+        "inbox.dismiss",
+        { itemId: id },
+        { caller: commandCallerOf(caller) },
+      );
+      return { text: "Dismissed", details: dismissed };
+    }
+    const result = await commands.resolveInboxItem(id, {
+      buttonId: button.id,
+      caller: commandCallerOf(caller),
+      ...(protectedPaths ? { protectedPaths } : {}),
+      ...(args.confirmed === true || args.confirmed === "true"
+        ? { confirmed: true }
+        : {}),
+    });
     if (result.command?.status === "needs-confirmation") {
       return {
         text: formatRunCommandText(
@@ -376,11 +380,10 @@ const inboxResolve: OpDefinition = {
         details: result,
       };
     }
-    const what = button
-      ? result.command?.status === "done"
+    const what =
+      result.command?.status === "done"
         ? `${button.label}: ${result.command.summary}`
-        : button.label
-      : "Dismissed";
+        : button.label;
     return {
       text: result.taskId ? `${what}: task ${result.taskId}` : what,
       details: result,
@@ -504,7 +507,7 @@ const automationsEnable: OpDefinition = {
     required: ["enabled"],
     additionalProperties: false,
   },
-  async handler(args, commands) {
+  async handler(args, commands, caller) {
     const value = args.enabled;
     const enabled =
       value === true || value === "true"
@@ -513,7 +516,12 @@ const automationsEnable: OpDefinition = {
           ? false
           : undefined;
     if (enabled === undefined) throw new Error("enabled must be true or false");
-    await commands.setAutomationsEnabled(enabled);
+    // As the real caller: a setting, so an agent's shell is refused.
+    await commands.runCommand(
+      "automations.enable",
+      { enabled },
+      { caller: commandCallerOf(caller) },
+    );
     return {
       text: enabled ? "Automations are on." : "Automations are off.",
       details: { enabled },

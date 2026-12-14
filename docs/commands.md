@@ -58,8 +58,12 @@ pass `discardChanges`.
 
 **`agents: false` commands are the user's.** `message.approve` and
 `message.reject` are the gate agent messages pass through, and `settings.set`
-could open that gate (`messages.directRoutes`), so agents cannot run them, and
-`commands_list` does not offer them to agents. `harbormaster inbox resolve
+could open that gate (`messaging.directRoutes`). `automations.enable` and
+`source.enable` are settings too (an agent could pause the automations that
+check its own work), and `inbox.dismiss` is the user's inbox. Agents cannot
+run any of them, `commands_list` does not offer them to agents, and the CLI's
+`automations on|off` and `inbox resolve <id>` (dismiss) go through them as
+their real caller. `harbormaster inbox resolve
 approval:<id> approve` goes through `message.approve` as its real caller, so
 an agent is refused there too. (Kandev draws the same line: its task agents
 can delete and archive tasks, but only a separate configuration agent touches
@@ -77,11 +81,23 @@ agent's words, the command is what runs.
 refresh, so an action awaiting one would wait on itself.
 
 **Live panes are protected.** The host passes its live pane cwds
-(`protectedPaths`) with every run (the app's socket and inbox IPC do), so a
-Done or Archive from the registry never removes a worktree a pane still runs
-in: the forced cleanup waits, as for any Done. The registry stops no
-process: Done with active tasks below leaves them on the board, nested,
-agents still running (the confirmation says so).
+(`protectedPaths`) with every run (the app's socket and inbox IPC do). The
+registry closes no pane, so Done, Drop or Archive of a task whose worktree a
+pane still holds is refused for every caller ("close the pane first, or use
+Done on the board", which closes it): a cleanup deferred until the pane
+closes would discard whatever was written there in the meantime. Delete
+refuses the same way. The registry stops no process: Done with active tasks
+below leaves them on the board, nested, agents still running (the
+confirmation says so).
+
+**`task.move` stays a move.** It never enters or leaves Done (`task.done`,
+`task.drop`, `task.reopen` do), and refuses an `inputs` key or an
+`environmentId` the target stage does not take (`task.stages` lists a
+stage's inputs and a deploy stage's environments), so nothing is silently
+dropped and an unknown environment fails before a merge. An automation's
+move leaves an imported task untouched (Undo import still offers it), as its
+`move` action does, and a `run` that moves a task counts toward the one move
+per task per refresh.
 
 ## The commands
 
@@ -100,17 +116,19 @@ agents still running (the confirmation says so).
 | `inbox.list` | read | `listInbox` |
 | `inbox.post` | write | a new inbox item with buttons (below) |
 | `message.approve` / `message.reject` | write, `agents: false` | `approveMessage` / `rejectMessage` |
-| `automations.enable` | write | `setAutomationsEnabled` |
-| `source.enable` | write | `setSourceEnabled` |
+| `inbox.dismiss` | write, `agents: false` | `resolveInboxItem` without a button |
+| `automations.enable` | write, `agents: false` | `setAutomationsEnabled` |
+| `source.enable` | write, `agents: false` | `setSourceEnabled` |
 | `board.refresh` | write, not from automations | `refresh` |
 | `settings.get` | read | `getSettings` (the Settings page's keys) |
 | `settings.set` | write, `agents: false` | `updateSettings` (validated like the Settings page) |
 
-Launching: `task.create` with `start: true` creates and starts a task from a
-button or automation; agents keep `launch_task`, which carries the kickoff
-contract. Starting an agent on an existing card is the app's (it owns the
-panes), so it is not a core command. Adding a command is one entry in the
-table; nothing else changes.
+Launching: no registry command starts an agent yet. `task.create` with
+`start: true` puts the new card In progress with its worktree set up, but no
+agent runs until the user opens it. Agents launch with `launch_task`, which
+carries the kickoff contract. A `task.launch` for buttons and automations
+would map onto `launchTask`. Adding a command is one entry in the table;
+nothing else changes.
 
 ## Surfaces
 
@@ -124,7 +142,9 @@ harbormaster run_command --command task.archive --args '{"taskId":"…"}' --conf
 ```
 
 The task session is the caller (its identity comes from its launch
-environment, never from the arguments).
+environment, never from the arguments). `run_command`'s text carries the
+summary, the task id and the result as JSON, since MCP clients see only the
+text.
 
 **Automations.** A `run` action runs any command; `with` is templated:
 

@@ -22,6 +22,8 @@ import {
   type ToDoneResult,
 } from "../contracts/commands.js";
 import type { InboxButton, InboxItem } from "../contracts/inbox.js";
+import type { Task } from "../contracts/model.js";
+import type { StageMoveOptions } from "../contracts/stages.js";
 
 /** What an entry may use beyond the command API. */
 export interface CommandHost {
@@ -30,6 +32,13 @@ export interface CommandHost {
   postInboxItem(
     fields: Omit<InboxItem, "id" | "createdAt">,
   ): Promise<InboxItem>;
+  /** `moveTask`, with `touch: false` for a move the user did not make. */
+  moveTask(
+    taskId: string,
+    stageId: string,
+    options: StageMoveOptions,
+    touch: boolean,
+  ): Promise<Task>;
 }
 
 export interface CommandRunContext {
@@ -93,15 +102,19 @@ async function taskTitle(
   return task.title;
 }
 
-/** The pane line from `engines/cleanup.ts`: a registry caller closes no pane. */
-const PANE_CLOSED_LINE = "Its terminal pane will be closed.";
-
 /**
  * Done / Drop / Archive through the registry. Unconfirmed calls never act
  * (`completeTask` returns both questions before anything happens), so the
  * first call only collects the question: the active tasks below it (left on
  * the board, nested, agents still running: the registry stops no process)
  * and what Done will remove. Confirmed answers both at once.
+ *
+ * Refused for every caller while a live pane holds the worktree: the
+ * registry closes no pane, and a forced cleanup deferred until the pane
+ * closes would discard whatever was written there in the meantime (the
+ * board's Done closes the pane first). Agents and automations never lose
+ * work: a Done that would discard changes or delete an unmerged branch is
+ * left to the user (like an automation's `move: done`, which stays).
  */
 async function finishTask(
   verb: "Done" | "Drop" | "Archive",
@@ -123,33 +136,10 @@ async function finishTask(
           outcome: verb === "Drop" ? "dropped" : "completed",
         });
   };
-  if (context.confirmed && context.caller.kind !== "user") {
-    // Agents and automations never lose work: the same question first, and
-    // a Done that would discard changes or delete an unmerged branch is
-    // left to the user (like an automation's `move: done`, which stays).
-    const question = await call({ leaveChildren: true });
-    if (
-      isToDoneConfirmation(question) &&
-      (question.discardsChanges || question.deletesUnmergedBranch)
-    ) {
-      throw new Error(
-        `${verb} of "${title}" would ${question.discardsChanges ? "discard uncommitted changes" : "delete an unmerged branch"}: only the user can do that (from the app, or an inbox button they press)`,
-      );
-    }
-  }
-  if (context.confirmed) {
-    const result = await call({ confirmed: true, leaveChildren: true });
-    if (isToDoneConfirmation(result)) {
-      throw new Error(`${verb} of "${title}" still needs an answer`);
-    }
-    const warning = result.warning ? ` (${result.warning})` : "";
-    return done(`${verb}: ${title}${warning}`, {
-      result: result.task,
-      taskId,
-    });
-  }
   const lines: string[] = [];
-  let question = await call(undefined);
+  let question = await call(
+    context.confirmed ? { leaveChildren: true } : undefined,
+  );
   if (
     isToDoneConfirmation(question) &&
     question.requiresConfirmation === "activeChildren"
@@ -164,14 +154,31 @@ async function finishTask(
     // Nothing to ask (an archived task archived again): already the case.
     return done(`${verb}: ${title} (nothing to do)`, { taskId });
   }
-  for (const line of question.lines ?? []) {
-    if (line !== PANE_CLOSED_LINE) lines.push(line);
-  }
   if (question.closesPane) {
-    lines.push(
-      "Its terminal pane stays open; the worktree is removed once the pane closes.",
+    throw new Error(
+      `${verb} of "${title}": its worktree is open in a terminal pane. Close the pane first, or use ${verb} on the board (which closes it).`,
     );
   }
+  if (
+    context.caller.kind !== "user" &&
+    (question.discardsChanges || question.deletesUnmergedBranch)
+  ) {
+    throw new Error(
+      `${verb} of "${title}" would ${question.discardsChanges ? "discard uncommitted changes" : "delete an unmerged branch"}: only the user can do that (from the app, or an inbox button they press)`,
+    );
+  }
+  if (context.confirmed) {
+    const result = await call({ confirmed: true, leaveChildren: true });
+    if (isToDoneConfirmation(result)) {
+      throw new Error(`${verb} of "${title}" still needs an answer`);
+    }
+    const warning = result.warning ? ` (${result.warning})` : "";
+    return done(`${verb}: ${title}${warning}`, {
+      result: result.task,
+      taskId,
+    });
+  }
+  lines.push(...(question.lines ?? []));
   return {
     status: "needs-confirmation",
     title: `${verb} "${title}"?`,
@@ -233,7 +240,7 @@ const SPECS: readonly CommandSpec[] = [
     id: "task.create",
     title: "Create a task",
     description:
-      "A new task on the board (not started unless `start`). `pr` (number or URL) binds it to a pull request; `role: reviewer` makes a review task.",
+      "A new task on the board. `start` puts it In progress with its worktree set up; no agent runs until the user opens it (agents launch one with launch_task). `pr` (number or URL) binds it to a pull request; `role: reviewer` makes a review task.",
     effect: "write",
     inputSchema: {
       type: "object",
@@ -244,7 +251,11 @@ const SPECS: readonly CommandSpec[] = [
         repository: { type: "string", description: "Repository id" },
         pr: { type: ["integer", "string"] },
         role: { enum: ["author", "reviewer"] },
-        start: { type: "boolean", description: "Launch the agent now" },
+        start: {
+          type: "boolean",
+          description:
+            "In progress with its worktree, not Backlog (starts no agent)",
+        },
       },
       required: ["title"],
       additionalProperties: false,
@@ -269,7 +280,7 @@ const SPECS: readonly CommandSpec[] = [
     id: "task.move",
     title: "Move a task to a stage",
     description:
-      "Move a task to another stage of its type (a stage id from `task.stages`, or a phase id: backlog, in-progress, waiting). Never into Done: use task.done / task.drop. Agents may move their own task. `enter` runs the stage's on-entry action (push + open PR, merge); default true for a person, false for automations; agents cannot pass it.",
+      "Move a task to another stage of its type (a stage id from `task.stages`, or a phase id: backlog, in-progress, waiting). Never into or out of Done: use task.done / task.drop / task.reopen. `inputs` and `environmentId` must be ones the stage takes (`task.stages` lists them). Agents may move their own task. `enter` runs the stage's on-entry action (push + open PR, merge); default true for a person, false for automations; agents cannot pass it.",
     effect: "write",
     inputSchema: {
       type: "object",
@@ -301,17 +312,51 @@ const SPECS: readonly CommandSpec[] = [
       }
       const enter =
         typeof args.enter === "boolean" ? args.enter : caller.kind === "user";
+      const stageId = requireStr(args, "stage");
       const environmentId = str(args, "environmentId");
-      const task = await host.commands.moveTask(
+      const inputs = args.inputs as Record<string, string> | undefined;
+      const current = await host.commands.getTask(taskId);
+      if (!current) throw new Error(`Task not found: ${taskId}`);
+      if (current.phase === "done") {
+        // Leaving Done is a reopen: its worktree and session come back.
+        throw new Error(
+          `task.move: "${current.title}" is Done; reopen it with task.reopen`,
+        );
+      }
+      if (inputs || environmentId) {
+        // Fields a stage does not take would be dropped without a word.
+        const options = await host.commands.listStageOptions(taskId);
+        const target =
+          options.find((option) => option.stageId === stageId) ??
+          options.find((option) => option.phase === stageId);
+        const fields = new Set(target?.fields.map((field) => field.id));
+        const unknown = Object.keys(inputs ?? {}).filter(
+          (key) => !fields.has(key),
+        );
+        if (unknown.length) {
+          throw new Error(
+            `task.move: stage "${stageId}" takes no input ${unknown.map((key) => `"${key}"`).join(", ")}${fields.size ? ` (inputs: ${[...fields].join(", ")})` : ""}`,
+          );
+        }
+        if (environmentId && !target?.environments?.includes(environmentId)) {
+          throw new Error(
+            target?.environments
+              ? `task.move: unknown environment "${environmentId}" (environments: ${target.environments.join(", ")})`
+              : `task.move: stage "${stageId}" takes no environment`,
+          );
+        }
+      }
+      // An automation's move never marks an imported task as touched by
+      // the user (Undo import keeps touched tasks), like its `move` action.
+      const task = await host.moveTask(
         taskId,
-        requireStr(args, "stage"),
+        stageId,
         {
           enter,
-          ...(args.inputs
-            ? { inputs: args.inputs as Record<string, string> }
-            : {}),
+          ...(inputs ? { inputs } : {}),
           ...(environmentId ? { environmentId } : {}),
         },
+        caller.kind !== "automation",
       );
       return done(`Moved ${task.title} to ${task.stage}`, {
         result: task,
@@ -502,7 +547,8 @@ const SPECS: readonly CommandSpec[] = [
         ...(keepWorkspace ? { keepWorkspace: true } : {}),
         ...(discardChanges ? { removeDirty: true } : {}),
       });
-      return done(`Deleted: ${title}`, { taskId });
+      // No `taskId`: the task is gone, so nothing may offer to open it.
+      return done(`Deleted: ${title}`);
     },
   },
   {
@@ -588,6 +634,28 @@ const SPECS: readonly CommandSpec[] = [
     },
   },
   {
+    id: "inbox.dismiss",
+    title: "Dismiss an inbox item",
+    description:
+      "Resolve an inbox item without pressing a button. The user's inbox: agents cannot run it.",
+    effect: "write",
+    agents: false,
+    inputSchema: {
+      type: "object",
+      properties: { itemId: { type: "string", minLength: 1 } },
+      required: ["itemId"],
+      additionalProperties: false,
+    },
+    async run(args, { host }) {
+      const { item } = await host.commands.resolveInboxItem(
+        requireStr(args, "itemId"),
+      );
+      return done(`Dismissed: ${item.title}`, {
+        ...(item.taskId ? { taskId: item.taskId } : {}),
+      });
+    },
+  },
+  {
     id: "message.approve",
     title: "Approve a task message",
     description:
@@ -612,6 +680,11 @@ const SPECS: readonly CommandSpec[] = [
         requireStr(args, "messageId"),
         args.allowBothWays === true ? { allowBothWays: true } : undefined,
       );
+      if (message.status === "failed") {
+        throw new Error(
+          `Not delivered: ${message.failureReason ?? "the target can no longer receive it"}${args.allowBothWays === true ? ". No direct messages were allowed." : ""}`,
+        );
+      }
       return done(`Approved (${message.status})`, { result: message });
     },
   },
@@ -638,8 +711,10 @@ const SPECS: readonly CommandSpec[] = [
   {
     id: "automations.enable",
     title: "Turn automations on or off",
-    description: "Pause or resume every automation.",
+    description:
+      "Pause or resume every automation. A setting: agents cannot run it.",
     effect: "write",
+    agents: false,
     inputSchema: {
       type: "object",
       properties: { enabled: { type: "boolean" } },
@@ -655,8 +730,10 @@ const SPECS: readonly CommandSpec[] = [
   {
     id: "source.enable",
     title: "Turn an event source on or off",
-    description: "Enable or disable one event source (`github`, an addon id).",
+    description:
+      "Enable or disable one event source (`github`, an addon id). A setting: agents cannot run it.",
     effect: "write",
+    agents: false,
     inputSchema: {
       type: "object",
       properties: {
