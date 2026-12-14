@@ -1129,7 +1129,9 @@ test.describe("archived done tasks stay hidden until the Done column's toggle is
     await expect(dialog).toContainText("Old Archived Task");
     await expect(dialog).toContainText("cannot be undone");
     await expect(dialog.getByTestId("confirm-dialog-dont-ask")).toHaveCount(0);
-    await window.getByTestId("confirm-dialog-cancel").click();
+    await expect(dialog.getByTestId("confirm-dialog-cancel")).toBeFocused();
+    await window.keyboard.press("Enter");
+    await expect(dialog).toHaveCount(0);
     await expect(archivedRows).toHaveCount(3);
     await oldCard.hover();
     await deleteOld.click();

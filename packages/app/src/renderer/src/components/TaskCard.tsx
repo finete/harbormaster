@@ -43,8 +43,8 @@ type TaskCardPresence = PresenceBadge | undefined;
  * Waiting cards, a "waiting <duration>" fragment in the sub-line — ported
  * from pi-home's card anatomy (`withLastInteraction` +
  * `awaitingSourceText`, src/presentation/home-controller.ts and
- * home-board.ts). The one button on a card is the hover × (Archive, asks
- * first; it takes the time slot while shown) — the workflow verbs live in
+ * home-board.ts). The one hover button in the time slot asks before
+ * archiving, or permanently deleting an archived task. The workflow verbs live in
  * the workspace header, the board's keys (s/r/x/e, see BoardKeyLegend),
  * and drag-and-drop.
  *

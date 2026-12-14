@@ -255,7 +255,7 @@ describe("createCore", () => {
     });
     const archive = () =>
       core.commands.archiveTask(id, { force: { confirmed: true } });
-    const remove = () => core.commands.deleteTask(id, { archivedOnly: true });
+    const remove = () => core.commands.deleteArchivedTask(id);
     await archive();
     const reopening = core.commands.reopenTask(id);
     await expect(remove()).rejects.toThrow(/busy/);

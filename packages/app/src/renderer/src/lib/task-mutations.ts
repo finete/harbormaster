@@ -375,7 +375,6 @@ export function archiveTaskMutation(taskId: string): Promise<void> {
 }
 
 export async function deleteArchivedTaskMutation(task: Task): Promise<void> {
-  if (!task.archivedAt) return;
   try {
     const reviewUrl = reviewUrlFor(task.id);
     const unsent = await unsentReviewComments(reviewUrl);
@@ -385,9 +384,7 @@ export async function deleteArchivedTaskMutation(task: Task): Promise<void> {
       message: `“${task.title}” will be removed from Harbormaster. This cannot be undone.`,
       lines: [
         ...(task.repositoryId
-          ? [
-              "Harbormaster also removes any remaining clean worktree it owns for this task.",
-            ]
+          ? ["Any remaining worktree and local branch will be kept."]
           : []),
         ...(unsent > 0 ? [doneLosesCommentsLine(unsent)] : []),
       ],

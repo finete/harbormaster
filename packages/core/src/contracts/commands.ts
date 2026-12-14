@@ -330,7 +330,6 @@ export interface RefreshOptions {
 }
 
 export interface DeleteTaskOptions {
-  archivedOnly?: boolean;
   /**
    * Leave the task's worktree (and branch) on disk. By default delete also
    * removes the worktree, its PR-review sibling checkouts, and a merged
@@ -683,6 +682,10 @@ export interface CoreCommands extends StageCommandsContract {
   /** Patch a task's non-state fields (title, prompt, error) without moving it. */
   updateTaskState(id: string, patch: UpdateTaskInput): Promise<Task>;
   deleteTask(id: string, options?: DeleteTaskOptions): Promise<void>;
+  deleteArchivedTask(
+    id: string,
+    options?: Pick<DeleteTaskOptions, "protectedPaths">,
+  ): Promise<void>;
   /**
    * Finish a task: move it to the type's done stage with `options.outcome`
    * (`completed` = Done, `dropped` = Drop; default completed). "Done" is

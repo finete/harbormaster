@@ -1502,8 +1502,7 @@ function registerCoreIpc(): void {
   );
   ipcMain.handle("core:archiveTask", completeTask("archiveTask"));
   ipcMain.handle("core:deleteArchivedTask", (_event, taskId: string) =>
-    core.commands.deleteTask(taskId, {
-      archivedOnly: true,
+    core.commands.deleteArchivedTask(taskId, {
       protectedPaths: activeSessionCwds(),
     }),
   );

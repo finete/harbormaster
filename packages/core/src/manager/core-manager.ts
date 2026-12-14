@@ -684,7 +684,7 @@ export class CoreManager implements CoreCommands {
         });
         return item.id;
       },
-      removeTask: (taskId) => this.removeImportedTask(taskId),
+      removeTask: (taskId) => this.removeTaskRecord(taskId),
       resolveSummary: (batchId) => this.resolveImportSummary(batchId),
       ...(deps.importHome ? { homeDir: deps.importHome } : {}),
       ...(deps.worktreesRoot ? { worktreesRoot: deps.worktreesRoot } : {}),
@@ -2514,7 +2514,10 @@ export class CoreManager implements CoreCommands {
     return next;
   }
 
-  async deleteTask(id: string, options?: DeleteTaskOptions): Promise<void> {
+  async deleteArchivedTask(
+    id: string,
+    options?: Pick<DeleteTaskOptions, "protectedPaths">,
+  ): Promise<void> {
     if (
       this.reopensInFlight.has(id) ||
       this.cleanupsInFlight.has(id) ||
@@ -2524,20 +2527,27 @@ export class CoreManager implements CoreCommands {
     }
     this.deletesInFlight.add(id);
     try {
-      await this.runDeleteTask(id, options);
+      const task = await this.requireTask(id);
+      if (!task.archivedAt || task.phase !== "done") {
+        throw new Error(
+          `Can't delete ${task.title}: it is no longer archived.`,
+        );
+      }
+      const binding = await this.deps.bindings.getBindingForTask(id);
+      const path = binding?.worktreePath;
+      if (path && isProtectedPath(path, options?.protectedPaths ?? [])) {
+        throw new Error(
+          `Can't delete ${task.title}: its worktree is open in a live session (${path}); close it first`,
+        );
+      }
+      await this.removeTaskRecord(id);
     } finally {
       this.deletesInFlight.delete(id);
     }
   }
 
-  private async runDeleteTask(
-    id: string,
-    options?: DeleteTaskOptions,
-  ): Promise<void> {
+  async deleteTask(id: string, options?: DeleteTaskOptions): Promise<void> {
     const task = await this.requireTask(id);
-    if (options?.archivedOnly && (!task.archivedAt || task.phase !== "done")) {
-      throw new Error(`Can't delete ${task.title}: it is no longer archived.`);
-    }
     const binding = await this.deps.bindings.getBindingForTask(id);
     // A deleted task has no reopen path: its worktree would be an orphan
     // nothing ever reaps, so delete takes it along unless asked not to.
@@ -2579,11 +2589,7 @@ export class CoreManager implements CoreCommands {
         }
       }
     }
-    await this.deps.bindings.removeBinding(id).catch(() => {});
-    await this.deps.tasks.removeTask(id);
-    await this.endPairGrants(id);
-    await this.removeLaunchFiles(id);
-    await this.publishBoard();
+    await this.removeTaskRecord(id);
   }
 
   scanOrphanWorktrees(): Promise<OrphanWorktreeReport> {
@@ -4769,8 +4775,8 @@ export class CoreManager implements CoreCommands {
     );
   }
 
-  /** Undo's removal: the task and its binding only; never the folder, branch or session. */
-  private async removeImportedTask(taskId: string): Promise<void> {
+  /** Remove the task and its binding only; never the folder, branch or session. */
+  private async removeTaskRecord(taskId: string): Promise<void> {
     await this.deps.bindings.removeBinding(taskId).catch(() => {});
     await this.deps.tasks.removeTask(taskId);
     await this.endPairGrants(taskId);
