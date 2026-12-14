@@ -16,8 +16,11 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
 /** Directories every macOS/Linux dev box tends to have but a Dock-launched PATH lacks. */
-export function wellKnownBinDirs(home: string = homedir()): string[] {
-  return [
+export function wellKnownBinDirs(
+  home: string = homedir(),
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const dirs = [
     join(home, ".local", "bin"), // Claude Code's native installer
     join(home, ".pi", "bin"),
     join(home, ".npm-global", "bin"),
@@ -31,6 +34,12 @@ export function wellKnownBinDirs(home: string = homedir()): string[] {
     "/usr/sbin",
     "/sbin",
   ];
+  if (platform === "darwin") {
+    dirs.push(
+      "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+    );
+  }
+  return dirs;
 }
 
 /** `shellPath` first, then the current PATH, then the well-known dirs; deduplicated, empty entries dropped. */
