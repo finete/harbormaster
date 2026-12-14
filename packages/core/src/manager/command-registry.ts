@@ -22,7 +22,7 @@ import {
   type ToDoneResult,
 } from "../contracts/commands.js";
 import type { InboxButton, InboxItem } from "../contracts/inbox.js";
-import type { Task } from "../contracts/model.js";
+import type { PullRequestRole, Task } from "../contracts/model.js";
 import type { StageMoveOptions } from "../contracts/stages.js";
 
 /** What an entry may use beyond the command API. */
@@ -240,7 +240,7 @@ const SPECS: readonly CommandSpec[] = [
     id: "task.create",
     title: "Create a task",
     description:
-      "A new task on the board. `start` puts it In progress with its worktree set up; no agent runs until the user opens it (agents launch one with launch_task). `pr` (number or URL) binds it to a pull request; `role: reviewer` makes a review task.",
+      "A new task on the board. `start` puts it In progress with its worktree set up; no agent runs until the user opens it (`task.launch` starts one). `pr` (number or URL) binds it to a pull request; `role: reviewer` makes a review task.",
     effect: "write",
     inputSchema: {
       type: "object",
@@ -274,6 +274,77 @@ const SPECS: readonly CommandSpec[] = [
         ...(args.start === true ? { start: true } : {}),
       });
       return done(`Created: ${task.title}`, { result: task, taskId: task.id });
+    },
+  },
+  {
+    id: "task.launch",
+    title: "Launch an agent on a new task",
+    description:
+      "Create a task and queue its agent to start in the background (the app picks it up), with `prompt` as its objective; the kickoff contract is appended. `repository` is a repository id from the board, or `none` for a scratch task. `parentTaskId` nests it under that task (an agent may only nest under its own task). `pr` binds an existing pull request (`role: reviewer` reviews it). For agents, launch_task does the same with more checks.",
+    effect: "write",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", minLength: 1 },
+        prompt: {
+          type: "string",
+          minLength: 1,
+          description: "Self-sufficient instructions for the agent",
+        },
+        repository: {
+          type: "string",
+          minLength: 1,
+          description: 'Repository id, or "none"',
+        },
+        type: { type: "string", minLength: 1, description: "Task type id" },
+        parentTaskId: {
+          type: "string",
+          minLength: 1,
+          description: "Nest under this task (a child launch)",
+        },
+        pr: { type: "integer", minimum: 1, description: "PR number" },
+        role: { enum: ["author", "reviewer"] },
+        harness: { type: "string", minLength: 1, description: "Agent id" },
+        model: { type: "string", minLength: 1 },
+      },
+      required: ["title", "prompt", "repository"],
+      additionalProperties: false,
+    },
+    async run(args, { host, caller }) {
+      const parentTaskId = str(args, "parentTaskId");
+      if (
+        caller.kind === "agent" &&
+        parentTaskId &&
+        parentTaskId !== caller.taskId
+      ) {
+        throw new Error(
+          "task.launch: an agent may only nest a launch under its own task",
+        );
+      }
+      const repository = requireStr(args, "repository");
+      const type = str(args, "type");
+      const harness = str(args, "harness");
+      const model = str(args, "model");
+      const role = str(args, "role") as PullRequestRole | undefined;
+      // Provenance only (no nesting) when an agent launches standalone.
+      const fromTaskId = parentTaskId ?? caller.taskId;
+      const task = await host.commands.launchTask({
+        relation: parentTaskId ? "child" : "standalone",
+        ...(fromTaskId ? { fromTaskId } : {}),
+        title: requireStr(args, "title"),
+        prompt: requireStr(args, "prompt"),
+        repository:
+          repository === "none" ? { none: true } : { repositoryId: repository },
+        ...(type ? { type } : {}),
+        ...(typeof args.pr === "number" ? { pullRequest: args.pr } : {}),
+        ...(role ? { role } : {}),
+        ...(harness ? { harness } : {}),
+        ...(model ? { model } : {}),
+      });
+      return done(`Launched (queued): ${task.title}`, {
+        result: task,
+        taskId: task.id,
+      });
     },
   },
   {

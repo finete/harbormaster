@@ -764,6 +764,55 @@ describe("command registry", () => {
     ).rejects.toThrow("Not delivered: the target task is Done");
   });
 
+  it("task.launch queues an agent; an agent nests launches only under its own task", async () => {
+    const core = await setup();
+    const launched = await core.commands.runCommand(
+      "task.launch",
+      { title: "Follow-up", prompt: "Do the follow-up", repository: "none" },
+      { caller: { kind: "user" } },
+    );
+    expect(launched).toMatchObject({
+      status: "done",
+      summary: "Launched (queued): Follow-up",
+    });
+    const id = (launched as { taskId: string }).taskId;
+    expect((await core.commands.getTask(id))?.launch).toMatchObject({
+      status: "queued",
+    });
+
+    const parent = await core.commands.createTask({
+      title: "Parent",
+      initialPrompt: "",
+      start: true,
+    });
+    const agent = { caller: { kind: "agent" as const, taskId: parent.id } };
+    await expect(
+      core.commands.runCommand(
+        "task.launch",
+        { title: "C", prompt: "p", repository: "none", parentTaskId: id },
+        agent,
+      ),
+    ).rejects.toThrow(/only nest a launch under its own task/);
+    const child = await core.commands.runCommand(
+      "task.launch",
+      { title: "C", prompt: "p", repository: "none", parentTaskId: parent.id },
+      agent,
+    );
+    const childId = (child as { taskId: string }).taskId;
+    expect((await core.commands.getTask(childId))?.parentTaskId).toBe(
+      parent.id,
+    );
+    // Standalone from an agent: provenance only, no nesting.
+    const loose = await core.commands.runCommand(
+      "task.launch",
+      { title: "S", prompt: "p", repository: "none" },
+      agent,
+    );
+    expect(
+      await core.commands.getTask((loose as { taskId: string }).taskId),
+    ).toMatchObject({ launchedFromTaskId: parent.id });
+  });
+
   it("refuses an agent approving a message through inbox resolve", async () => {
     const core = await setup();
     await expect(

@@ -106,6 +106,7 @@ per task per refresh.
 | `task.get` | read | `getTask` |
 | `task.stages` | read | `listStageOptions` |
 | `task.create` | write | `createTaskFromAction` (the `createTask` action's input) |
+| `task.launch` | write | `launchTask` (queued; the app starts it) |
 | `task.move` | write | `moveTask` |
 | `task.rename` | write | `updateTaskState` (user), `setTaskTitleFromAgent` (agent: never replaces the user's title) |
 | `task.setParent` | write | `setTaskParent` |
@@ -123,12 +124,15 @@ per task per refresh.
 | `settings.get` | read | `getSettings` (the Settings page's keys) |
 | `settings.set` | write, `agents: false` | `updateSettings` (validated like the Settings page) |
 
-Launching: no registry command starts an agent yet. `task.create` with
-`start: true` puts the new card In progress with its worktree set up, but no
-agent runs until the user opens it. Agents launch with `launch_task`, which
-carries the kickoff contract. A `task.launch` for buttons and automations
-would map onto `launchTask`. Adding a command is one entry in the table;
-nothing else changes.
+Launching: `task.launch` creates a task and queues its agent (`launchTask`,
+with the kickoff contract), so a button or automation can start work
+("Start a follow-up?"). `repository` is a repository id or `none`;
+`parentTaskId` nests it, and an agent may only nest under its own task (a
+standalone launch from an agent records it as provenance). `task.create`
+with `start: true` only puts the card In progress with its worktree set up;
+no agent runs until the user opens it. Agents also keep `launch_task`, which
+adds the pull-request and repository-name checks. Adding a command is one
+entry in the table; nothing else changes.
 
 ## Surfaces
 
