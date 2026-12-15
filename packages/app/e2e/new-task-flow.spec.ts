@@ -1057,7 +1057,6 @@ test("Review type: a pasted PR URL resolves into a PR card, Repository / Base / 
   await resize.press("Shift+ArrowLeft");
   await expect(window.getByTestId("sidebar")).toHaveCSS("width", "220px");
   await expect(chip).toBeInViewport({ ratio: 1 });
-  await resize.dblclick();
 
   await window.getByTestId("board-button").click();
   await expect(
@@ -1065,6 +1064,18 @@ test("Review type: a pasted PR URL resolves into a PR card, Repository / Base / 
   ).toHaveText("re-review requested");
   await window.getByTestId("board-button").click();
   await expect(window.getByTestId("board-view")).toBeHidden();
+
+  writePr(7, {
+    url: REVIEW_PR_URL,
+    headRefOid: reviewHead,
+    viewerLatestReview: { state: "COMMENTED" },
+    viewerLatestReviewRequest: null,
+  });
+  await window.evaluate(() => window.harbormaster.core.refresh());
+  await expect(chip).toHaveText("review #7");
+  await expect(window.getByTestId("sidebar")).toHaveCSS("width", "220px");
+  await expect(chip).toBeInViewport({ ratio: 1 });
+  await resize.dblclick();
 });
 
 // Last in this file on purpose: it walks "Started Work" through the board.

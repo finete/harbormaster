@@ -505,12 +505,7 @@ export function SidebarTaskRow({
             <X className="h-3.5 w-3.5" aria-hidden />
           </button>
         </div>
-        <div
-          className={cn(
-            "flex min-w-0 items-center gap-1.5 pl-5",
-            task.pr && showsRereviewBadge(task.pr) && "flex-wrap justify-end",
-          )}
-        >
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 pl-5">
           <span
             className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground"
             title={task.branch}
