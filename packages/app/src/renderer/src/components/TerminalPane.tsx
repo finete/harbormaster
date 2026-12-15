@@ -7,7 +7,7 @@ import type { JSX } from "react";
 import { useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 import { registerTerminalSize } from "../lib/renderer-diagnostics";
-import { registerTaskShell } from "../lib/task-mutations";
+import { registerLiveTerminal } from "../lib/task-mutations";
 import {
   onTerminalFontSizeChange,
   terminalFontSize,
@@ -154,7 +154,7 @@ export function TerminalPane(props: IDockviewPanelProps): JSX.Element {
 
     let unsubscribeData: (() => void) | undefined;
     let unsubscribeExit: (() => void) | undefined;
-    let unregisterShell: (() => void) | undefined;
+    let unregisterTerminal: (() => void) | undefined;
 
     // Tab title: a shell's; the primary pane's is its task's (TaskWorkspace).
     const initialTitle = defaultTerminalTitle({ cwd });
@@ -177,6 +177,8 @@ export function TerminalPane(props: IDockviewPanelProps): JSX.Element {
       requested: { cols: number; rows: number },
     ): void {
       sessionId = id;
+      if (params?.taskId)
+        unregisterTerminal = registerLiveTerminal(params.taskId, id);
       // A refit while `create` / `attachPrimary` was in flight fired
       // `onResize` before the id was known, so it was dropped: the pty kept
       // the requested size and the agent drew for a narrower or shorter
@@ -204,7 +206,7 @@ export function TerminalPane(props: IDockviewPanelProps): JSX.Element {
         }
       }, id);
       unsubscribeExit = window.harbormaster.terminal.onExit((event) => {
-        unregisterShell?.();
+        unregisterTerminal?.();
         terminal.writeln(`\r\n[process exited with code ${event.exitCode}]`);
       }, id);
 
@@ -273,12 +275,6 @@ export function TerminalPane(props: IDockviewPanelProps): JSX.Element {
               if (fellBack) setFellBackToShell(true);
               if (wtGone) setWorktreeMissing(true);
               if (refused) setLaunchRefused(refused);
-              if (
-                params?.taskId &&
-                (!isPrimary || fellBack || wtGone || refused)
-              ) {
-                unregisterShell = registerTaskShell(params.taskId, id);
-              }
               wireSession(id, createSize);
             },
           );
@@ -365,7 +361,7 @@ export function TerminalPane(props: IDockviewPanelProps): JSX.Element {
       integrations.dispose();
       unsubscribeData?.();
       unsubscribeExit?.();
-      unregisterShell?.();
+      unregisterTerminal?.();
       unsubscribeA11y();
       unsubscribeFontSize();
       // Tab close / pane unmount: release (detach task primaries to the

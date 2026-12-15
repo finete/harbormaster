@@ -240,8 +240,7 @@ test("Done and Drop close their workspaces without a live worktree terminal; onl
   await card(chatId).click();
   await expect(chatRow).toBeVisible();
   const chat = window.getByTestId(`task-workspace-${chatId}`);
-  await chat.getByTestId("split-right-button").first().click();
-  await expect(chat.getByTestId("terminal-panel").nth(1)).toHaveAttribute(
+  await expect(chat.getByTestId("terminal-panel")).toHaveAttribute(
     "data-received-output",
     "true",
   );
@@ -252,13 +251,23 @@ test("Done and Drop close their workspaces without a live worktree terminal; onl
   await expect(confirm).toBeVisible();
   await expect(confirm.getByRole("heading")).toHaveText("Drop task?");
   await expect(confirm).toContainText(
-    "Open shells in this workspace will stop.",
+    "Running agents and shells in this workspace will stop.",
   );
   await expect(window.getByTestId("confirm-dialog-confirm")).toHaveText("Drop");
   await window.getByTestId("confirm-dialog-cancel").click();
   await expect(confirm).toHaveCount(0);
   await expect(chatRow).toBeVisible();
+  await chatRow.click();
+  await chat.getByTestId("split-right-button").first().click();
+  await expect(chat.getByTestId("terminal-panel").nth(1)).toHaveAttribute(
+    "data-received-output",
+    "true",
+  );
+  await window.getByTestId("board-button").click();
   await window.keyboard.press("d");
+  await expect(confirm).toContainText(
+    "Running agents and shells in this workspace will stop.",
+  );
   await window.getByTestId("confirm-dialog-confirm").click();
   await expect(confirm).toHaveCount(0);
   await expect(cards("done")).toContainText("View Chat");
@@ -275,7 +284,7 @@ test("Done and Drop close their workspaces without a live worktree terminal; onl
   await viewSwitchTo("all");
   await dragTo(window, card(devId), column("done"));
   await expect(confirm.getByRole("heading")).toHaveText("Mark done?");
-  await expect(confirm).not.toContainText("Open shells");
+  await expect(confirm).not.toContainText("Running agents and shells");
   await window.getByTestId("confirm-dialog-confirm").click();
   await expect(confirm).toHaveCount(0);
   await expect(cards("done")).toContainText("View Dev");

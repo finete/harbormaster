@@ -175,14 +175,14 @@ export async function changeTaskTypeMutation(
 type TaskPanesClosingListener = (taskId: string) => void;
 const panesClosingListeners = new Set<TaskPanesClosingListener>();
 
-const taskShells = new Map<string, string>();
+const liveTerminals = new Map<string, string>();
 
-export function registerTaskShell(
+export function registerLiveTerminal(
   taskId: string,
   sessionId: string,
 ): () => void {
-  taskShells.set(sessionId, taskId);
-  return () => taskShells.delete(sessionId);
+  liveTerminals.set(sessionId, taskId);
+  return () => liveTerminals.delete(sessionId);
 }
 
 /**
@@ -448,11 +448,13 @@ async function completeTaskMutation(
         pushToast(result.detail, "error");
         return;
       }
-      const closesShell =
-        verb === "toDone" && [...taskShells.values()].includes(taskId);
+      const stopsTerminal =
+        verb === "toDone" &&
+        !result.closesPane &&
+        [...liveTerminals.values()].includes(taskId);
       const confirmed = await requestConfirm({
         key: lossKey(
-          closesShell ? `${question.key}.closes-shell` : question.key,
+          stopsTerminal ? `${question.key}.stops-terminal` : question.key,
           {
             discardsChanges: result.discardsChanges === true,
             discardsComments: unsent > 0,
@@ -460,11 +462,12 @@ async function completeTaskMutation(
           },
         ),
         title: question.title,
-        message: "",
+        message: stopsTerminal
+          ? "Running agents and shells in this workspace will stop."
+          : "",
         lines: [
           ...(verb === "archiveTask" ? [ARCHIVE_QUESTION.line] : []),
           ...(result.lines ?? []),
-          ...(closesShell ? ["Open shells in this workspace will stop."] : []),
           ...(unsent > 0 ? [doneLosesCommentsLine(unsent)] : []),
         ],
         enterConfirms: true,
