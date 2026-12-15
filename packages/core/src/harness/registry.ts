@@ -48,38 +48,26 @@ export function desktopAgentCommands(
   function fallback(
     descriptor: HarnessDescriptor,
     find: () => string | undefined,
-    key = descriptor.commandEnv[0],
   ) {
     const binary = descriptor.commands[0]?.[0];
-    if (!key || !binary || descriptor.commandEnv.some((name) => env[name]))
-      return;
+    if (!binary || descriptor.commandEnv.some((name) => env[name])) return;
     if (descriptor === CURSOR_DESCRIPTOR) {
       if (resolveCursorCommand(env, descriptor.isShim)) return;
     } else if (executableOnPath(binary, env, descriptor.isShim)) {
       return;
     }
     const path = find();
-    if (path) commands[key] = path;
+    if (path) commands[descriptor.id] = path;
   }
-  fallback(
-    CLAUDE_CODE_DESCRIPTOR,
-    () => installs.claude(),
-    "HARBORMASTER_CLAUDE_COMMAND",
-  );
+  fallback(CLAUDE_CODE_DESCRIPTOR, () => installs.claude());
   fallback(CODEX_DESCRIPTOR, () => installs.codex());
   fallback(CURSOR_DESCRIPTOR, () => installs.cursor());
   fallback(PI_DESCRIPTOR, () => installs.pi());
-  if (
-    commands.HARBORMASTER_PI_COMMAND &&
-    !env.HARBORMASTER_PI_LIST_MODELS_COMMAND
-  ) {
-    commands.HARBORMASTER_PI_LIST_MODELS_COMMAND =
-      commands.HARBORMASTER_PI_COMMAND;
-  }
   return commands;
 }
 
 export interface HarnessRegistryOptions extends PresenceReaderOptions {
+  discoveredCommands?: Readonly<Record<string, string>>;
   /** Absolute `harbormaster` CLI path handed to every adapter (hooks, MCP). */
   cliPath?: string;
   /** Used for an id nothing else knows (a task created on an agent since removed). Defaults to the first built-in. */
@@ -164,12 +152,16 @@ export function createHarnessRegistry(
     ...(options.isAlive ? { isAlive: options.isAlive } : {}),
     ...(options.cliPath ? { cliPath: options.cliPath } : {}),
   };
+  function forAgent(descriptor: HarnessDescriptor) {
+    const discoveredCommand = options.discoveredCommands?.[descriptor.id];
+    return discoveredCommand ? { ...shared, discoveredCommand } : shared;
+  }
   return new HarnessRegistry(
     [
-      new PiHarnessAdapter(shared),
-      new ClaudeCodeHarnessAdapter(shared),
-      new CodexHarnessAdapter(shared),
-      new CursorHarnessAdapter(shared),
+      new PiHarnessAdapter(forAgent(PI_DESCRIPTOR)),
+      new ClaudeCodeHarnessAdapter(forAgent(CLAUDE_CODE_DESCRIPTOR)),
+      new CodexHarnessAdapter(forAgent(CODEX_DESCRIPTOR)),
+      new CursorHarnessAdapter(forAgent(CURSOR_DESCRIPTOR)),
     ],
     options,
   );

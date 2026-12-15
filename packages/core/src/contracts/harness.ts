@@ -289,6 +289,7 @@ export interface HarnessDescriptor {
    * legacy name.
    */
   readonly commandEnv: readonly string[];
+  readonly discoveredCommand?: string;
   /** Shell one-liner that installs the CLI. */
   readonly installHint: string;
   /** Shell one-liner that upgrades an installed CLI; absent = `installHint`. */

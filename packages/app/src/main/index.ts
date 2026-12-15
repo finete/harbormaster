@@ -338,7 +338,6 @@ function safeSend(
 // given so fake binaries stay first.
 if (!process.env.HARBORMASTER_WINDOW_OFFSCREEN) {
   applyLoginShellPath();
-  Object.assign(process.env, desktopAgentCommands(process.env));
 }
 
 // Headless core command API, hosted in the main process (see
@@ -510,18 +509,6 @@ const importOptions = {
     ? { processes: staticImportProcesses(importProcessesFile) }
     : {}),
 };
-const core = createCore({
-  stateDir: activeStateDir,
-  ...(Object.keys(importOptions).length > 0 ? { import: importOptions } : {}),
-  logger: consoleCoreLogger(console),
-  versions: versionAccess,
-  // Hand edits of config.json reach open windows (docs/settings.md S4).
-  watchConfig: true,
-  ...(bundledPiExtension ? { piExtensionSource: bundledPiExtension } : {}),
-  ...(openUrlHandler ? { openUrlHandler } : {}),
-});
-app.on("will-quit", () => core.close());
-
 /** The open-url handler half of a launch's options (`captureAgentBrowser` read fresh per launch). */
 async function openUrlLaunchOptions(): Promise<{
   openUrlHandler?: string;
@@ -572,8 +559,24 @@ if (!cliPath) {
 // `buildLaunchSpec`/`presence`, never the presence access layer directly.
 const harnesses = createHarnessRegistry({
   stateDir: activeStateDir,
+  discoveredCommands: process.env.HARBORMASTER_WINDOW_OFFSCREEN
+    ? {}
+    : desktopAgentCommands(process.env),
   ...(cliPath ? { cliPath } : {}),
 });
+const core = createCore({
+  stateDir: activeStateDir,
+  harnesses,
+  ...(Object.keys(importOptions).length > 0 ? { import: importOptions } : {}),
+  logger: consoleCoreLogger(console),
+  versions: versionAccess,
+  // Hand edits of config.json reach open windows (docs/settings.md S4).
+  watchConfig: true,
+  ...(bundledPiExtension ? { piExtensionSource: bundledPiExtension } : {}),
+  ...(openUrlHandler ? { openUrlHandler } : {}),
+});
+app.on("will-quit", () => core.close());
+
 // Presence is the same for every agent (OSC 7501 reports + pid liveness),
 // so one adapter reads it for all tasks.
 const harness = harnesses.resolve(undefined);

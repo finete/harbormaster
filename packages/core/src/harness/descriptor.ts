@@ -5,6 +5,7 @@
 import type {
   HarnessAdapter,
   HarnessCapabilities,
+  HarnessDescriptor,
   HarnessDescriptorInfo,
 } from "../contracts/harness.js";
 import type { HarnessMessagingCapabilities } from "../contracts/messaging.js";
@@ -33,9 +34,26 @@ export function parseVersionOutput(output: string): string | undefined {
   return parseSemver(output);
 }
 
+export function withDiscoveredCommand(
+  descriptor: HarnessDescriptor,
+  discoveredCommand: string | undefined,
+): HarnessDescriptor {
+  return discoveredCommand ? { ...descriptor, discoveredCommand } : descriptor;
+}
+
+export function harnessCommandOverride(
+  descriptor: HarnessDescriptor,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  for (const name of descriptor.commandEnv) {
+    if (env[name]) return env[name];
+  }
+  return descriptor.discoveredCommand;
+}
+
 /**
  * The command a harness launches with: the adapter's own alias lookup
- * (`launchArgv`), else the first override env var set, else its first
+ * (`launchArgv`), else an explicit or discovered command, else its first
  * alias's binary (`env` is the launching process's).
  */
 export function harnessLaunchCommand(
@@ -44,11 +62,11 @@ export function harnessLaunchCommand(
 ): string {
   const argv = adapter.launchArgv?.(env);
   if (argv?.[0]) return argv[0];
-  for (const name of adapter.descriptor.commandEnv) {
-    const value = env[name];
-    if (value) return value;
-  }
-  return adapter.descriptor.commands[0]?.[0] ?? adapter.descriptor.id;
+  return (
+    harnessCommandOverride(adapter.descriptor, env) ??
+    adapter.descriptor.commands[0]?.[0] ??
+    adapter.descriptor.id
+  );
 }
 
 /** The descriptor's plain-data part (`CoreCommands.listHarnessDescriptors`). */
