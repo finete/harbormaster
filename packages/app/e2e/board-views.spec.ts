@@ -20,6 +20,7 @@ import {
   test,
 } from "@playwright/test";
 import { dragTo } from "./board-gestures";
+import { writeShellPi } from "./fake-pi";
 
 const mainEntry = path.join(__dirname, "..", "out", "main", "index.js");
 
@@ -111,6 +112,7 @@ test.beforeAll(async () => {
       HARBORMASTER_STATE_DIR: stateDir,
       HARBORMASTER_USER_DATA_DIR: path.join(stateDir, "electron-profile"),
       HARBORMASTER_WINDOW_OFFSCREEN: "1",
+      HARBORMASTER_PI_COMMAND: writeShellPi(stateDir),
     },
   });
   watchForMainProcessErrors(app);
@@ -219,19 +221,49 @@ test("a drop on a stage column starts the task and moves it between stages; All 
     .toBe("in-progress");
 });
 
-test("Done and Drop both ask the Done question; only a dropped task shows the Dropped chip", async () => {
+test("Done and Drop close their workspaces without a live worktree terminal; only Drop shows the Dropped chip", async () => {
+  const devRow = window.getByTestId(`sidebar-task-row-${devId}`);
+  const chatRow = window.getByTestId(`sidebar-task-row-${chatId}`);
+  await card(devId).click();
+  await expect(devRow).toBeVisible();
+  const panel = window.getByTestId("terminal-panel");
+  await expect(panel).toHaveAttribute("data-received-output", "true");
+  await panel.click();
+  await window.keyboard.type("exit");
+  await window.keyboard.press("Enter");
+  await expect(panel).toContainText("process exited with code 0");
+  await window.getByTestId("board-button").click();
+
   // Drop: a Chat card, from the Chat view (its only card is selected). The
   // dialog is a drop, the ending is `dropped`.
   await viewSwitchTo("type:chat");
+  await card(chatId).click();
+  await expect(chatRow).toBeVisible();
+  const chat = window.getByTestId(`task-workspace-${chatId}`);
+  await chat.getByTestId("split-right-button").first().click();
+  await expect(chat.getByTestId("terminal-panel").nth(1)).toHaveAttribute(
+    "data-received-output",
+    "true",
+  );
+  await window.getByTestId("board-button").click();
   await expect(card(chatId)).toHaveAttribute("data-selected", "true");
   await window.keyboard.press("d");
   const confirm = window.getByTestId("confirm-dialog");
   await expect(confirm).toBeVisible();
   await expect(confirm.getByRole("heading")).toHaveText("Drop task?");
+  await expect(confirm).toContainText(
+    "Open shells in this workspace will stop.",
+  );
   await expect(window.getByTestId("confirm-dialog-confirm")).toHaveText("Drop");
+  await window.getByTestId("confirm-dialog-cancel").click();
+  await expect(confirm).toHaveCount(0);
+  await expect(chatRow).toBeVisible();
+  await window.keyboard.press("d");
   await window.getByTestId("confirm-dialog-confirm").click();
   await expect(confirm).toHaveCount(0);
   await expect(cards("done")).toContainText("View Chat");
+  await expect(chatRow).toHaveCount(0);
+  await expect(devRow).toBeVisible();
   await expect(cards("done").getByTestId("badge-dropped")).toHaveText(
     "Dropped",
   );
@@ -243,9 +275,11 @@ test("Done and Drop both ask the Done question; only a dropped task shows the Dr
   await viewSwitchTo("all");
   await dragTo(window, card(devId), column("done"));
   await expect(confirm.getByRole("heading")).toHaveText("Mark done?");
+  await expect(confirm).not.toContainText("Open shells");
   await window.getByTestId("confirm-dialog-confirm").click();
   await expect(confirm).toHaveCount(0);
   await expect(cards("done")).toContainText("View Dev");
+  await expect(devRow).toHaveCount(0);
   await expect
     .poll(async () => (await taskOf(devId))?.outcome)
     .toBe("completed");
