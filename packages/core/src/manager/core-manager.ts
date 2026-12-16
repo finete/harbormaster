@@ -332,6 +332,7 @@ import {
 } from "./automations-runtime.js";
 import {
   commandEffect,
+  type FinishTaskOptions,
   isRegistryCommand,
   listRegistryCommands,
   runButton,
@@ -2130,6 +2131,15 @@ export class CoreManager implements CoreCommands {
     taskId: string,
     input?: ReopenTaskInput,
   ): Promise<{ task: Task; warning?: string }> {
+    return this.reopenTaskCore(taskId, input, true);
+  }
+
+  /** `reopenTask`; `touch: false` for an automation's (see `moveTaskCore`). */
+  private reopenTaskCore(
+    taskId: string,
+    input: ReopenTaskInput | undefined,
+    touch: boolean,
+  ): Promise<{ task: Task; warning?: string }> {
     // A second reopen (a repeated drop, Resume plus the header's Reopen)
     // would pass the Done check while the first still creates its worktree,
     // then overwrite its binding and orphan that worktree + branch.
@@ -2149,7 +2159,7 @@ export class CoreManager implements CoreCommands {
           .join("; "),
       }));
     }
-    const run = this.runReopenTask(taskId, input).finally(() => {
+    const run = this.runReopenTask(taskId, input, touch).finally(() => {
       this.reopensInFlight.delete(taskId);
     });
     this.reopensInFlight.set(taskId, { run, objective });
@@ -2158,7 +2168,8 @@ export class CoreManager implements CoreCommands {
 
   private async runReopenTask(
     taskId: string,
-    input?: ReopenTaskInput,
+    input: ReopenTaskInput | undefined,
+    touch: boolean,
   ): Promise<{ task: Task; warning?: string }> {
     const task = await this.requireTask(taskId);
     if (task.phase !== "done") {
@@ -2183,7 +2194,7 @@ export class CoreManager implements CoreCommands {
     delete reopened.completedAt;
     delete reopened.archivedAt;
     delete reopened.cleanup;
-    if (reopened.imported && !reopened.imported.touchedAt) {
+    if (touch && reopened.imported && !reopened.imported.touchedAt) {
       reopened.imported = { ...reopened.imported, touchedAt: now };
     }
     if (objective) {
@@ -2508,16 +2519,25 @@ export class CoreManager implements CoreCommands {
     return next;
   }
 
-  async updateTaskState(id: string, patch: UpdateTaskInput): Promise<Task> {
+  updateTaskState(id: string, patch: UpdateTaskInput): Promise<Task> {
+    // The app reporting a launch error is not the user changing the task.
+    const onlyError = Object.keys(patch).every((key) => key === "lastError");
+    return this.updateTaskCore(id, patch, !onlyError);
+  }
+
+  /** `updateTaskState`; `touch: false` for an automation's (see `moveTaskCore`). */
+  private async updateTaskCore(
+    id: string,
+    patch: UpdateTaskInput,
+    touch: boolean,
+  ): Promise<Task> {
     const task = await this.requireTask(id);
     const now = this.deps.clock.now().toISOString();
     const merged: Task = { ...task, ...patch, updatedAt: now };
     if (patch.title !== undefined && patch.title !== task.title) {
       delete merged.titleSource;
     }
-    // The app reporting a launch error is not the user changing the task.
-    const onlyError = Object.keys(patch).every((key) => key === "lastError");
-    const next: Task = onlyError ? merged : withTouch(merged, now);
+    const next: Task = touch ? withTouch(merged, now) : merged;
     await this.deps.tasks.replaceTask(next);
     await this.publishTaskChange(next);
     return next;
@@ -2855,14 +2875,51 @@ export class CoreManager implements CoreCommands {
     if (!options?.force?.confirmed) {
       return { requiresConfirmation: "done", detail: task.title, lines: [] };
     }
+    return { task: await this.archiveDoneTask(taskId, true) };
+  }
+
+  /** Take a Done task off the board. */
+  private async archiveDoneTask(taskId: string, touch: boolean): Promise<Task> {
     const now = this.deps.clock.now().toISOString();
     const next = await this.deps.tasks.patchTask(taskId, (fresh) => {
       if (fresh.phase !== "done" || fresh.archivedAt) return undefined;
-      return withTouch({ ...fresh, archivedAt: now, updatedAt: now }, now);
+      const archived: Task = { ...fresh, archivedAt: now, updatedAt: now };
+      return touch ? withTouch(archived, now) : archived;
     });
-    if (!next) return { task: await this.requireTask(taskId) };
+    if (!next) return this.requireTask(taskId);
     await this.publishTaskChange(next);
-    return { task: next };
+    return next;
+  }
+
+  /**
+   * Done / Drop / Archive for an agent or automation (the registry's
+   * `finishTask`): the landing path that never forces, so a cleanup that
+   * fails leaves the task where it is instead of scheduling a forced retry,
+   * which would discard whatever was written in the worktree meanwhile.
+   */
+  private async finishWithoutForce(
+    taskId: string,
+    options: FinishTaskOptions,
+  ): Promise<{ task: Task; warning?: string }> {
+    const task = await this.requireTask(taskId);
+    if (options.archive && task.phase === "done") {
+      return { task: await this.archiveDoneTask(taskId, options.touch) };
+    }
+    assertAllowedTransition(task.phase, "done");
+    const result = await this.executeSafeDone(
+      task,
+      options.protectedPaths,
+      options.outcome,
+      { archive: options.archive, touch: options.touch },
+    );
+    if (result.stayed) {
+      throw new Error(result.warning ?? "its cleanup was refused");
+    }
+    if (!result.task) throw new Error(`Task not found: ${taskId}`);
+    return {
+      task: result.task,
+      ...(result.warning ? { warning: result.warning } : {}),
+    };
   }
 
   /**
@@ -3227,16 +3284,23 @@ export class CoreManager implements CoreCommands {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
-  async setTaskParent(
+  setTaskParent(taskId: string, parentTaskId: string | null): Promise<Task> {
+    return this.setTaskParentCore(taskId, parentTaskId, true);
+  }
+
+  /** `setTaskParent`; `touch: false` for an automation's (see `moveTaskCore`). */
+  private async setTaskParentCore(
     taskId: string,
     parentTaskId: string | null,
+    touch: boolean,
   ): Promise<Task> {
     const task = await this.requireTask(taskId);
     if ((task.parentTaskId ?? null) === parentTaskId) return task;
     const now = this.deps.clock.now().toISOString();
     if (parentTaskId === null) {
       const { parentTaskId: _dropped, ...rest } = task;
-      const next: Task = withTouch({ ...rest, updatedAt: now }, now);
+      const detached: Task = { ...rest, updatedAt: now };
+      const next = touch ? withTouch(detached, now) : detached;
       await this.deps.tasks.replaceTask(next);
       await this.publishTaskChange(next);
       return next;
@@ -3250,10 +3314,8 @@ export class CoreManager implements CoreCommands {
       await this.maxNestingDepth(),
     );
     if (refusal) throw new Error(refusal);
-    const next: Task = withTouch(
-      { ...task, parentTaskId: parent.id, updatedAt: now },
-      now,
-    );
+    const nested: Task = { ...task, parentTaskId: parent.id, updatedAt: now };
+    const next = touch ? withTouch(nested, now) : nested;
     await this.deps.tasks.replaceTask(next);
     await this.publishTaskChange(next);
     return next;
@@ -3950,6 +4012,7 @@ export class CoreManager implements CoreCommands {
     task: Task,
     protectedPaths: readonly string[],
     outcome: TaskOutcome = "completed",
+    landing: { archive?: boolean; touch?: boolean } = {},
   ): Promise<{
     task?: Task;
     warning?: string;
@@ -3981,7 +4044,12 @@ export class CoreManager implements CoreCommands {
       .getBindingForTask(task.id)
       .catch(() => undefined);
     try {
-      result = await this.executeSafeDoneSteps(task, protectedPaths, outcome);
+      result = await this.executeSafeDoneSteps(
+        task,
+        protectedPaths,
+        outcome,
+        landing,
+      );
     } catch (error) {
       failed(logErrorMessage(error));
       throw error;
@@ -4009,6 +4077,7 @@ export class CoreManager implements CoreCommands {
     task: Task,
     protectedPaths: readonly string[],
     outcome: TaskOutcome,
+    landing: { archive?: boolean; touch?: boolean },
   ): Promise<{
     task?: Task;
     warning?: string;
@@ -4082,7 +4151,13 @@ export class CoreManager implements CoreCommands {
         }
       }
     }
-    const next = await this.landInDone(task.id, undefined, false, outcome);
+    const next = await this.landInDone(
+      task.id,
+      undefined,
+      landing.archive === true,
+      outcome,
+      landing.touch === true,
+    );
     return { ...(next ? { task: next } : {}), ...(warning ? { warning } : {}) };
   }
 
@@ -4097,6 +4172,8 @@ export class CoreManager implements CoreCommands {
     cleanup?: TaskCleanup,
     archive = false,
     outcome: TaskOutcome = "completed",
+    // A manual Done (it carries a cleanup record) is the user's action; a rule's landing is not.
+    touch = cleanup !== undefined,
   ): Promise<Task | undefined> {
     const now = this.deps.clock.now().toISOString();
     const next = await this.deps.tasks.patchTask(taskId, (fresh) => {
@@ -4114,8 +4191,7 @@ export class CoreManager implements CoreCommands {
       };
       delete landed.stageInputs;
       delete landed.environment;
-      // A manual Done (it carries a cleanup record) is the user's action; a rule's landing is not.
-      return cleanup ? withTouch(landed, now) : landed;
+      return touch ? withTouch(landed, now) : landed;
     });
     if (next) await this.publishTaskChange(next);
     return next;
@@ -6000,6 +6076,14 @@ export class CoreManager implements CoreCommands {
           postInboxItem: (fields) => this.addInboxItem(fields),
           moveTask: (taskId, stageId, moveOptions, touch) =>
             this.moveTaskCore(taskId, stageId, moveOptions, touch),
+          renameTask: (taskId, title, touch) =>
+            this.updateTaskCore(taskId, { title }, touch),
+          setTaskParent: (taskId, parentTaskId, touch) =>
+            this.setTaskParentCore(taskId, parentTaskId, touch),
+          reopenTask: (taskId, input, touch) =>
+            this.reopenTaskCore(taskId, input, touch),
+          finishWithoutForce: (taskId, finishOptions) =>
+            this.finishWithoutForce(taskId, finishOptions),
         },
         caller: options.caller,
         protectedPaths: options.protectedPaths ?? [],

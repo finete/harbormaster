@@ -9,10 +9,14 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { JsonTaskStateAccess } from "../src/access/json-task-state-access.js";
 import type { AuditEntry } from "../src/contracts/automations.js";
 import type { CoreCommands } from "../src/contracts/commands.js";
 import { createCore } from "../src/index.js";
-import { runRegistryCommand } from "../src/manager/command-registry.js";
+import {
+  type CommandHost,
+  runRegistryCommand,
+} from "../src/manager/command-registry.js";
 import { dispatchToolCall } from "../src/tools/catalog.js";
 import { dispatchOpCall } from "../src/tools/ops.js";
 
@@ -45,6 +49,24 @@ async function setup(files: Record<string, string> = {}, automation = false) {
     ids: { next: () => `id-${++n}` },
   });
   return core;
+}
+
+/** A host over fake commands; every other host verb is inert unless given. */
+function stubHost(
+  commands: CoreCommands,
+  overrides: Partial<CommandHost> = {},
+): CommandHost {
+  const inert = async () => ({}) as never;
+  return {
+    commands,
+    postInboxItem: inert,
+    moveTask: inert,
+    renameTask: inert,
+    setTaskParent: inert,
+    reopenTask: inert,
+    finishWithoutForce: inert,
+    ...overrides,
+  };
 }
 
 const commandEntries = (entries: AuditEntry[]) =>
@@ -462,6 +484,14 @@ describe("command registry", () => {
             - { label: Go, run: task.archvie }
             - { label: Fine, run: task.get }
             - { label: Later, action: snooze }
+      - action: run
+        with:
+          command: inbox.post
+          args:
+            title: Hi
+            buttons:
+              - { label: Go, run: task.dleete }
+              - { label: Fine, run: task.get }
 `,
     });
     const { warnings } = await core.commands.automationsCheck();
@@ -470,6 +500,7 @@ describe("command registry", () => {
         /^general\.yaml:\d+: automation typo: unknown command "task\.mvoe"/,
       ),
       expect.stringMatching(/unknown command "task\.archvie"/),
+      expect.stringMatching(/unknown command "task\.dleete"/),
     ]);
   });
 
@@ -492,11 +523,7 @@ describe("command registry", () => {
         };
       },
     } as unknown as CoreCommands;
-    const host = {
-      commands,
-      postInboxItem: async () => ({}) as never,
-      moveTask: async () => ({}) as never,
-    };
+    const host = stubHost(commands);
     for (const caller of [
       { kind: "automation" as const, automationId: "a" },
       { kind: "agent" as const, taskId: "other" },
@@ -590,14 +617,14 @@ describe("command registry", () => {
   it("refuses Done while a pane holds the worktree, for every caller", async () => {
     // A cleanup deferred to the pane closing would discard what is written
     // there meanwhile; the board's Done closes the pane first.
-    let forced = false;
+    let finished = false;
     const commands = {
       getTask: async () => ({ id: "t", title: "Open" }),
       toDone: async (
         _id: string,
         options: { force?: { confirmed?: boolean } },
       ) => {
-        if (options.force?.confirmed) forced = true;
+        if (options.force?.confirmed) finished = true;
         return {
           requiresConfirmation: "done",
           detail: "Open",
@@ -606,21 +633,31 @@ describe("command registry", () => {
         };
       },
     } as unknown as CoreCommands;
-    const host = {
-      commands,
-      postInboxItem: async () => ({}) as never,
-      moveTask: async () => ({}) as never,
-    };
-    for (const confirmed of [false, true]) {
-      await expect(
-        runRegistryCommand(
-          "task.done",
-          { taskId: "t" },
-          { host, caller: { kind: "user" }, protectedPaths: ["/w"], confirmed },
-        ),
-      ).rejects.toThrow(/open in a terminal pane. Close the pane first/);
+    const host = stubHost(commands, {
+      finishWithoutForce: async () => {
+        finished = true;
+        return {} as never;
+      },
+    });
+    for (const caller of [
+      { kind: "user" as const },
+      { kind: "agent" as const, taskId: "other" },
+      { kind: "automation" as const, automationId: "a" },
+    ]) {
+      for (const confirmed of [false, true]) {
+        await expect(
+          runRegistryCommand(
+            "task.done",
+            { taskId: "t" },
+            { host, caller, protectedPaths: ["/w"], confirmed },
+          ),
+          `${caller.kind}, confirmed: ${confirmed}`,
+        ).rejects.toThrow(
+          /in use by an open pane or by a session still running after its tab/,
+        );
+      }
     }
-    expect(forced).toBe(false);
+    expect(finished).toBe(false);
   });
 
   it("task.move: never out of Done, only fields the stage takes, and an automation's move leaves an import untouched", async () => {
@@ -661,21 +698,17 @@ describe("command registry", () => {
 
     // Who moved decides `touch` (Undo import keeps tasks the user touched).
     const touches: boolean[] = [];
-    const host = {
-      commands: {
+    const host = stubHost(
+      {
         getTask: async () => ({ id: "t", title: "T", phase: "in-progress" }),
       } as unknown as CoreCommands,
-      postInboxItem: async () => ({}) as never,
-      moveTask: async (
-        _id: string,
-        _stage: string,
-        _o: unknown,
-        touch: boolean,
-      ) => {
-        touches.push(touch);
-        return { title: "T", stage: "waiting" } as never;
+      {
+        moveTask: async (_id, _stage, _options, touch) => {
+          touches.push(touch);
+          return { title: "T", stage: "waiting" } as never;
+        },
       },
-    };
+    );
     for (const caller of [
       { kind: "automation" as const, automationId: "a" },
       { kind: "user" as const },
@@ -751,17 +784,167 @@ describe("command registry", () => {
         "message.approve",
         { messageId: "m" },
         {
-          host: {
-            commands,
-            postInboxItem: async () => ({}) as never,
-            moveTask: async () => ({}) as never,
-          },
+          host: stubHost(commands),
           caller: { kind: "user" },
           protectedPaths: [],
           confirmed: false,
         },
       ),
     ).rejects.toThrow("Not delivered: the target task is Done");
+  });
+
+  it("an automation's edits leave an imported task untouched; a person's touch it", async () => {
+    const core = await setup();
+    const tasks = new JsonTaskStateAccess(
+      join(roots.at(-1) as string, "state", "tasks.json"),
+    );
+    const parent = await core.commands.createTask({
+      title: "Parent",
+      initialPrompt: "",
+      start: true,
+    });
+    const { id: taskId } = await core.commands.createTask({
+      title: "Imported",
+      initialPrompt: "",
+      start: true,
+    });
+    await tasks.patchTask(taskId, (task) => ({
+      ...task,
+      imported: {
+        batchId: "b",
+        source: "pi",
+        at: "2026-03-01T09:00:00.000Z",
+      } as never,
+    }));
+    const touchedAt = async () =>
+      (await core.commands.getTask(taskId))?.imported?.touchedAt;
+    const automation = {
+      caller: { kind: "automation" as const, automationId: "a" },
+      confirmed: true,
+    };
+    for (const [command, args] of [
+      ["task.rename", { title: "Renamed" }],
+      ["task.setParent", { parentTaskId: parent.id }],
+      ["task.setParent", { parentTaskId: null }],
+      ["task.move", { stage: "waiting-on-reply" }],
+      ["task.done", {}],
+      ["task.reopen", {}],
+      ["task.drop", {}],
+      ["task.archive", {}],
+      ["task.reopen", {}],
+      ["task.archive", {}],
+    ] as const) {
+      const result = await core.commands.runCommand(
+        command,
+        { taskId, ...args },
+        automation,
+      );
+      expect(result.status, command).toBe("done");
+      expect(await touchedAt(), command).toBeUndefined();
+    }
+    expect(await core.commands.getTask(taskId)).toMatchObject({
+      title: "Renamed",
+      phase: "done",
+      outcome: "completed",
+      archivedAt: expect.any(String),
+    });
+    await core.commands.runCommand(
+      "task.rename",
+      { taskId, title: "Mine" },
+      { caller: { kind: "user" } },
+    );
+    expect(await touchedAt()).toBeDefined();
+  });
+
+  it("a retried move never repeats the automation's other actions", async () => {
+    const core = await setup(
+      {
+        "automations/general.yaml": `automations:
+  - id: hand-off
+    label: hand-off
+    on: harbormaster.task.appeared
+    if: task.title == "Seed"
+    do:
+      - action: run
+        with:
+          command: task.launch
+          args: { title: Follow-up, prompt: Go, repository: none }
+      - { action: move, with: { to: nowhere } }
+`,
+      },
+      true,
+    );
+    await core.commands.createTask({ title: "Seed", initialPrompt: "" });
+    for (let tick = 0; tick < 3; tick += 1) await core.commands.refresh();
+    const launches = commandEntries(await core.commands.listEvents()).filter(
+      (entry) => entry.command === "task.launch",
+    );
+    expect(launches.map((entry) => entry.outcome)).toEqual(["applied"]);
+  });
+
+  it("refuses a role without a pull request, also on a posted button", async () => {
+    const core = await setup();
+    const user = { caller: { kind: "user" as const } };
+    const args = {
+      "task.create": { title: "Review it", role: "reviewer" },
+      "task.launch": {
+        title: "Review it",
+        prompt: "Review",
+        repository: "none",
+        role: "reviewer",
+      },
+    };
+    for (const [id, withArgs] of Object.entries(args)) {
+      await expect(
+        core.commands.runCommand(id, withArgs, user),
+      ).rejects.toThrow(`${id}: args: "role" needs "pr"`);
+      await expect(
+        core.commands.runCommand(
+          "inbox.post",
+          { title: "Hi", buttons: [{ label: "Go", run: id, with: withArgs }] },
+          user,
+        ),
+      ).rejects.toThrow('"role" needs "pr"');
+    }
+    const board = await core.commands.listBoard();
+    expect(board.flatMap((c) => c.groups.flatMap((g) => g.tasks))).toEqual([]);
+  });
+
+  it("inbox.dismiss records the dismiss button, and presses no other", async () => {
+    const core = await setup();
+    const user = { caller: { kind: "user" as const } };
+    const posted = await core.commands.runCommand(
+      "inbox.post",
+      {
+        title: "FYI",
+        buttons: [
+          { label: "Make a task", action: "createTask", with: { title: "X" } },
+          { label: "Not now", action: "dismiss" },
+        ],
+      },
+      user,
+    );
+    const itemId = (posted as { result: { id: string } }).result.id;
+    await expect(
+      core.commands.runCommand(
+        "inbox.dismiss",
+        { itemId, buttonId: "b0" },
+        user,
+      ),
+    ).rejects.toThrow(/"b0" is not a dismiss button/);
+    // From the CLI, by its label: the label comes back, the press is recorded.
+    const pressed = await dispatchOpCall(
+      core.commands,
+      "inbox_resolve",
+      { id: itemId, button: "not now" },
+      {},
+    );
+    expect(pressed.text).toBe("Not now");
+    const [item] = await core.commands.listInbox({ includeResolved: true });
+    expect(item).toMatchObject({
+      resolvedBy: "b1",
+      resolvedAt: expect.any(String),
+    });
   });
 
   it("task.launch queues an agent; an agent nests launches only under its own task", async () => {

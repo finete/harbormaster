@@ -12,7 +12,8 @@
 // Moves that did not apply (superseded by an earlier automation, refused, or
 // failed) are kept in a persisted pending queue and re-evaluated against
 // fresh state on the next tick — the level-triggered behavior the retired
-// movers had ("deployed and ready to land" retries until it lands).
+// movers had ("deployed and ready to land" retries until it lands). Only the
+// move: the automation's other actions ran with the event and never repeat.
 
 import type {
   AddonAccess,
@@ -1132,7 +1133,8 @@ export class AutomationsRuntime {
 }
 
 /**
- * `run` actions and `run` buttons naming no registry command: the schema
+ * `run` actions and `run` buttons (an `inbox` action's, or those a
+ * `run: inbox.post` posts) naming no registry command: the schema
  * takes any string, so a typo would otherwise fail only when the event
  * fires. A templated id (`${...}`) is left to run time.
  */
@@ -1145,9 +1147,17 @@ function unknownCommands(
     for (const automation of file.automations) {
       for (const action of automation.do) {
         const ids: unknown[] = [];
-        if (action.action === "run") ids.push(action.with?.command);
-        if (action.action === "inbox" && Array.isArray(action.with?.buttons)) {
-          for (const button of action.with.buttons as unknown[]) {
+        let buttons: unknown;
+        if (action.action === "run") {
+          ids.push(action.with?.command);
+          if (action.with?.command === "inbox.post") {
+            buttons = (action.with.args as { buttons?: unknown } | undefined)
+              ?.buttons;
+          }
+        }
+        if (action.action === "inbox") buttons = action.with?.buttons;
+        if (Array.isArray(buttons)) {
+          for (const button of buttons as unknown[]) {
             if (button && typeof button === "object" && "run" in button) {
               ids.push((button as { run: unknown }).run);
             }

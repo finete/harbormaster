@@ -132,6 +132,57 @@ function movedByRun(rendered: Record<string, unknown>): string | undefined {
 }
 
 /**
+ * Whether a moving `run` would move `task` as it is now: only then does it
+ * take the task's one move of the tick. A `task.move` is judged like a
+ * `move` (`refusal`: already there, or not allowed). One that cannot work
+ * (bad stage, Done on a Done task) still runs, to fail with the command's
+ * own error, but takes no turn.
+ */
+function runMoveEffect(
+  task: Task | undefined,
+  rendered: Record<string, unknown>,
+  context: EvaluationContext,
+): { moves: boolean; refusal?: MoveRefusal } {
+  if (!task) return { moves: false };
+  const phase = taskPhaseOf(task);
+  switch (rendered.command) {
+    case "task.move": {
+      const args = rendered.args as Record<string, unknown>;
+      let move: ResolvedMove;
+      try {
+        move = resolveMove(
+          task,
+          {
+            to: args.stage,
+            input: args.inputs,
+            environment: args.environmentId,
+          } as unknown as StageMoveActionInput,
+          {
+            type: context.type(taskTypeOf(task)),
+            environments: context.environments(task.repositoryId),
+          },
+        );
+      } catch {
+        return { moves: false };
+      }
+      // Never into or out of Done (the command refuses, and says what to use).
+      if (phase === "done" || move.phase === "done") return { moves: false };
+      const refusal = moveRefusal(task, move);
+      return refusal ? { moves: false, refusal } : { moves: true };
+    }
+    case "task.done":
+    case "task.drop":
+      return { moves: phase !== "done" };
+    case "task.archive":
+      return { moves: !task.archivedAt };
+    case "task.reopen":
+      return { moves: phase === "done" };
+    default:
+      return { moves: true };
+  }
+}
+
+/**
  * Every (automation, event) pair whose `on` matches and whose condition
  * holds, at most one per (automation, task): two events about one task in a
  * tick never run an automation's actions twice. `pending` (re-evaluated
@@ -261,6 +312,9 @@ export async function planActions(
   for (const candidate of ordered) {
     const specs = await expandActions(candidate, context, actions);
     for (const { spec, source } of specs) {
+      // A retry is for the move that did not apply: the other actions ran
+      // when the event fired (a second launch, message or inbox item).
+      if (candidate.retry && spec.action !== "move") continue;
       const line = spec.line ?? candidate.automation.line;
       const base = {
         candidate,
@@ -295,7 +349,22 @@ export async function planActions(
           });
           continue;
         }
-        if (moved) movedBy.set(moved, candidate.automation.id);
+        const effect = moved
+          ? runMoveEffect(context.task(moved), rendered, context)
+          : undefined;
+        if (effect?.refusal) {
+          actions.push({
+            ...base,
+            with: rendered,
+            status: "skipped",
+            detail: effect.refusal.detail,
+            reason: effect.refusal.reason,
+          });
+          continue;
+        }
+        if (moved && effect?.moves) {
+          movedBy.set(moved, candidate.automation.id);
+        }
       }
       if (spec.action !== "move") {
         actions.push({ ...base, with: rendered, status: "run" });

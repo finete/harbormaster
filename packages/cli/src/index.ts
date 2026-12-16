@@ -754,15 +754,16 @@ function pick(
   return args;
 }
 
-/** Runs one user operation; `--json` prints its structured details. */
+/** Runs one operation as its real caller (a task session stays an agent); `--json` prints its structured details. */
 async function runOp(
   op: string,
   args: Record<string, unknown>,
   flags: Map<string, string>,
   socketPath: string,
+  caller: ToolCaller,
   io: CliIo,
 ): Promise<number> {
-  const result = await callOp(socketPath, op, args);
+  const result = await callOp(socketPath, op, args, caller);
   io.stdout(
     flags.get("json") === "true"
       ? `${JSON.stringify(result.details ?? {}, null, 2)}\n`
@@ -1224,6 +1225,7 @@ export async function main(
           tab ? { tab } : {},
           flags,
           socketPath,
+          caller,
           io,
         );
       }
@@ -1278,7 +1280,7 @@ export async function main(
         args.automation ??= args.rule;
         delete args.rule;
       }
-      return await runOp("events", args, flags, socketPath, io);
+      return await runOp("events", args, flags, socketPath, caller, io);
     }
     if (command === "automations" || command === "rules") {
       // `rules` is the deprecated alias of `automations` (one release).
@@ -1286,7 +1288,14 @@ export async function main(
       const [verb, ...flagArgs] = rest;
       const flags = parseFlags(flagArgs);
       if (verb === "list") {
-        return await runOp("automations_list", {}, flags, socketPath, io);
+        return await runOp(
+          "automations_list",
+          {},
+          flags,
+          socketPath,
+          caller,
+          io,
+        );
       }
       if (verb === "on" || verb === "off") {
         pick(flags, []);
@@ -1295,6 +1304,7 @@ export async function main(
           { enabled: verb === "on" },
           flags,
           socketPath,
+          caller,
           io,
         );
       }
@@ -1304,6 +1314,7 @@ export async function main(
           pick(flags, ["task", "replay"]),
           flags,
           socketPath,
+          caller,
           io,
         );
       }
@@ -1331,6 +1342,7 @@ export async function main(
         {},
         parseFlags(flagArgs),
         socketPath,
+        caller,
         io,
       );
     }

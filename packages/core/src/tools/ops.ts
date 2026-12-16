@@ -310,6 +310,7 @@ const inboxResolve: OpDefinition = {
           `an approval resolves with approve, ${APPROVE_BOTH_WAYS_BUTTON} (task messages only) or reject`,
         );
       }
+      // A failed delivery throws.
       const result = await commands.runCommand(
         verb === "reject" ? "message.reject" : "message.approve",
         { messageId, ...(bothWays ? { allowBothWays: true } : {}) },
@@ -320,12 +321,6 @@ const inboxResolve: OpDefinition = {
         | undefined;
       if (verb === "reject" || !message) {
         return { text: "Rejected", details: { message } };
-      }
-      if (message.status === "failed") {
-        return {
-          text: `Not delivered: ${message.failureReason ?? "the target can no longer receive it"}${bothWays ? ". No direct messages were allowed." : ""}`,
-          details: { message },
-        };
       }
       return {
         text: bothWays
@@ -358,10 +353,10 @@ const inboxResolve: OpDefinition = {
       // As the real caller: the user's inbox, so an agent is refused.
       const dismissed = await commands.runCommand(
         "inbox.dismiss",
-        { itemId: id },
+        { itemId: id, ...(button ? { buttonId: button.id } : {}) },
         { caller: commandCallerOf(caller) },
       );
-      return { text: "Dismissed", details: dismissed };
+      return { text: button?.label ?? "Dismissed", details: dismissed };
     }
     const result = await commands.resolveInboxItem(id, {
       buttonId: button.id,

@@ -31,6 +31,8 @@ export interface CommandInputSchema {
   type: "object";
   properties: Record<string, unknown>;
   required?: string[];
+  /** Argument → the arguments it needs alongside it. */
+  dependencies?: Record<string, string[]>;
   additionalProperties?: boolean;
 }
 

@@ -211,6 +211,44 @@ async function confirmDone(manager: CoreManager, taskId: string) {
   return manager.toDone(taskId, { force: { confirmed: true } });
 }
 
+describe("Done from an automation or agent (task.done)", () => {
+  it.each([
+    { kind: "automation" as const, automationId: "a" },
+    { kind: "agent" as const, taskId: "other" },
+  ])(
+    "$kind: a failed removal leaves the task in place, never a forced retry",
+    async (caller) => {
+      let busy = true;
+      const f = await harness(async () => {
+        if (busy) throw new Error("Device or resource busy");
+      });
+      // Clean, and no local branch to lose: nothing to refuse up front.
+      f.worktrees.uncommittedChangeCount.mockResolvedValue(0);
+      f.worktrees.branchExists = async () => false;
+      const finish = () =>
+        f.manager.runCommand(
+          "task.done",
+          { taskId: f.task.id },
+          { caller, confirmed: true },
+        );
+      await expect(finish()).rejects.toThrow(
+        'Done of "Feature": worktree left in place: Device or resource busy',
+      );
+      expect((await f.reload()).phase).toBe("in-progress");
+      expect((await f.reload()).cleanup).toBeUndefined();
+      // The user's Done would force-remove the worktree here (+1 min).
+      f.at(minutes(10));
+      await f.manager.refresh();
+      busy = false;
+      await expect(finish()).resolves.toMatchObject({ status: "done" });
+      expect((await f.reload()).phase).toBe("done");
+      expect(
+        f.worktrees.removeWorktree.mock.calls.map(([, , force]) => force),
+      ).toEqual([false, false]);
+    },
+  );
+});
+
 describe("confirmed Done: forced cleanup", () => {
   it("computes the one question's lines up front, without touching anything", async () => {
     const f = await harness(async () => {});

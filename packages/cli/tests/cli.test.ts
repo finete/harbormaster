@@ -877,6 +877,11 @@ describe("harbormaster inbox list / resolve, events, automations, addons", () =>
     const on = io();
     expect(await main(["automations", "on"], on)).toBe(0);
     expect((await core.commands.listAutomations()).enabled).toBe(true);
+    // A task session stays an agent: the setting is the user's.
+    const agentOff = io({ HARBORMASTER_TASK_ID: "t1" });
+    expect(await main(["automations", "off"], agentOff)).toBe(1);
+    expect(agentOff.err()).toContain("agents cannot run it");
+    expect((await core.commands.listAutomations()).enabled).toBe(true);
     const automationEvents = io();
     expect(
       await main(

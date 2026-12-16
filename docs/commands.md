@@ -46,13 +46,15 @@ user's (or an automation's) call; the agent reports with `report_status`.
 `moveTask` already refuses a Done stage, so a move can never finish a task
 either. `task.move`'s `enter` (the stage's on-entry action: push + open PR,
 merge) defaults to `true` for a person and `false` for automations; agents
-cannot pass it at all, since that would let an agent merge its own PR. An
+cannot pass `enter: true`, since that would let an agent merge its own PR. An
 agent that wants a merge posts an inbox button the user presses.
 
 **Only the user loses work.** For an agent or an automation, Done, Drop and
 Archive ask core's question first and refuse when confirming would discard
 uncommitted changes or delete an unmerged branch (the same line an
-automation's `move: done` holds: it stays, ready to land). `task.delete`
+automation's `move: done` holds: it stays, ready to land). Theirs also never
+forces: when the cleanup fails, the command fails and the task stays where it
+is, while the user's Done retries with force. `task.delete`
 keeps an unmerged branch, refuses a dirty worktree, and only the user may
 pass `discardChanges`.
 
@@ -82,10 +84,10 @@ refresh, so an action awaiting one would wait on itself.
 
 **Live panes are protected.** The host passes its live pane cwds
 (`protectedPaths`) with every run (the app's socket and inbox IPC do). The
-registry closes no pane, so Done, Drop or Archive of a task whose worktree a
-pane still holds is refused for every caller ("close the pane first, or use
-Done on the board", which closes it): a cleanup deferred until the pane
-closes would discard whatever was written there in the meantime. Delete
+registry ends no session, so Done, Drop or Archive of a task whose worktree
+an open pane, or a session kept running after its tab closed, still holds is
+refused for every caller ("use Done on the board", which ends both): a
+cleanup deferred until then would discard whatever was written there in the meantime. Delete
 refuses the same way. The registry stops no process: Done with active tasks
 below leaves them on the board, nested, agents still running (the
 confirmation says so).
@@ -94,10 +96,17 @@ confirmation says so).
 `task.drop`, `task.reopen` do), and refuses an `inputs` key or an
 `environmentId` the target stage does not take (`task.stages` lists a
 stage's inputs and a deploy stage's environments), so nothing is silently
-dropped and an unknown environment fails before a merge. An automation's
-move leaves an imported task untouched (Undo import still offers it), as its
-`move` action does, and a `run` that moves a task counts toward the one move
-per task per refresh.
+dropped and an unknown environment fails before a merge. A `run` that moves a
+task counts toward the one move per task per refresh; a `task.move` to where
+the task already is gets skipped and leaves the turn to the next one.
+
+**An automation's edits are not the user's.** Whatever it runs on an imported
+task (move, rename, set parent, Done, Drop, Archive, Reopen) leaves it
+untouched, as its `move` action does, so Undo import still offers it.
+
+**A retry repeats only the move.** A `move` that did not apply is tried again
+on later refreshes; the automation's other actions (`run`, `createTask`,
+`message`, `inbox`) ran with the event and are not repeated.
 
 ## The commands
 
@@ -117,7 +126,7 @@ per task per refresh.
 | `inbox.list` | read | `listInbox` |
 | `inbox.post` | write | a new inbox item with buttons (below) |
 | `message.approve` / `message.reject` | write, `agents: false` | `approveMessage` / `rejectMessage` |
-| `inbox.dismiss` | write, `agents: false` | `resolveInboxItem` without a button |
+| `inbox.dismiss` | write, `agents: false` | `resolveInboxItem` (`buttonId`: which dismiss button) |
 | `automations.enable` | write, `agents: false` | `setAutomationsEnabled` |
 | `source.enable` | write, `agents: false` | `setSourceEnabled` |
 | `board.refresh` | write, not from automations | `refresh` |
@@ -128,7 +137,8 @@ Launching: `task.launch` creates a task and queues its agent (`launchTask`,
 with the kickoff contract), so a button or automation can start work
 ("Start a follow-up?"). `repository` is a repository id or `none`;
 `parentTaskId` nests it, and an agent may only nest under its own task (a
-standalone launch from an agent records it as provenance). `task.create`
+standalone launch from an agent records it as provenance). `role` needs `pr`
+in both. `task.create`
 with `start: true` only puts the card In progress with its worktree set up;
 no agent runs until the user opens it. Agents also keep `launch_task`, which
 adds the pull-request and repository-name checks. Adding a command is one
