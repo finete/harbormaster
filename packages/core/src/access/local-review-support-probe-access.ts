@@ -18,6 +18,7 @@ import { type RunOutcome, runOutcome } from "../utilities/run.js";
 export const REVIEW_PROBE_TIMEOUT_MS = 15_000;
 
 export interface LocalReviewSupportProbeAccessOptions {
+  claudeCommand?: () => string;
   env?: NodeJS.ProcessEnv;
   home?: string;
   timeoutMs?: number;
@@ -37,7 +38,9 @@ export class LocalReviewSupportProbeAccess implements ReviewSupportProbeAccess {
   private readonly home: string;
   private readonly timeoutMs: number;
 
-  constructor(options: LocalReviewSupportProbeAccessOptions = {}) {
+  constructor(
+    private readonly options: LocalReviewSupportProbeAccessOptions = {},
+  ) {
     this.env = options.env ?? process.env;
     this.home = options.home ?? homedir();
     this.timeoutMs = options.timeoutMs ?? REVIEW_PROBE_TIMEOUT_MS;
@@ -45,7 +48,11 @@ export class LocalReviewSupportProbeAccess implements ReviewSupportProbeAccess {
 
   private get claude(): string {
     // The same override the Claude Code adapter launches with (e2e fakes).
-    return this.env.HARBORMASTER_CLAUDE_COMMAND || "claude";
+    return (
+      this.options.claudeCommand?.() ||
+      this.env.HARBORMASTER_CLAUDE_COMMAND ||
+      "claude"
+    );
   }
 
   private async probe(

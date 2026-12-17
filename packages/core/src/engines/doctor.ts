@@ -4,7 +4,7 @@
 // display order, and the plain-text renderings. No I/O here; the probes are
 // `EnvironmentProbeAccess`, the sequencing is `manager/doctor-runtime.ts`.
 
-import { delimiter, resolve } from "node:path";
+import { delimiter, isAbsolute, resolve } from "node:path";
 import type { AutomationFile } from "../contracts/automations.js";
 import type { OrphanWorktreeReport } from "../contracts/commands.js";
 import {
@@ -180,6 +180,7 @@ export interface AgentCheckInput {
     HarnessDescriptor,
     | "id"
     | "label"
+    | "commands"
     | "installHint"
     | "upgradeHint"
     | "minVersion"
@@ -203,7 +204,9 @@ export function agentCheck(input: AgentCheckInput): DoctorCheck {
   const id = `agents.${descriptor.id}`;
   const label = descriptor.label;
   const severity = input.isDefault ? "fail" : "warn";
-  const agentCommand = probe.command.split(" ")[0] ?? probe.command;
+  const agentCommand = isAbsolute(probe.command)
+    ? (descriptor.commands[0]?.[0] ?? descriptor.id)
+    : (probe.command.split(" ")[0] ?? probe.command);
   const versionCommand = [probe.command, ...descriptor.versionArgs].join(" ");
   const done = (item: DoctorCheck): DoctorCheck => ({ ...item, agentCommand });
   const install = `Install ${label} (\`${descriptor.installHint}\`), then reopen Harbormaster.`;

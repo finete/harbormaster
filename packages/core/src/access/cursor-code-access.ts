@@ -26,9 +26,9 @@
 //   displayModelId: "auto", aliases: ["auto"] }` for Auto).
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type {
   HarnessModel,
   HarnessModelCatalog,
@@ -36,6 +36,7 @@ import type {
 } from "../contracts/harness.js";
 import { canonicalPath } from "../utilities/canonical-path.js";
 import { runOutcome } from "../utilities/run.js";
+import { executableOnPath } from "./agent-install-access.js";
 
 type Catalog = Omit<HarnessModelCatalog, "harness" | "label">;
 
@@ -285,22 +286,6 @@ export function isCursorAgentBinary(path: string): boolean {
   return (
     basename(real) === "cursor-agent" || /[/\\]cursor-agent[/\\]/.test(real)
   );
-}
-
-function executableOnPath(
-  binary: string,
-  env: NodeJS.ProcessEnv,
-): string | undefined {
-  for (const dir of (env.PATH ?? "").split(delimiter)) {
-    if (!dir) continue;
-    const candidate = join(dir, binary);
-    try {
-      if (statSync(candidate).isFile()) return candidate;
-    } catch {
-      // Not here.
-    }
-  }
-  return undefined;
 }
 
 /**

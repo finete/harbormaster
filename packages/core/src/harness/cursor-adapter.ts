@@ -80,7 +80,12 @@ import {
   SESSION_ID_ENV,
   shellQuote,
 } from "./adapter-common.js";
-import { harnessCommandEnvName, isTerminalShim } from "./descriptor.js";
+import {
+  harnessCommandEnvName,
+  harnessCommandOverride,
+  isTerminalShim,
+  withDiscoveredCommand,
+} from "./descriptor.js";
 import { HARBORMASTER_MCP_SERVER_NAME } from "./pi-adapter.js";
 
 export const CURSOR_HARNESS_ID = "cursor";
@@ -317,6 +322,7 @@ export function cursorLaunchResumes(args: readonly string[]): boolean {
 }
 
 export interface CursorHarnessAdapterOptions extends PresenceReaderOptions {
+  discoveredCommand?: string;
   /** Absolute path of the `harbormaster` CLI; without it sessions start without hooks or tools. */
   cliPath?: string;
   /** Model list + defaults; injectable for tests. */
@@ -337,7 +343,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
   readonly id = CURSOR_HARNESS_ID;
   readonly label = "Cursor";
   readonly command = "agent";
-  readonly descriptor: HarnessDescriptor = CURSOR_DESCRIPTOR;
+  readonly descriptor: HarnessDescriptor;
   readonly capabilities: HarnessCapabilities = CURSOR_CAPABILITIES;
   readonly messaging: HarnessMessagingCapabilities = {
     ...CURSOR_MESSAGING_CAPABILITIES,
@@ -354,6 +360,10 @@ export class CursorHarnessAdapter implements HarnessAdapter {
   private readonly titles: CursorSessionTitleAccess;
 
   constructor(options: CursorHarnessAdapterOptions = {}) {
+    this.descriptor = withDiscoveredCommand(
+      CURSOR_DESCRIPTOR,
+      options.discoveredCommand,
+    );
     this.readPresence = createPresenceReader(options);
     this.titles = new CursorSessionTitleAccess(
       () => options.configDir ?? cursorConfigDir(),
@@ -378,12 +388,10 @@ export class CursorHarnessAdapter implements HarnessAdapter {
       );
   }
 
-  /** The argv prefix a launch runs: the override env var, else the C6 lookup, else `agent`. */
+  /** The argv prefix a launch runs: an explicit or discovered command, else the C6 lookup, else `agent`. */
   launchArgv(env: NodeJS.ProcessEnv = process.env): string[] {
-    for (const name of this.descriptor.commandEnv) {
-      const value = env[name];
-      if (value) return [value];
-    }
+    const command = harnessCommandOverride(this.descriptor, env);
+    if (command) return [command];
     return this.resolveCommand(env) ?? ["agent"];
   }
 

@@ -47,6 +47,7 @@ import {
   harnessLaunchCommand,
   isTerminalShim,
   parseVersionOutput,
+  withDiscoveredCommand,
 } from "./descriptor.js";
 import {
   derivePresenceStatus,
@@ -54,6 +55,7 @@ import {
 } from "./presence-heuristics.js";
 
 export interface PiHarnessAdapterOptions {
+  discoveredCommand?: string;
   /**
    * Per-user state directory root. Used to locate the presence registry
    * (`<stateDir>/presence`) unless `presence` is supplied directly.
@@ -340,7 +342,7 @@ export class PiHarnessAdapter implements HarnessAdapter {
   readonly id = PI_HARNESS_ID;
   readonly label = "Pi";
   readonly command = "pi";
-  readonly descriptor: HarnessDescriptor = PI_DESCRIPTOR;
+  readonly descriptor: HarnessDescriptor;
   readonly capabilities: HarnessCapabilities = PI_CAPABILITIES;
   readonly messaging: HarnessMessagingCapabilities = {
     ...PI_MESSAGING_CAPABILITIES,
@@ -357,6 +359,10 @@ export class PiHarnessAdapter implements HarnessAdapter {
   private readonly titles = new PiSessionTitleAccess();
 
   constructor(options: PiHarnessAdapterOptions = {}) {
+    this.descriptor = withDiscoveredCommand(
+      PI_DESCRIPTOR,
+      options.discoveredCommand,
+    );
     this.presenceAccess =
       options.presence ??
       new SessionPresenceAccess(
@@ -364,7 +370,14 @@ export class PiHarnessAdapter implements HarnessAdapter {
       );
     this.clock = options.clock ?? new SystemClock();
     this.livenessOptions = { isAlive: options.isAlive ?? defaultIsAlive };
-    this.models = options.models ?? new PiModelCatalogAccess();
+    this.models =
+      options.models ??
+      new PiModelCatalogAccess(
+        options.discoveredCommand &&
+          !process.env.HARBORMASTER_PI_LIST_MODELS_COMMAND
+          ? { command: options.discoveredCommand }
+          : {},
+      );
     this.cliPath = options.cliPath;
     this.agentDir = options.agentDir;
     this.slashCommands =

@@ -16,6 +16,7 @@ import {
   PiHarnessAdapter,
   REPORT_STATUS_REMINDER,
   resolveSocketPath,
+  setProcessRunner,
   startToolSocketServer,
   type TaskUsage,
   type TaskUsageQuery,
@@ -25,7 +26,7 @@ import {
 } from "@harbormaster/core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type CliIo,
   codexContextText,
@@ -1244,6 +1245,38 @@ describe("harbormaster doctor", () => {
       report.checks.find((check) => check.id === "socket.tool")?.status,
     ).toBe("ok");
   }, 30_000);
+
+  it("finds a managed Claude Code install outside PATH when the app is down", async () => {
+    await server?.close();
+    server = undefined;
+    const versions = join(stateDir, ".local/share/claude/versions");
+    await mkdir(versions, { recursive: true });
+    const claude = join(versions, "2.1.348");
+    await writeFile(claude, "", { mode: 0o755 });
+    vi.stubEnv("HOME", stateDir);
+    vi.stubEnv("PATH", "");
+    vi.stubEnv("HARBORMASTER_CLAUDE_CODE_COMMAND", undefined);
+    vi.stubEnv("HARBORMASTER_CLAUDE_COMMAND", undefined);
+    setProcessRunner(async () => ({ stdout: "", stderr: "" }));
+    try {
+      const run = io({ PATH: "" });
+      await main(["doctor", "--json"], run);
+      const report = JSON.parse(run.out()) as DoctorReport & {
+        viaApp: boolean;
+      };
+      expect(report.viaApp).toBe(false);
+      const check = report.checks.find(
+        (item) => item.id === "agents.claude-code",
+      );
+      expect(check).toMatchObject({
+        status: "ok",
+        detail: claude,
+      });
+    } finally {
+      setProcessRunner(undefined);
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("falls back to an in-process core when the app is down; exit 1 on a failure", async () => {
     await server?.close();

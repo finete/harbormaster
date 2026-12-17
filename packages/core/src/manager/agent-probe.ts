@@ -11,7 +11,9 @@ export async function probeAgentCommand(
   descriptor: HarnessDescriptor,
   probes: AgentCommandProbeAccess,
 ): Promise<AgentProbe> {
-  const override = probes.commandOverride(descriptor.commandEnv);
+  const override =
+    probes.commandOverride(descriptor.commandEnv) ??
+    descriptor.discoveredCommand;
   const aliases: readonly (readonly string[])[] = override
     ? [[override]]
     : descriptor.commands;
