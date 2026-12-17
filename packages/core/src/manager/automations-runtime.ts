@@ -378,8 +378,7 @@ export class AutomationsRuntime {
               ? movingTaskOf(action.with)
               : undefined;
       const winner = contested ? movedBy.get(contested) : undefined;
-      const result: Awaited<ReturnType<AutomationsRuntime["execute"]>> &
-        Pick<ActionResult, "moved"> = winner
+      const result: Awaited<ReturnType<AutomationsRuntime["execute"]>> = winner
         ? {
             outcome: "superseded",
             detail: `automation ${winner} moved this task this tick`,

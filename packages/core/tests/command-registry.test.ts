@@ -127,6 +127,16 @@ describe("command registry", () => {
       { caller: { kind: "automation", automationId: "a" }, confirmed: true },
     );
     expect((await core.commands.listAutomations()).enabled).toBe(false);
+    // A template that rendered to null is refused, never coerced to false.
+    await core.commands.setAutomationsEnabled(true);
+    await expect(
+      core.commands.runCommand(
+        "automations.enable",
+        { enabled: null },
+        { caller: { kind: "automation", automationId: "a" }, confirmed: true },
+      ),
+    ).rejects.toThrow("automations.enable: enabled is null");
+    expect((await core.commands.listAutomations()).enabled).toBe(true);
   });
 
   it("lets an agent move its own task but never finish, drop or archive it, nor run the user's gate", async () => {
@@ -373,6 +383,35 @@ describe("command registry", () => {
     ).rejects.toThrow(
       /message.approve is the user's; an agent's button cannot run it/,
     );
+    // Nor inside a button that posts another item: the user's press would
+    // post it as theirs, with no agent prompt on the inner button.
+    await expect(
+      core.commands.runCommand(
+        "inbox.post",
+        {
+          title: "Tidy up?",
+          buttons: [
+            {
+              label: "Yes",
+              run: "inbox.post",
+              with: {
+                title: "Open routes",
+                buttons: [
+                  {
+                    label: "Open",
+                    run: "settings.set",
+                    with: { changes: { "messaging.directRoutes": "any" } },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        { caller: { kind: "agent", taskId: "t" } },
+      ),
+    ).rejects.toThrow(
+      /settings.set is the user's; an agent's button cannot run it/,
+    );
     expect(await core.commands.listInbox()).toEqual([]);
   });
 
@@ -546,19 +585,29 @@ describe("command registry", () => {
     );
     expect(byUser).toMatchObject({ status: "done" });
 
-    // A clean worktree on an unmerged branch: the branch alone blocks it.
-    const unmerged = stubHost({
-      getTask: async () => ({ id: "t", title: "Clean" }),
-      toDone: async () => ({
-        requiresConfirmation: "done",
-        detail: "Clean",
-        lines: ["Branch b is not merged; the local branch will be deleted."],
-        deletesUnmergedBranch: true,
-      }),
-    } as unknown as CoreCommands);
+    // A clean worktree on an unmerged branch is no reason to refuse: the
+    // never-forcing path keeps the branch (only the user's Done deletes it).
+    let keptBranch = false;
+    const unmerged = stubHost(
+      {
+        getTask: async () => ({ id: "t", title: "Clean" }),
+        toDone: async () => ({
+          requiresConfirmation: "done",
+          detail: "Clean",
+          lines: ["Branch b is not merged; the local branch will be deleted."],
+          deletesUnmergedBranch: true,
+        }),
+      } as unknown as CoreCommands,
+      {
+        finishWithoutForce: async () => {
+          keptBranch = true;
+          return { task: { id: "t" } as never };
+        },
+      },
+    );
     await expect(
       runRegistryCommand(
-        "task.done",
+        "task.drop",
         { taskId: "t" },
         {
           host: unmerged,
@@ -567,7 +616,8 @@ describe("command registry", () => {
           confirmed: true,
         },
       ),
-    ).rejects.toThrow(/would delete an unmerged branch: only the user/);
+    ).resolves.toMatchObject({ status: "done" });
+    expect(keptBranch).toBe(true);
   });
 
   it("deletes a task after asking, and reads or changes settings (changing is the user's)", async () => {

@@ -488,12 +488,6 @@ function placedInStage(
   return moved;
 }
 
-/**
- * The first user action on an imported task stamps `imported.touchedAt`
- * (docs/import.md "Undo"): a session launch, a manual move, an edit. Rules
- * never touch. Returns the task unchanged for a task that was not imported
- * or is already touched.
- */
 /** Where a task is, for "did that command move it" (gone is a place too). */
 function taskPlace(task: Task | undefined): string {
   if (!task) return "gone";
@@ -506,6 +500,12 @@ function taskPlace(task: Task | undefined): string {
   ]);
 }
 
+/**
+ * The first user action on an imported task stamps `imported.touchedAt`
+ * (docs/import.md "Undo"): a session launch, a manual move, an edit. Rules
+ * never touch. Returns the task unchanged for a task that was not imported
+ * or is already touched.
+ */
 function withTouch(task: Task, now: string): Task {
   if (!task.imported || task.imported.touchedAt) return task;
   return { ...task, imported: { ...task.imported, touchedAt: now } };
@@ -4176,8 +4176,7 @@ export class CoreManager implements CoreCommands {
       // scratch directory stays on disk; only park the binding, exactly
       // like a git worktree binding minus the git removal (never run
       // worktree/branch verbs against a scratch binding).
-      const binding = await this.deps.bindings.getBindingForTask(task.id);
-      if (binding?.worktreePath) await this.parkBinding(binding);
+      if (held?.worktreePath) await this.parkBinding(held);
     }
     if (task.repositoryId && task.branch) {
       let repo: RepositoryInfo;
@@ -4190,7 +4189,7 @@ export class CoreManager implements CoreCommands {
           reason: "repository unavailable",
         };
       }
-      const binding = await this.deps.bindings.getBindingForTask(task.id);
+      const binding = held;
       // An External (imported) worktree is never removed by a rule's landing:
       // the task just lands in Done and the folder and branch stay.
       if (binding?.worktreePath && mayRemoveWorktree(binding)) {

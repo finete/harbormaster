@@ -173,11 +173,11 @@ async function taskTitle(
  * running after its tab closed) holds the worktree: the registry ends
  * neither, and a forced cleanup deferred until the pane
  * closes would discard whatever was written there in the meantime (the
- * board's Done ends both first). Agents and automations never lose work: a
- * Done that would discard changes or delete an unmerged branch is left to
- * the user, and theirs never forces (`finishWithoutForce`, the path of an
- * automation's `move: done`): the user's Done retries a failed cleanup with
- * force, which would discard changes made since the question.
+ * board's Done ends both first). Agents and automations never lose work:
+ * a Done that would discard changes is left to the user, and theirs never
+ * forces (`finishWithoutForce`, the path of an automation's `move: done`,
+ * which also keeps an unmerged branch): the user's Done retries a failed
+ * cleanup with force, which would discard changes made since the question.
  */
 async function finishTask(
   verb: "Done" | "Drop" | "Archive",
@@ -230,12 +230,11 @@ async function finishTask(
       `${verb} of "${title}": its worktree is in use by an open pane or by a session still running after its tab was closed. Use ${verb} on the board, which ends them first.`,
     );
   }
-  if (
-    context.caller.kind !== "user" &&
-    (question.discardsChanges || question.deletesUnmergedBranch)
-  ) {
+  // An unmerged branch is no reason to refuse: only the user's Done
+  // deletes it, the never-forcing path below keeps it.
+  if (context.caller.kind !== "user" && question.discardsChanges) {
     throw new Error(
-      `${verb} of "${title}" would ${question.discardsChanges ? "discard uncommitted changes" : "delete an unmerged branch"}: only the user can do that (from the app, or an inbox button they press)`,
+      `${verb} of "${title}" would discard uncommitted changes: only the user can do that (from the app, or an inbox button they press)`,
     );
   }
   if (context.confirmed && context.caller.kind !== "user") {
@@ -1100,6 +1099,13 @@ export function runButton(
   const args = validateCommandArgs(command, withArgs ?? {}, {
     coerce: caller.kind === "automation",
   });
+  if (command === "inbox.post" && Array.isArray(args.buttons)) {
+    // The buttons it will post are checked as this caller's too: pressing
+    // an agent's button posts them as the user's, with no agent prompt.
+    (args.buttons as Array<Record<string, unknown>>).forEach((nested, at) => {
+      inboxButtonFrom(nested, at, caller);
+    });
+  }
   return {
     id: `b${index}`,
     label,
@@ -1166,6 +1172,18 @@ export function validateCommandArgs(
       spec.inputSchema as object,
     );
     validators.set(key, validate);
+  }
+  if (coerce) {
+    // Coercion would turn a template that rendered to null into false / "".
+    for (const [key, value] of Object.entries(args)) {
+      if (value !== null) continue;
+      const type = (
+        spec.inputSchema.properties[key] as { type?: unknown } | undefined
+      )?.type;
+      if (!(Array.isArray(type) ? type.includes("null") : type === "null")) {
+        throw new Error(`${id}: ${key} is null`);
+      }
+    }
   }
   const copy = structuredClone(args);
   if (!validate(copy)) {

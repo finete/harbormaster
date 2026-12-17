@@ -250,6 +250,28 @@ describe("Done from an automation or agent (task.done)", () => {
 });
 
 describe("Done of a worktree Harbormaster does not own the branch of", () => {
+  it("an automation drops a clean task on an unmerged branch, keeping the branch", async () => {
+    const f = await harness(async () => {});
+    f.worktrees.uncommittedChangeCount.mockResolvedValue(0);
+    await expect(
+      f.manager.runCommand(
+        "task.drop",
+        { taskId: f.task.id },
+        { caller: { kind: "automation", automationId: "a" }, confirmed: true },
+      ),
+    ).resolves.toMatchObject({ status: "done" });
+    expect(await f.reload()).toMatchObject({
+      phase: "done",
+      outcome: "dropped",
+    });
+    expect(f.worktrees.removeWorktree).toHaveBeenCalledWith(
+      REPO,
+      WORKTREE,
+      false,
+    );
+    expect(f.worktrees.deleteBranch).not.toHaveBeenCalled();
+  });
+
   it("a detached review checkout never says it deletes the author's branch, and an automation may finish it", async () => {
     const f = await harness(async () => {});
     f.worktrees.uncommittedChangeCount.mockResolvedValue(0);

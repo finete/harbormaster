@@ -1037,7 +1037,7 @@ const runCommand: ToolDefinition = {
   name: "run_command",
   title: "Run a Harbormaster command",
   description:
-    'Run one command from commands_list by id, e.g. { command: "task.move", args: { taskId, stage: "waiting" } }. Destructive commands (task.done, task.drop, task.archive, task.delete) first answer with what they would do; run again with confirmed: true to go ahead. They never discard uncommitted changes or delete an unmerged branch for you: that is left to the user. You may move your own task between stages (without enter: a stage\'s on-entry action, like merging, is the user\'s), but never finish, drop, archive or delete it: report with report_status instead.',
+    'Run one command from commands_list by id, e.g. { command: "task.move", args: { taskId, stage: "waiting" } }. Destructive commands (task.done, task.drop, task.archive, task.delete) first answer with what they would do; run again with confirmed: true to go ahead. They never discard uncommitted changes for you (that is left to the user), and keep an unmerged branch. You may move your own task between stages (without enter: a stage\'s on-entry action, like merging, is the user\'s), but never finish, drop, archive or delete it: report with report_status instead.',
   inputSchema: {
     type: "object",
     properties: {

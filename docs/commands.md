@@ -51,9 +51,9 @@ agent that wants a merge posts an inbox button the user presses.
 
 **Only the user loses work.** For an agent or an automation, Done, Drop and
 Archive ask core's question first and refuse when confirming would discard
-uncommitted changes or delete an unmerged branch (the same line an
-automation's `move: done` holds: it stays, ready to land). Theirs also never
-forces: when the cleanup fails, the command fails and the task stays where it
+uncommitted changes (the same line an automation's `move: done` holds: it
+stays, ready to land). An unmerged branch is kept: only the user's Done
+deletes one. Theirs also never forces: when the cleanup fails, the command fails and the task stays where it
 is, while the user's Done retries with force. A refused `run` of `task.done`
 is only logged as a failed command: unlike `move: done`, it is not retried
 and the task does not show as ready to land. `task.delete`
@@ -79,7 +79,12 @@ button through `harbormaster inbox resolve` stays an agent, so it cannot
 post itself a "Done" button and press it. Nor can an agent post a button that
 runs an `agents: false` command, and every `run` button an agent posts asks
 the user first, naming the command and its arguments: the label is the
-agent's words, the command is what runs.
+agent's words, the command is what runs. A button that runs `inbox.post` has
+the buttons it would post checked the same way, so it cannot carry one.
+
+**A templated `null` is refused.** An automation's arguments are coerced
+(templates render to strings), but a `null` is refused first, so
+`enabled: ${…}` rendering to nothing never pauses the automations.
 
 **`board.refresh` is not for automations.** Automation actions run inside a
 refresh, so an action awaiting one would wait on itself.
