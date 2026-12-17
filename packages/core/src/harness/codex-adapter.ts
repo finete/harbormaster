@@ -86,6 +86,7 @@ import {
   harnessLaunchCommand,
   isTerminalShim,
   parseVersionOutput,
+  withDiscoveredCommand,
 } from "./descriptor.js";
 import {
   HARBORMASTER_MCP_SERVER_NAME,
@@ -340,6 +341,7 @@ export function codexPromptArgs(prompt: string | undefined): string[] {
 }
 
 export interface CodexHarnessAdapterOptions extends PresenceReaderOptions {
+  discoveredCommand?: string;
   /** Absolute path of the `harbormaster` CLI; without it sessions start without hooks or tools. */
   cliPath?: string;
   /** Model list + defaults; injectable for tests. */
@@ -356,7 +358,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
   readonly id = CODEX_HARNESS_ID;
   readonly label = "Codex";
   readonly command = "codex";
-  readonly descriptor: HarnessDescriptor = CODEX_DESCRIPTOR;
+  readonly descriptor: HarnessDescriptor;
   readonly capabilities: HarnessCapabilities = CODEX_CAPABILITIES;
   readonly messaging: HarnessMessagingCapabilities = {
     ...CODEX_MESSAGING_CAPABILITIES,
@@ -370,6 +372,10 @@ export class CodexHarnessAdapter implements HarnessAdapter {
   private readonly titles: CodexSessionTitleAccess;
 
   constructor(options: CodexHarnessAdapterOptions = {}) {
+    this.descriptor = withDiscoveredCommand(
+      CODEX_DESCRIPTOR,
+      options.discoveredCommand,
+    );
     this.readPresence = createPresenceReader(options);
     this.titles = new CodexSessionTitleAccess(
       () => options.homeDir ?? codexHomeDir(),

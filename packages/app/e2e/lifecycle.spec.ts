@@ -1020,7 +1020,7 @@ test.describe("archived done tasks stay hidden until the Done column's toggle is
     ).toHaveText("1");
   });
 
-  test("cards name their agent and start; archiving always asks, then takes the task off the board: a parked one with e, a Done one's hover × asks too, and one archived outside this window closes its workspace", async () => {
+  test("cards show agent and start, archiving closes workspaces, and both archive views confirm permanent deletion", async () => {
     await window.getByTestId("board-button").click();
     await expect(window.getByTestId("board-view")).toBeVisible();
     const toggle = window
@@ -1064,6 +1064,9 @@ test.describe("archived done tasks stay hidden until the Done column's toggle is
     ).toHaveCount(1);
     const archiveButton = doneCard.getByTestId("card-archive-button");
     await doneCard.hover();
+    await expect(
+      doneCard.getByRole("button", { name: /Delete permanently/ }),
+    ).toHaveCount(0);
     await archiveButton.click();
     const dialog = window.getByTestId("confirm-dialog");
     await expect(dialog).toContainText("Archive?");
@@ -1117,9 +1120,53 @@ test.describe("archived done tasks stay hidden until the Done column's toggle is
         .getByTestId("sidebar-archived-row-parked-task-1")
         .getByTestId("pr-chip"),
     ).toHaveCount(0);
-    await window.getByTestId("sidebar-archived-row-parked-task-1").click();
+    const oldCard = cardLocator(window, "Old Archived Task");
+    const deleteOld = oldCard.getByRole("button", {
+      name: "Delete permanently: Old Archived Task",
+    });
+    await oldCard.hover();
+    await deleteOld.click();
+    await expect(dialog).toContainText("Old Archived Task");
+    await expect(dialog).toContainText("cannot be undone");
+    await expect(dialog.getByTestId("confirm-dialog-dont-ask")).toHaveCount(0);
+    await expect(dialog.getByTestId("confirm-dialog-cancel")).toBeFocused();
+    await window.keyboard.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(archivedRows).toHaveCount(3);
+    await oldCard.hover();
+    await deleteOld.click();
+    await dialog.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(window.getByTestId("board-view")).toBeVisible();
+    await expect(oldCard).toHaveCount(0);
+    await expect(toggle).toContainText("hide archived (2)");
+    await expect(archivedRows).toHaveText([/Fresh Done Task/, /Parked Idea/]);
+
+    const parkedRow = window.getByTestId("sidebar-archived-row-parked-task-1");
+    await parkedRow.click();
     await expect(
       window.getByTestId("task-workspace-parked-task-1"),
     ).toBeVisible();
+    await parkedRow.hover();
+    await parkedRow
+      .getByRole("button", { name: "Delete permanently: Parked Idea" })
+      .press("Enter");
+    await expect(dialog).toContainText("Parked Idea");
+    await dialog.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(
+      window.getByTestId("task-workspace-parked-task-1"),
+    ).toHaveCount(0);
+    await expect(window.getByTestId("sidebar-archived-count")).toHaveText("1");
+    await window.getByTestId("board-button").click();
+    await expect(toggle).toContainText("hide archived (1)");
+    await expect(doneCard).toBeVisible();
+    await expect(parkedCard).toHaveCount(0);
+    expect(
+      await window.evaluate(() =>
+        Promise.all([
+          window.harbormaster.core.getTask("archived-task-1"),
+          window.harbormaster.core.getTask("parked-task-1"),
+        ]),
+      ),
+    ).toEqual([undefined, undefined]);
   });
 });

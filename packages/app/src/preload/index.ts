@@ -209,6 +209,8 @@ const api: HarbormasterApi = {
       options?: { force?: ToDoneForce },
     ): Promise<ToDoneResult> =>
       ipcRenderer.invoke("core:archiveTask", taskId, options),
+    deleteArchivedTask: (taskId: string): Promise<void> =>
+      ipcRenderer.invoke("core:deleteArchivedTask", taskId),
     listImportCandidates: (input?: ListImportCandidatesInput) =>
       ipcRenderer.invoke("core:listImportCandidates", input),
     listResumableSessions: (input?: ListImportCandidatesInput) =>

@@ -831,6 +831,40 @@ test("Cmd/Ctrl+N from the board opens the draft at the top of the sidebar; a pro
   await window.getByTestId("sidebar-draft-close").click();
 });
 
+test("moving to another task while a Start is still starting keeps you there: the started task joins the rail without taking focus", async () => {
+  // Holds the new worktree's checkout until the test releases it.
+  const hook = path.join(repoCheckout, ".git", "hooks", "post-checkout");
+  const release = path.join(root, "release-checkout");
+  writeFileSync(
+    hook,
+    `#!/bin/sh\nwhile [ ! -e '${release}' ]; do sleep 0.1; done\n`,
+  );
+  chmodSync(hook, 0o755);
+  try {
+    await window.keyboard.press("ControlOrMeta+N");
+    await window.getByTestId("new-task-title-input").fill("Slow Start");
+    await chooseWhere(window, REPO_ID);
+    await window.getByTestId("new-task-submit").click();
+
+    const rows = window.locator('[data-testid^="sidebar-task-row-"]');
+    const elsewhere = rows.filter({ hasText: "Started Work" });
+    await elsewhere.click();
+    await expect(elsewhere).toHaveAttribute("data-selected", "true");
+    const draftRow = window.getByTestId("sidebar-draft-row");
+    await expect(draftRow).toBeVisible();
+
+    writeFileSync(release, "");
+    await expect(draftRow).toHaveCount(0, { timeout: 20_000 });
+    const started = rows.filter({ hasText: "Slow Start" });
+    await expect(started).toBeVisible();
+    await expect(started).not.toHaveAttribute("data-selected");
+    await expect(elsewhere).toHaveAttribute("data-selected", "true");
+  } finally {
+    writeFileSync(release, "");
+    rmSync(hook, { force: true });
+  }
+});
+
 test("Open folder runs a task in place, and the picked model, thinking level and a pasted screenshot all reach the first pi launch", async () => {
   test.skip(
     process.platform !== "darwin",
@@ -1009,12 +1043,39 @@ test("Review type: a pasted PR URL resolves into a PR card, Repository / Base / 
   expect(git(["branch", "--show-current"], worktree).trim()).toBe("");
   expect(binding?.detached).toBe(true);
 
+  const chip = window
+    .getByTestId(`sidebar-task-row-${taskId}`)
+    .getByTestId("pr-chip");
+  await expect(chip).toHaveText("re-review #7");
+  await expect(chip).toHaveAttribute(
+    "title",
+    /Your review was requested again/,
+  );
+  await expect(chip).toHaveClass(/text-status-needsYou/);
+  const resize = window.getByTestId("sidebar-resize-handle");
+  await resize.press("Shift+ArrowLeft");
+  await resize.press("Shift+ArrowLeft");
+  await expect(window.getByTestId("sidebar")).toHaveCSS("width", "220px");
+  await expect(chip).toBeInViewport({ ratio: 1 });
+
   await window.getByTestId("board-button").click();
   await expect(
     window.getByTestId(`card-${taskId}`).getByTestId("badge-rereview"),
   ).toHaveText("re-review requested");
   await window.getByTestId("board-button").click();
   await expect(window.getByTestId("board-view")).toBeHidden();
+
+  writePr(7, {
+    url: REVIEW_PR_URL,
+    headRefOid: reviewHead,
+    viewerLatestReview: { state: "COMMENTED" },
+    viewerLatestReviewRequest: null,
+  });
+  await window.evaluate(() => window.harbormaster.core.refresh());
+  await expect(chip).toHaveText("review #7");
+  await expect(window.getByTestId("sidebar")).toHaveCSS("width", "220px");
+  await expect(chip).toBeInViewport({ ratio: 1 });
+  await resize.dblclick();
 });
 
 // Last in this file on purpose: it walks "Started Work" through the board.

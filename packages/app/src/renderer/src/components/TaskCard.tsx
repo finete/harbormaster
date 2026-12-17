@@ -27,6 +27,7 @@ import {
 import { cardUsageLine } from "../lib/usage";
 import { useNow } from "../lib/use-now";
 import { cn } from "../lib/utils";
+import { DeleteArchivedTaskButton } from "./DeleteArchivedTaskButton";
 import { prBadgeLabel, prBadgeVariant, showsRereviewBadge } from "./pr-badge";
 import { RepoChip } from "./RepoChip";
 import { Badge } from "./ui/badge";
@@ -42,8 +43,8 @@ type TaskCardPresence = PresenceBadge | undefined;
  * Waiting cards, a "waiting <duration>" fragment in the sub-line — ported
  * from pi-home's card anatomy (`withLastInteraction` +
  * `awaitingSourceText`, src/presentation/home-controller.ts and
- * home-board.ts). The one button on a card is the hover × (Archive, asks
- * first; it takes the time slot while shown) — the workflow verbs live in
+ * home-board.ts). The one hover button in the time slot asks before
+ * archiving, or permanently deleting an archived task. The workflow verbs live in
  * the workspace header, the board's keys (s/r/x/e, see BoardKeyLegend),
  * and drag-and-drop.
  *
@@ -220,7 +221,7 @@ function TaskCardFace({
           title={lastInteractionTimestamp(task, presence)}
           className={cn(
             "shrink-0 font-mono text-[10px] leading-tight text-muted-foreground",
-            archivable &&
+            !isOverlay &&
               "group-focus-within/card:invisible group-hover/card:invisible",
           )}
         >
@@ -230,15 +231,16 @@ function TaskCardFace({
           <span
             data-testid="card-usage-line"
             data-pinned="false"
-            className={cn(
-              "pointer-events-none invisible absolute top-3 truncate bg-card pl-2 font-mono text-[10px] leading-[1.125rem] text-muted-foreground group-focus-within/card:visible group-hover/card:visible",
-              archivable
-                ? "right-8 max-w-[calc(100%-3rem)]"
-                : "right-3 max-w-[calc(100%-1.5rem)]",
-            )}
+            className="pointer-events-none invisible absolute right-8 top-3 max-w-[calc(100%-3rem)] truncate bg-card pl-2 font-mono text-[10px] leading-[1.125rem] text-muted-foreground group-focus-within/card:visible group-hover/card:visible"
           >
             {usageLine}
           </span>
+        )}
+        {!isOverlay && task.archivedAt && (
+          <DeleteArchivedTaskButton
+            task={task}
+            className="right-2 top-2 group-focus-within/card:visible group-hover/card:visible"
+          />
         )}
         {archivable && (
           <button

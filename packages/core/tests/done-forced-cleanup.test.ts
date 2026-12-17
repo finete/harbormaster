@@ -512,6 +512,43 @@ describe("confirmed Done: forced cleanup", () => {
 });
 
 describe("archiveTask", () => {
+  it("refuses to delete an archived external task while a session uses its worktree", async () => {
+    const f = await harness(async () => {});
+    const binding = await f.bindings.getBindingForTask(f.task.id);
+    if (!binding) throw new Error("Missing binding");
+    await f.bindings.replaceBinding({ ...binding, external: true });
+    await f.manager.archiveTask(f.task.id, { force: { confirmed: true } });
+    await expect(
+      f.manager.deleteArchivedTask(f.task.id, { protectedPaths: [WORKTREE] }),
+    ).rejects.toThrow(/live session/);
+    expect((await f.reload()).archivedAt).toBeDefined();
+    await f.manager.deleteArchivedTask(f.task.id);
+    expect(f.worktrees.removeWorktree).not.toHaveBeenCalled();
+  });
+
+  it("refuses deletion during cleanup and preserves a leftover worktree and merged PR branch", async () => {
+    let refusal: unknown;
+    const f = await harness(async () => {
+      refusal = await remove().catch((error) => error);
+      throw new Error("Device or resource busy");
+    });
+    const remove = () => f.manager.deleteArchivedTask(f.task.id);
+    await f.tasks.replaceTask({
+      ...f.task,
+      pr: { number: 7, state: "merged" },
+    });
+    await f.manager.archiveTask(f.task.id, { force: { confirmed: true } });
+    expect(refusal).toMatchObject({ message: expect.stringMatching(/busy/) });
+    await f.manager.abandonDoneCleanup(f.task.id);
+    f.worktrees.isWorktreeDirty = async () => false;
+    f.worktrees.removeWorktree.mockResolvedValueOnce(undefined);
+    await remove();
+    expect(f.worktrees.deleteBranch).not.toHaveBeenCalled();
+    expect(f.worktrees.removeWorktree).toHaveBeenCalledTimes(1);
+    expect(await f.tasks.getTask(f.task.id)).toBeUndefined();
+    expect(await f.bindings.getBindingForTask(f.task.id)).toBeUndefined();
+  });
+
   it("asks a task not yet Done the same question, then lands it Done and archived in one move", async () => {
     const f = await harness(async () => {});
     const question = await f.manager.archiveTask(f.task.id);

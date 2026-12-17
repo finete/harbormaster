@@ -58,6 +58,7 @@ import {
   createCore,
   createHarnessRegistry,
   DEFAULT_STATE_DIR,
+  desktopAgentCommands,
   execFileRunner,
   type HarnessAdapter,
   HOOK_PRESENCE_STARTING,
@@ -234,6 +235,7 @@ import {
 } from "./review-transport";
 import { getLastUncleanExit, listRecentCrashReports } from "./run-sentinel";
 import { createSpawnHostRunner } from "./spawn-host-client";
+import { installSpellingMenu } from "./spelling-menu";
 import { stopTaskAgents } from "./stop-task-agents";
 import { systemFetch } from "./system-fetch";
 import { registerTerminalHostIpc } from "./terminal-host-ipc";
@@ -507,18 +509,6 @@ const importOptions = {
     ? { processes: staticImportProcesses(importProcessesFile) }
     : {}),
 };
-const core = createCore({
-  stateDir: activeStateDir,
-  ...(Object.keys(importOptions).length > 0 ? { import: importOptions } : {}),
-  logger: consoleCoreLogger(console),
-  versions: versionAccess,
-  // Hand edits of config.json reach open windows (docs/settings.md S4).
-  watchConfig: true,
-  ...(bundledPiExtension ? { piExtensionSource: bundledPiExtension } : {}),
-  ...(openUrlHandler ? { openUrlHandler } : {}),
-});
-app.on("will-quit", () => core.close());
-
 /** The open-url handler half of a launch's options (`captureAgentBrowser` read fresh per launch). */
 async function openUrlLaunchOptions(): Promise<{
   openUrlHandler?: string;
@@ -569,8 +559,24 @@ if (!cliPath) {
 // `buildLaunchSpec`/`presence`, never the presence access layer directly.
 const harnesses = createHarnessRegistry({
   stateDir: activeStateDir,
+  discoveredCommands: process.env.HARBORMASTER_WINDOW_OFFSCREEN
+    ? {}
+    : desktopAgentCommands(process.env),
   ...(cliPath ? { cliPath } : {}),
 });
+const core = createCore({
+  stateDir: activeStateDir,
+  harnesses,
+  ...(Object.keys(importOptions).length > 0 ? { import: importOptions } : {}),
+  logger: consoleCoreLogger(console),
+  versions: versionAccess,
+  // Hand edits of config.json reach open windows (docs/settings.md S4).
+  watchConfig: true,
+  ...(bundledPiExtension ? { piExtensionSource: bundledPiExtension } : {}),
+  ...(openUrlHandler ? { openUrlHandler } : {}),
+});
+app.on("will-quit", () => core.close());
+
 // Presence is the same for every agent (OSC 7501 reports + pid liveness),
 // so one adapter reads it for all tasks.
 const harness = harnesses.resolve(undefined);
@@ -1503,6 +1509,11 @@ function registerCoreIpc(): void {
     },
   );
   ipcMain.handle("core:archiveTask", completeTask("archiveTask"));
+  ipcMain.handle("core:deleteArchivedTask", (_event, taskId: string) =>
+    core.commands.deleteArchivedTask(taskId, {
+      protectedPaths: activeSessionCwds(),
+    }),
+  );
   ipcMain.handle("core:retryDoneCleanup", (_event, taskId: string) =>
     core.commands.retryDoneCleanup(taskId, {
       protectedPaths: activeSessionCwds(),
@@ -2568,6 +2579,7 @@ function createWindow(): void {
     checkInstalledUpdate();
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  installSpellingMenu(win.webContents);
 
   // Cmd+W (mac) or Ctrl+W (other) closes the focused task workspace, not the
   // window.  Using `isCloseTabChord` scopes Ctrl+W to mac-only for pty

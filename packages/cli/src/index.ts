@@ -44,6 +44,7 @@ import {
   callOp,
   callTool,
   createCore,
+  createHarnessRegistry,
   cursorDataDir,
   cursorHookPresenceEvent,
   cursorStopUsage,
@@ -51,6 +52,7 @@ import {
   DEFAULT_STATE_DIR,
   type DoctorInput,
   type DoctorReport,
+  desktopAgentCommands,
   doctorExitCode,
   findTool,
   formatDoctorReport,
@@ -891,10 +893,19 @@ async function inProcessDoctor(
   env: NodeJS.ProcessEnv,
   input: DoctorInput,
 ): Promise<DoctorReport> {
+  const stateDir = env.HARBORMASTER_STATE_DIR || DEFAULT_STATE_DIR;
   const core = createCore({
-    stateDir: env.HARBORMASTER_STATE_DIR || DEFAULT_STATE_DIR,
+    stateDir,
+    harnesses: createHarnessRegistry({
+      stateDir,
+      discoveredCommands: desktopAgentCommands(env),
+    }),
   });
-  return core.commands.doctor(input);
+  try {
+    return await core.commands.doctor(input);
+  } finally {
+    core.close();
+  }
 }
 
 /** `harbormaster doctor`'s human output. */

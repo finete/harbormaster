@@ -248,6 +248,28 @@ describe("createCore", () => {
     expect(columns.every((c) => columnTasks(c).length === 0)).toBe(true);
   });
 
+  it("refuses archive deletion during or after a reopen, and blocks reopening during deletion", async () => {
+    const { id } = await core.commands.createTask({
+      title: "Old task",
+      initialPrompt: "",
+    });
+    const archive = () =>
+      core.commands.archiveTask(id, { force: { confirmed: true } });
+    const remove = () => core.commands.deleteArchivedTask(id);
+    await archive();
+    const reopening = core.commands.reopenTask(id);
+    await expect(remove()).rejects.toThrow(/busy/);
+    await reopening;
+    await expect(remove()).rejects.toThrow(/no longer archived/);
+    expect((await core.commands.getTask(id))?.phase).toBe("in-progress");
+
+    await archive();
+    const deleting = remove();
+    await expect(core.commands.reopenTask(id)).rejects.toThrow(/being deleted/);
+    await deleting;
+    expect(await core.commands.getTask(id)).toBeUndefined();
+  });
+
   it("emits board-changed on create, move, and delete", async () => {
     const events: BoardColumn[][] = [];
     const unsubscribe = core.events.on("board-changed", (payload) => {

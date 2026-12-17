@@ -76,6 +76,7 @@ import {
   harnessLaunchCommand,
   isTerminalShim,
   parseVersionOutput,
+  withDiscoveredCommand,
 } from "./descriptor.js";
 import {
   HARBORMASTER_MCP_SERVER_NAME,
@@ -341,6 +342,7 @@ export function interpretClaudeProgramStatus(
 }
 
 export interface ClaudeCodeHarnessAdapterOptions extends PresenceReaderOptions {
+  discoveredCommand?: string;
   /** Absolute path of the `harbormaster` CLI; without it sessions start without hooks or tools. */
   cliPath?: string;
   /** Model list + defaults; injectable for tests. */
@@ -357,7 +359,7 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
   readonly id = CLAUDE_CODE_HARNESS_ID;
   readonly label = "Claude Code";
   readonly command = "claude";
-  readonly descriptor: HarnessDescriptor = CLAUDE_CODE_DESCRIPTOR;
+  readonly descriptor: HarnessDescriptor;
   readonly capabilities: HarnessCapabilities = CLAUDE_CODE_CAPABILITIES;
   readonly messaging: HarnessMessagingCapabilities = {
     ...CLAUDE_CODE_MESSAGING_CAPABILITIES,
@@ -373,6 +375,10 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
   private readonly titles = new ClaudeSessionTitleAccess();
 
   constructor(options: ClaudeCodeHarnessAdapterOptions = {}) {
+    this.descriptor = withDiscoveredCommand(
+      CLAUDE_CODE_DESCRIPTOR,
+      options.discoveredCommand,
+    );
     this.readPresence = createPresenceReader(options);
     this.models = options.models ?? new ClaudeModelCatalogAccess();
     this.transcripts = options.transcripts ?? new LocalClaudeTranscriptAccess();

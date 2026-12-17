@@ -31,7 +31,7 @@ import {
   type Page,
   test,
 } from "@playwright/test";
-import { dragTo, probeDrag } from "./board-gestures";
+import { dragTo, expectDragLive, probeDrag } from "./board-gestures";
 import { chooseWhere, submitAs } from "./composer";
 
 const mainEntry = path.join(__dirname, "..", "out", "main", "index.js");
@@ -123,6 +123,7 @@ async function glide(
     );
     await window.waitForTimeout(20);
   }
+  await expectDragLive(window);
 }
 
 /** Releases the pointer above the board columns (over the toolbar): no column under it, so the drag cancels. */

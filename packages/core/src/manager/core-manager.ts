@@ -557,6 +557,7 @@ export class CoreManager implements CoreCommands {
   private readonly cleanupWarnings = new Map<string, string>();
   /** Tasks whose forced Done cleanup is running right now (toDone vs the sweep vs Retry). */
   private readonly cleanupsInFlight = new Set<string>();
+  private readonly deletesInFlight = new Set<string>();
   /** The running `reopenTask` per task (and the objective it uses), joined by any reopen of it made while it runs. */
   private readonly reopensInFlight = new Map<
     string,
@@ -711,7 +712,7 @@ export class CoreManager implements CoreCommands {
         });
         return item.id;
       },
-      removeTask: (taskId) => this.removeImportedTask(taskId),
+      removeTask: (taskId) => this.removeTaskRecord(taskId),
       resolveSummary: (batchId) => this.resolveImportSummary(batchId),
       ...(deps.importHome ? { homeDir: deps.importHome } : {}),
       ...(deps.worktreesRoot ? { worktreesRoot: deps.worktreesRoot } : {}),
@@ -2153,6 +2154,9 @@ export class CoreManager implements CoreCommands {
     input: ReopenTaskInput | undefined,
     touch: boolean,
   ): Promise<{ task: Task; warning?: string }> {
+    if (this.deletesInFlight.has(taskId)) {
+      return Promise.reject(new Error("This task is being deleted."));
+    }
     // A second reopen (a repeated drop, Resume plus the header's Reopen)
     // would pass the Done check while the first still creates its worktree,
     // then overwrite its binding and orphan that worktree + branch.
@@ -2516,6 +2520,9 @@ export class CoreManager implements CoreCommands {
   ): Promise<Task> {
     const now = this.deps.clock.now().toISOString();
     const next = await this.deps.tasks.patchTask(id, (task) => {
+      if (this.deletesInFlight.has(id)) {
+        throw new Error("This task is being deleted.");
+      }
       assertAllowedTransition(task.phase, stage.phase);
       assertMayReturnToInProgress(
         task.phase,
@@ -2576,6 +2583,38 @@ export class CoreManager implements CoreCommands {
     return next;
   }
 
+  async deleteArchivedTask(
+    id: string,
+    options?: Pick<DeleteTaskOptions, "protectedPaths">,
+  ): Promise<void> {
+    if (
+      this.reopensInFlight.has(id) ||
+      this.cleanupsInFlight.has(id) ||
+      this.deletesInFlight.has(id)
+    ) {
+      throw new Error("This task is busy. Try deleting it again shortly.");
+    }
+    this.deletesInFlight.add(id);
+    try {
+      const task = await this.requireTask(id);
+      if (!task.archivedAt || task.phase !== "done") {
+        throw new Error(
+          `Can't delete ${task.title}: it is no longer archived.`,
+        );
+      }
+      const binding = await this.deps.bindings.getBindingForTask(id);
+      const path = binding?.worktreePath;
+      if (path && isProtectedPath(path, options?.protectedPaths ?? [])) {
+        throw new Error(
+          `Can't delete ${task.title}: its worktree is open in a live session (${path}); close it first`,
+        );
+      }
+      await this.removeTaskRecord(id);
+    } finally {
+      this.deletesInFlight.delete(id);
+    }
+  }
+
   async deleteTask(id: string, options?: DeleteTaskOptions): Promise<void> {
     const task = await this.requireTask(id);
     const binding = await this.deps.bindings.getBindingForTask(id);
@@ -2619,11 +2658,7 @@ export class CoreManager implements CoreCommands {
         }
       }
     }
-    await this.deps.bindings.removeBinding(id).catch(() => {});
-    await this.deps.tasks.removeTask(id);
-    await this.endPairGrants(id);
-    await this.removeLaunchFiles(id);
-    await this.publishBoard();
+    await this.removeTaskRecord(id);
   }
 
   scanOrphanWorktrees(): Promise<OrphanWorktreeReport> {
@@ -4502,7 +4537,7 @@ export class CoreManager implements CoreCommands {
     taskId: string,
     protectedPaths: readonly string[],
   ): Promise<Task | undefined> {
-    if (this.cleanupsInFlight.has(taskId)) {
+    if (this.cleanupsInFlight.has(taskId) || this.deletesInFlight.has(taskId)) {
       return this.deps.tasks.getTask(taskId);
     }
     this.cleanupsInFlight.add(taskId);
@@ -4926,8 +4961,8 @@ export class CoreManager implements CoreCommands {
     );
   }
 
-  /** Undo's removal: the task and its binding only; never the folder, branch or session. */
-  private async removeImportedTask(taskId: string): Promise<void> {
+  /** Remove the task and its binding only; never the folder, branch or session. */
+  private async removeTaskRecord(taskId: string): Promise<void> {
     await this.deps.bindings.removeBinding(taskId).catch(() => {});
     await this.deps.tasks.removeTask(taskId);
     await this.endPairGrants(taskId);

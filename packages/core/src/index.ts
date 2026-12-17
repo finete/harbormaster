@@ -55,6 +55,8 @@ import type {
   IdGenerator,
   ReviewSupportProbeAccess,
 } from "./contracts/services.js";
+import { CLAUDE_CODE_HARNESS_ID } from "./harness/claude-code-adapter.js";
+import { harnessLaunchCommand } from "./harness/descriptor.js";
 import { PiHarnessAdapter } from "./harness/pi-adapter.js";
 import { createHarnessRegistry, HarnessRegistry } from "./harness/registry.js";
 import { CoreManager } from "./manager/core-manager.js";
@@ -188,6 +190,7 @@ export function createCore(options: CoreOptions = {}): Core {
     (options.harness
       ? new HarnessRegistry([options.harness], { fallback: options.harness })
       : createHarnessRegistry({ stateDir: paths.root, clock, presence }));
+  const claude = harnesses.get(CLAUDE_CODE_HARNESS_ID);
 
   const importHome = options.import?.home;
   const homeOption = importHome ? { home: importHome } : {};
@@ -246,7 +249,11 @@ export function createCore(options: CoreOptions = {}): Core {
           ? { piExtensionSource: options.piExtensionSource }
           : {}),
       }),
-    reviewProbes: options.reviewProbes ?? new LocalReviewSupportProbeAccess(),
+    reviewProbes:
+      options.reviewProbes ??
+      new LocalReviewSupportProbeAccess(
+        claude ? { claudeCommand: () => harnessLaunchCommand(claude) } : {},
+      ),
     importReaders,
     importProcesses:
       options.import?.processes ?? new AgentProcessAccess(homeOption),

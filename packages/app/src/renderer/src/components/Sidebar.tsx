@@ -109,6 +109,7 @@ import {
 } from "../lib/use-open-in";
 import { cn } from "../lib/utils";
 import { describeThrown, pushToast } from "../toast";
+import { DeleteArchivedTaskButton } from "./DeleteArchivedTaskButton";
 import { FilterInput } from "./FilterInput";
 import {
   type ContextMenuItem,
@@ -1743,7 +1744,7 @@ export function Sidebar({
                       }}
                       title={`${task.title} (archived ${new Date(task.archivedAt ?? "").toLocaleString()})`}
                       className={cn(
-                        "flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[13px] text-muted-foreground outline-none transition-colors duration-[120ms] ease-out hover:bg-accent/60 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+                        "group/archived relative flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[13px] text-muted-foreground outline-none transition-colors duration-[120ms] ease-out hover:bg-accent/60 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
                         focusedTaskId === task.id &&
                           "bg-accent text-foreground",
                       )}
@@ -1762,9 +1763,13 @@ export function Sidebar({
                       >
                         {repoLabel(task)}
                       </span>
-                      <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground/70">
+                      <span className="min-w-5 shrink-0 text-right font-mono text-[10px] tabular-nums text-muted-foreground/70 group-focus-within/archived:invisible group-hover/archived:invisible">
                         {relativeTime(task.archivedAt ?? "", now)}
                       </span>
+                      <DeleteArchivedTaskButton
+                        task={task}
+                        className="right-3 group-focus-within/archived:visible group-hover/archived:visible"
+                      />
                     </div>
                   ))}
                   {archivedHidden > 0 && (
