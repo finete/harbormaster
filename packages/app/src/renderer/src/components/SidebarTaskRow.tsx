@@ -24,7 +24,7 @@ import {
 } from "../lib/task-status-lines";
 import { cn } from "../lib/utils";
 import { pushToast } from "../toast";
-import { prBadgeLabel, prBadgeVariant } from "./pr-badge";
+import { prBadgeLabel, prBadgeVariant, showsRereviewBadge } from "./pr-badge";
 import { RepoChip } from "./RepoChip";
 import {
   activityTimestamp,
@@ -170,6 +170,11 @@ export function PrChip({ task }: { task: Task }): JSX.Element | null {
   const pr = task.pr;
   if (!pr) return null;
   const url = pullRequestUrl(task);
+  const rereview = showsRereviewBadge(pr);
+  const reviewLabel = rereview ? "re-review" : "review";
+  const title = rereview
+    ? `Your review was requested again — ${prBadgeLabel(pr)}`
+    : prBadgeLabel(pr);
   const open = (event: MouseEvent<HTMLButtonElement>): void => {
     // The chip sits inside the row's own click target; never let opening
     // the PR also focus/attach the task.
@@ -199,14 +204,18 @@ export function PrChip({ task }: { task: Task }): JSX.Element | null {
       onPointerDown={stopPointerDown}
       onKeyDown={(event) => event.stopPropagation()}
       disabled={!url}
-      title={`${prBadgeLabel(pr)}${url ? " — open on GitHub" : ""}`}
+      title={`${title}${url ? " — open on GitHub" : ""}`}
       className={cn(
         CHIP_BASE,
         "cursor-pointer font-mono transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary disabled:cursor-default",
-        PR_CHIP_CLASS[prBadgeVariant(pr)],
+        rereview
+          ? `${NEEDS_YOU_CHIP} hover:bg-status-needsYou/15`
+          : PR_CHIP_CLASS[prBadgeVariant(pr)],
       )}
     >
-      {pr.role === "reviewer" ? `review #${pr.number}` : `#${pr.number}`}
+      {pr.role === "reviewer"
+        ? `${reviewLabel} #${pr.number}`
+        : `#${pr.number}`}
     </button>
   );
 }
@@ -496,7 +505,7 @@ export function SidebarTaskRow({
             <X className="h-3.5 w-3.5" aria-hidden />
           </button>
         </div>
-        <div className="flex min-w-0 items-center gap-1.5 pl-5">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 pl-5">
           <span
             className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground"
             title={task.branch}
