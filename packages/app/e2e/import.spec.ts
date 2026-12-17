@@ -222,8 +222,14 @@ test("a Done External task keeps its worktree; Remove worktree… removes the fo
   await expect(confirm).not.toContainText("will be removed");
   await window.getByRole("button", { name: "Mark done" }).click();
   await expect(confirm).toHaveCount(0);
+  await expect(window.getByTestId("workspace-empty-hint")).toBeVisible();
   expect(existsSync(path.join(alpha, "wt"))).toBe(true);
 
+  await window.getByTestId("board-button").click();
+  await window
+    .getByTestId("column-done-cards")
+    .locator('[data-testid^="card-"][data-selected]')
+    .click();
   await window.locator('[data-testid^="remove-worktree-button-"]').click();
   await expect(confirm).toContainText("Remove worktree?");
   await expect(confirm).toContainText("will be removed");

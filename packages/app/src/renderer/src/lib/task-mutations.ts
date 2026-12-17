@@ -175,6 +175,16 @@ export async function changeTaskTypeMutation(
 type TaskPanesClosingListener = (taskId: string) => void;
 const panesClosingListeners = new Set<TaskPanesClosingListener>();
 
+const liveTerminals = new Map<string, string>();
+
+export function registerLiveTerminal(
+  taskId: string,
+  sessionId: string,
+): () => void {
+  liveTerminals.set(sessionId, taskId);
+  return () => liveTerminals.delete(sessionId);
+}
+
 /**
  * A confirmed Done is about to end the processes in the task's worktree:
  * the app shell (App.tsx) closes the task's workspace so no pane is left
@@ -438,14 +448,23 @@ async function completeTaskMutation(
         pushToast(result.detail, "error");
         return;
       }
+      const stopsTerminal =
+        verb === "toDone" &&
+        !result.closesPane &&
+        [...liveTerminals.values()].includes(taskId);
       const confirmed = await requestConfirm({
-        key: lossKey(question.key, {
-          discardsChanges: result.discardsChanges === true,
-          discardsComments: unsent > 0,
-          deletesUnmergedBranch: result.deletesUnmergedBranch === true,
-        }),
+        key: lossKey(
+          stopsTerminal ? `${question.key}.stops-terminal` : question.key,
+          {
+            discardsChanges: result.discardsChanges === true,
+            discardsComments: unsent > 0,
+            deletesUnmergedBranch: result.deletesUnmergedBranch === true,
+          },
+        ),
         title: question.title,
-        message: "",
+        message: stopsTerminal
+          ? "Running agents and shells in this workspace will stop."
+          : "",
         lines: [
           ...(verb === "archiveTask" ? [ARCHIVE_QUESTION.line] : []),
           ...(result.lines ?? []),
@@ -458,7 +477,7 @@ async function completeTaskMutation(
       // Before Done ends the worktree's processes: the agent hears
       // "closed without feedback" rather than losing its review mid-wait.
       await endReviewSession(reviewUrl);
-      if (result.closesPane) {
+      if (verb === "toDone" || result.closesPane) {
         for (const listener of panesClosingListeners) listener(taskId);
       }
       force.confirmed = true;
