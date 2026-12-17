@@ -1501,6 +1501,11 @@ function registerCoreIpc(): void {
     },
   );
   ipcMain.handle("core:archiveTask", completeTask("archiveTask"));
+  ipcMain.handle("core:deleteArchivedTask", (_event, taskId: string) =>
+    core.commands.deleteArchivedTask(taskId, {
+      protectedPaths: activeSessionCwds(),
+    }),
+  );
   ipcMain.handle("core:retryDoneCleanup", (_event, taskId: string) =>
     core.commands.retryDoneCleanup(taskId, {
       protectedPaths: activeSessionCwds(),

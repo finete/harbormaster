@@ -341,10 +341,11 @@ export function App({
     );
     archivedById.current = current;
     if (!previous) return;
-    for (const [taskId, archived] of current) {
-      if (archived && previous.get(taskId) === false) requestCloseTask(taskId);
+    for (const [taskId, wasArchived] of previous) {
+      if (wasArchived && !current.has(taskId)) closeTask(taskId);
+      else if (!wasArchived && current.get(taskId)) requestCloseTask(taskId);
     }
-  }, [flatRows, requestCloseTask]);
+  }, [flatRows, requestCloseTask, closeTask]);
 
   // No auto-open *by board order* on launch: opening a task spawns its pi
   // session, and doing that for whatever happens to sort first on the board
