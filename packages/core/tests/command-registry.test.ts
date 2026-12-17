@@ -718,6 +718,15 @@ describe("command registry", () => {
         user,
       ),
     ).rejects.toThrow(/is Done; reopen it with task.reopen/);
+    // Done again would only flip the outcome: refused, Archive still works.
+    await expect(
+      core.commands.runCommand(
+        "task.drop",
+        { taskId: task.id },
+        { ...user, confirmed: true },
+      ),
+    ).rejects.toThrow(/it is already Done; reopen it with task.reopen first/);
+    expect((await core.commands.getTask(task.id))?.outcome).toBe("completed");
 
     // Who moved decides `touch` (Undo import keeps tasks the user touched).
     const touches: boolean[] = [];
@@ -881,6 +890,63 @@ describe("command registry", () => {
     const mine = core.commands.reopenTask(taskId);
     await Promise.all([automated, mine]);
     expect(await touchedAt()).toBeDefined();
+  });
+
+  it("a `run` takes its task's one move only once its command moved it", async () => {
+    const core = await setup(
+      {
+        "automations/general.yaml": `automations:
+  - id: refused
+    label: refused
+    on: harbormaster.task.appeared
+    do:
+      - action: run
+        with: { command: task.move, args: { taskId: "\${task.id}", stage: waiting-on-reply, inputs: { note: x } } }
+  - id: nothing
+    label: nothing
+    on: harbormaster.task.appeared
+    do:
+      - action: run
+        with: { command: task.move, args: { taskId: "\${task.id}", stage: in-progress } }
+  - id: mover
+    label: mover
+    on: harbormaster.task.appeared
+    do:
+      - action: run
+        with: { command: task.move, args: { taskId: "\${task.id}", stage: waiting-on-reply } }
+  - id: late
+    label: late
+    on: harbormaster.task.appeared
+    do:
+      - action: run
+        with: { command: task.drop, args: { taskId: "\${task.id}" } }
+      - { action: move, with: { to: waiting } }
+`,
+      },
+      true,
+    );
+    const task = await core.commands.createTask({
+      title: "Seed",
+      initialPrompt: "",
+      start: true,
+    });
+    await core.commands.refresh();
+    const outcomes = (await core.commands.listEvents({ taskId: task.id }))
+      .filter((entry) => entry.kind === "action")
+      .map((entry) => [entry.ruleId, entry.action, entry.outcome]);
+    expect(outcomes).toEqual([
+      // Refused by the command, then a move to where it already is: neither
+      // moved the task, so neither takes its turn.
+      ["refused", "run", "failed"],
+      ["nothing", "run", "applied"],
+      ["mover", "run", "applied"],
+      ["late", "run", "superseded"],
+      ["late", "move", "superseded"],
+    ]);
+    expect(await core.commands.getTask(task.id)).toMatchObject({
+      phase: "waiting",
+      stage: "waiting-on-reply",
+    });
   });
 
   it("a retried move never repeats the automation's other actions", async () => {

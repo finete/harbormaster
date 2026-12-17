@@ -335,6 +335,7 @@ import {
   type FinishTaskOptions,
   isRegistryCommand,
   listRegistryCommands,
+  movingTaskOf,
   runButton,
   runRegistryCommand,
 } from "./command-registry.js";
@@ -493,6 +494,18 @@ function placedInStage(
  * never touch. Returns the task unchanged for a task that was not imported
  * or is already touched.
  */
+/** Where a task is, for "did that command move it" (gone is a place too). */
+function taskPlace(task: Task | undefined): string {
+  if (!task) return "gone";
+  return JSON.stringify([
+    task.phase,
+    task.stage,
+    task.environment?.id ?? null,
+    task.stageInputs ?? null,
+    task.archivedAt ?? null,
+  ]);
+}
+
 function withTouch(task: Task, now: string): Task {
   if (!task.imported || task.imported.touchedAt) return task;
   return { ...task, imported: { ...task.imported, touchedAt: now } };
@@ -3935,6 +3948,11 @@ export class CoreManager implements CoreCommands {
         if (typeof input.command !== "string" || !input.command) {
           throw new Error("run needs a command");
         }
+        // Whether the command moved its task decides the tick's one move.
+        const movingId = movingTaskOf(input);
+        const placeOf = async () =>
+          movingId ? taskPlace(await this.deps.tasks.getTask(movingId)) : "";
+        const before = await placeOf();
         const result = await this.runCommand(
           input.command,
           input.args && typeof input.args === "object" ? input.args : {},
@@ -3951,9 +3969,11 @@ export class CoreManager implements CoreCommands {
             confirmed: true,
           },
         );
+        const moved = movingId && (await placeOf()) !== before;
         return {
           outcome: "applied",
           detail: result.status === "done" ? result.summary : result.title,
+          ...(moved ? { moved: movingId } : {}),
         };
       },
       message: async (input, provenance) => {
@@ -4110,6 +4130,12 @@ export class CoreManager implements CoreCommands {
     const addWarning = (text: string) => {
       warning = warning ? `${warning}; ${text}` : text;
     };
+    const held = await this.deps.bindings.getBindingForTask(task.id);
+    if (held?.worktreePath && !mayRemoveWorktree(held)) {
+      // External (imported) worktree, branch or detached: the folder stays,
+      // its launch files go, as with a manual Done.
+      await this.removeLaunchFiles(task.id);
+    }
     if (!task.repositoryId) {
       // Repository-less (scratch) task: there is no git here at all. The
       // scratch directory stays on disk; only park the binding, exactly
@@ -4131,11 +4157,7 @@ export class CoreManager implements CoreCommands {
       }
       const binding = await this.deps.bindings.getBindingForTask(task.id);
       // An External (imported) worktree is never removed by a rule's landing:
-      // the task just lands in Done and the folder and branch stay. Its
-      // launch files go, as with a manual Done.
-      if (binding?.worktreePath && !mayRemoveWorktree(binding)) {
-        await this.removeLaunchFiles(task.id);
-      }
+      // the task just lands in Done and the folder and branch stay.
       if (binding?.worktreePath && mayRemoveWorktree(binding)) {
         const path = binding.worktreePath;
         if (isProtectedPath(path, protectedPaths)) {

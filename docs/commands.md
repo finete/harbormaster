@@ -98,9 +98,12 @@ confirmation says so).
 `task.drop`, `task.reopen` do), and refuses an `inputs` key or an
 `environmentId` the target stage does not take (`task.stages` lists a
 stage's inputs and a deploy stage's environments), so nothing is silently
-dropped and an unknown environment fails before a merge. A `run` that moves a
-task counts toward the one move per task per refresh; a `task.move` to where
-the task already is gets skipped and leaves the turn to the next one.
+dropped and an unknown environment fails before a merge. A `run` whose command
+actually moved a task (its stage, Done, archived or deleted) uses up that
+task's one move per refresh: later moves of it that refresh are superseded,
+and a `move` tries again next refresh. One that failed or changed nothing
+leaves the turn to the next. Done and Drop refuse a task that is already
+Done (they would only flip its outcome); reopen it first.
 
 **An automation's edits are not the user's.** Whatever it runs on an imported
 task (move, rename, set parent, Done, Drop, Archive, Reopen) leaves it

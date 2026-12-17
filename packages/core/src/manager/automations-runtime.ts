@@ -105,6 +105,7 @@ import {
 } from "../engines/sources/index.js";
 import { UuidGenerator } from "../utilities/defaults.js";
 import { legacyFieldsFor } from "../utilities/legacy-task-state.js";
+import { movingTaskOf } from "./command-registry.js";
 
 /** What executing one action did. */
 export interface ActionResult {
@@ -112,6 +113,8 @@ export interface ActionResult {
   detail?: string;
   /** Short plain-words cause when not applied (AuditActionEntry.reason). */
   reason?: string;
+  /** A `run` whose command changed where this task is (its one move this tick). */
+  moved?: string;
 }
 
 /** Provenance handed to every executed action. */
@@ -356,6 +359,9 @@ export class AutomationsRuntime {
     // 3. Execute.
     let changed = false;
     const nextPending = new Map<string, PendingAutomationMove>();
+    // One move per task per tick: the planner arbitrates `move`s; a `run`
+    // counts once its command actually moved the task.
+    const movedBy = new Map<string, string>();
     for (const action of planned.actions) {
       // Where a move starts, read before it runs (the audit's "In review → In progress").
       const before =
@@ -363,7 +369,28 @@ export class AutomationsRuntime {
           ? tasksById.get(action.candidate.taskId)
           : undefined;
       const from = before ? movedFrom(before) : undefined;
-      const result = await this.execute(action, tasksById, input, warnings);
+      const contested =
+        action.status !== "run"
+          ? undefined
+          : action.action === "move"
+            ? action.candidate.taskId
+            : action.action === "run"
+              ? movingTaskOf(action.with)
+              : undefined;
+      const winner = contested ? movedBy.get(contested) : undefined;
+      const result: Awaited<ReturnType<AutomationsRuntime["execute"]>> &
+        Pick<ActionResult, "moved"> = winner
+        ? {
+            outcome: "superseded",
+            detail: `automation ${winner} moved this task this tick`,
+            reason: "an earlier automation won",
+          }
+        : await this.execute(action, tasksById, input, warnings);
+      const moved =
+        action.action === "move" && result.outcome === "applied"
+          ? contested
+          : result.moved;
+      if (moved) movedBy.set(moved, action.candidate.automation.id);
       if (result.outcome === "applied" && action.action !== "inbox") {
         changed = true;
       }
@@ -1009,6 +1036,7 @@ export class AutomationsRuntime {
     outcome: AuditActionEntry["outcome"];
     detail?: string;
     reason?: string;
+    moved?: string;
   }> {
     if (action.status !== "run") {
       return {

@@ -1245,77 +1245,6 @@ describe("matching and arbitration", () => {
     });
   });
 
-  it("a `run` that would not move the task leaves the turn to the next move", async () => {
-    const run = (id: string, command: string, args: string) =>
-      `  - { id: ${id}, label: ${id}, on: github.pr.*, do: [{ action: run, with: { command: ${command}, args: { taskId: t1${args} } } }] }\n`;
-    const plan = async (first: string) => {
-      const ctx = context(
-        [
-          parse(
-            `automations:\n${first}  - { id: next, label: next, on: github.pr.*, do: [{ action: move, with: { to: in-review } }] }\n`,
-          ),
-        ],
-        [task({ state: "working" })],
-      );
-      const matched = await matchAutomations([event()], [], ctx);
-      return (await planActions(matched.candidates, ctx)).actions.map((a) => [
-        a.candidate.automation.id,
-        a.status,
-        a.reason,
-      ]);
-    };
-    // Already there: skipped, like a `move`.
-    expect(
-      await plan(run("noop", "task.move", ", stage: in-progress")),
-    ).toEqual([
-      ["noop", "skipped", "already there"],
-      ["next", "run", undefined],
-    ]);
-    // Cannot work: runs (to fail with its own error), but takes no turn.
-    for (const first of [
-      run("bad", "task.move", ", stage: nowhere"),
-      run("bad", "task.move", ", stage: waiting-on-reply, inputs: { note: x }"),
-      run("bad", "task.reopen", ""),
-    ]) {
-      expect(await plan(first)).toEqual([
-        ["bad", "run", undefined],
-        ["next", "run", undefined],
-      ]);
-    }
-    // A real one takes the turn.
-    expect(
-      await plan(run("real", "task.move", ", stage: waiting-on-reply")),
-    ).toEqual([
-      ["real", "run", undefined],
-      ["next", "superseded", "an earlier automation won"],
-    ]);
-  });
-
-  it("a moving `run` takes the turn on a task the lookup lacks (archived) and on a type that no longer loads", async () => {
-    const both = (taskId: string, stage: string) =>
-      parse(`automations:
-  - { id: first, label: first, on: github.pr.*, do: [{ action: run, with: { command: task.move, args: { taskId: ${taskId}, stage: ${stage} } } }] }
-  - { id: second, label: second, on: github.pr.*, do: [{ action: run, with: { command: task.done, args: { taskId: ${taskId} } } }] }
-`);
-    for (const [taskId, tasks] of [
-      // Archived: not in the lookup, yet the registry can still act on it.
-      ["t9", [task({ state: "working" })]],
-      // A type that no longer loads: core still takes a phase id.
-      ["t1", [task({ state: "working", type: "gone" })]],
-    ] as const) {
-      const ctx = context([both(taskId, "waiting")], [...tasks]);
-      const matched = await matchAutomations([event()], [], ctx);
-      const plan = await planActions(matched.candidates, ctx);
-      expect(
-        plan.actions.map((a) => [a.candidate.automation.id, a.status]),
-        taskId,
-      ).toEqual([
-        ["first", "run"],
-        ["second", "superseded"],
-      ]);
-    }
-  });
-
   it("a bad move target fails only that action (reason: invalid move)", async () => {
     const ctx = context(
       [
@@ -1369,7 +1298,7 @@ describe("matching and arbitration", () => {
         return [
           { action: "inbox", with: { title: "from js" } },
           { action: "move", with: { to: "waiting-on-reply" } },
-          // A `run` that moves the same task counts as its second move.
+          // Not judged here: the runtime knows only once it ran.
           {
             action: "run",
             with: {
@@ -1389,7 +1318,7 @@ describe("matching and arbitration", () => {
     expect(plan.actions.map((a) => [a.source, a.action, a.status])).toEqual([
       ["js:./actions.mjs#custom", "inbox", "run"],
       ["js:./actions.mjs#custom", "move", "run"],
-      ["js:./actions.mjs#custom", "run", "superseded"],
+      ["js:./actions.mjs#custom", "run", "run"],
       ["js:./actions.mjs#custom", "run", "run"],
     ]);
     expect(seen[0]).toMatchObject({

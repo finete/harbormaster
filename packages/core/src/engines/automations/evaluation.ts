@@ -26,9 +26,7 @@ import type {
 } from "../../contracts/stages.js";
 import { RETIRED_PHASE_NAMES } from "../../utilities/legacy-task-state.js";
 import { PRODUCTION_STAGE } from "../deployment.js";
-import { findStageBehavior } from "../stage-behaviors.js";
 import { isAllowedTransition } from "../task-transitions.js";
-import { isTaskPhase } from "../task-types.js";
 import { activeAutomations, matchesEventType } from "./automation-files.js";
 import { evaluateCondition, renderTemplate } from "./cel.js";
 import { taskIdOfSubject } from "./snapshot-diff.js";
@@ -109,105 +107,6 @@ const BUILTIN_ACTIONS = new Set([
   "message",
   "run",
 ]);
-
-/**
- * Registry commands that move a task (`run` actions): they count toward
- * one move per task per tick, like a `move`.
- */
-const MOVING_COMMANDS = new Set([
-  "task.move",
-  "task.done",
-  "task.drop",
-  "task.archive",
-  "task.reopen",
-  "task.delete",
-]);
-
-/** The task a `run` action's command moves, if it is a moving command. */
-function movedByRun(rendered: Record<string, unknown>): string | undefined {
-  const args = rendered.args as Record<string, unknown> | undefined;
-  return typeof rendered.command === "string" &&
-    MOVING_COMMANDS.has(rendered.command) &&
-    typeof args?.taskId === "string"
-    ? args.taskId
-    : undefined;
-}
-
-/**
- * Whether a moving `run` would move `task` as it is now: only then does it
- * take the task's one move of the tick. A `task.move` is judged like a
- * `move` (`refusal`: already there, or not allowed). One the command will
- * refuse (bad stage, an input the stage does not take, Done on a Done task)
- * still runs, to fail with its own error, but takes no turn. A task this
- * lookup does not hold (archived) may still be moved, so it takes the turn.
- */
-function runMoveEffect(
-  task: Task | undefined,
-  rendered: Record<string, unknown>,
-  context: EvaluationContext,
-): { moves: boolean; refusal?: MoveRefusal } {
-  if (!task) return { moves: true };
-  const phase = taskPhaseOf(task);
-  switch (rendered.command) {
-    case "task.move": {
-      const args = rendered.args as Record<string, unknown>;
-      const type = context.type(taskTypeOf(task));
-      if (!type) {
-        // A type that no longer loads: core still takes a phase id.
-        return {
-          moves:
-            isTaskPhase(args.stage) &&
-            args.stage !== phase &&
-            args.stage !== "done" &&
-            phase !== "done",
-        };
-      }
-      let move: ResolvedMove;
-      try {
-        move = resolveMove(
-          task,
-          {
-            to: args.stage,
-            input: args.inputs,
-            environment: args.environmentId,
-          } as unknown as StageMoveActionInput,
-          {
-            type,
-            environments: context.environments(task.repositoryId),
-          },
-        );
-      } catch {
-        return { moves: false };
-      }
-      // Never into or out of Done (the command refuses, and says what to use).
-      if (phase === "done" || move.phase === "done") return { moves: false };
-      // The command refuses inputs the stage does not take.
-      const behavior = findStageBehavior(
-        type.stages.find((stage) => stage.id === move.stageId)?.behavior,
-      );
-      const fields = new Set(behavior?.fields.map((field) => field.id));
-      const inputs = args.inputs;
-      if (
-        inputs &&
-        typeof inputs === "object" &&
-        Object.keys(inputs).some((key) => !fields.has(key))
-      ) {
-        return { moves: false };
-      }
-      const refusal = moveRefusal(task, move);
-      return refusal ? { moves: false, refusal } : { moves: true };
-    }
-    case "task.done":
-    case "task.drop":
-      return { moves: phase !== "done" };
-    case "task.archive":
-      return { moves: !task.archivedAt };
-    case "task.reopen":
-      return { moves: phase === "done" };
-    default:
-      return { moves: true };
-  }
-}
 
 /**
  * Every (automation, event) pair whose `on` matches and whose condition
@@ -319,7 +218,9 @@ async function conditionHolds(
 /**
  * Render every candidate's actions and arbitrate moves: candidates run in
  * list order (type file first, then General); per task the first legal,
- * non-no-op move wins and later ones are `superseded`.
+ * non-no-op move wins and later ones are `superseded`. A `run` is not judged
+ * here: whether its command moved a task is known only once it ran, so the
+ * runtime supersedes what comes after one that did (`movedTaskOf`).
  */
 export async function planActions(
   candidates: readonly AutomationCandidate[],
@@ -362,36 +263,6 @@ export async function planActions(
           reason: "template error",
         });
         continue;
-      }
-      if (spec.action === "run") {
-        const moved = movedByRun(rendered);
-        const winner = moved ? movedBy.get(moved) : undefined;
-        if (winner) {
-          actions.push({
-            ...base,
-            with: rendered,
-            status: "superseded",
-            detail: `automation ${winner} moves this task this tick`,
-            reason: "an earlier automation won",
-          });
-          continue;
-        }
-        const effect = moved
-          ? runMoveEffect(context.task(moved), rendered, context)
-          : undefined;
-        if (effect?.refusal) {
-          actions.push({
-            ...base,
-            with: rendered,
-            status: "skipped",
-            detail: effect.refusal.detail,
-            reason: effect.refusal.reason,
-          });
-          continue;
-        }
-        if (moved && effect?.moves) {
-          movedBy.set(moved, candidate.automation.id);
-        }
       }
       if (spec.action !== "move") {
         actions.push({ ...base, with: rendered, status: "run" });

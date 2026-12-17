@@ -271,7 +271,13 @@ describe("Done of a worktree Harbormaster does not own the branch of", () => {
   it("an External worktree finished by an automation keeps the folder and drops the launch files, like a manual Done", async () => {
     const f = await harness(async () => {});
     const binding = await f.bindings.getBindingForTask(f.task.id);
-    await f.bindings.replaceBinding({ ...binding!, external: true });
+    // On a detached HEAD: no branch on record.
+    await f.bindings.replaceBinding({
+      ...binding!,
+      external: true,
+      detached: true,
+    });
+    await f.tasks.patchTask(f.task.id, ({ branch: _none, ...rest }) => rest);
     await f.manager.runCommand(
       "task.done",
       { taskId: f.task.id },

@@ -130,6 +130,29 @@ function touches(caller: CommandCaller): boolean {
   return caller.kind !== "automation";
 }
 
+/** Commands that change where a task is (stage, Done, archived, gone), by the argument naming it. */
+const MOVING_COMMANDS: ReadonlySet<string> = new Set([
+  "task.move",
+  "task.done",
+  "task.drop",
+  "task.archive",
+  "task.reopen",
+  "task.delete",
+]);
+
+/** The task a `run` action's command would move, if its command moves one. */
+export function movingTaskOf(run: {
+  command?: unknown;
+  args?: unknown;
+}): string | undefined {
+  const args = run.args as Record<string, unknown> | undefined;
+  return typeof run.command === "string" &&
+    MOVING_COMMANDS.has(run.command) &&
+    typeof args?.taskId === "string"
+    ? args.taskId
+    : undefined;
+}
+
 async function taskTitle(
   commands: CoreCommands,
   taskId: string,
@@ -163,7 +186,15 @@ async function finishTask(
 ): Promise<RunCommandResult> {
   const { commands } = context.host;
   const taskId = requireStr(args, "taskId");
-  const title = await taskTitle(commands, taskId);
+  const task = await commands.getTask(taskId);
+  if (!task) throw new Error(`Task not found: ${taskId}`);
+  const { title } = task;
+  if (verb !== "Archive" && task.phase === "done") {
+    // Done again would only flip its outcome (completed ↔ dropped).
+    throw new Error(
+      `${verb} of "${title}": it is already Done; reopen it with task.reopen first`,
+    );
+  }
   const call = (force: ToDoneOptions["force"]): Promise<ToDoneResult> => {
     const options: ToDoneOptions = {
       protectedPaths: [...context.protectedPaths],
