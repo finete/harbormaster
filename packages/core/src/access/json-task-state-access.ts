@@ -32,9 +32,6 @@ interface TaskStateFile {
 
 const emptyState = (): TaskStateFile => ({ version: 1, tasks: [] });
 
-const isQueuedLaunch = (task: Task): boolean =>
-  task.phase === "in-progress" && task.launch?.status === "queued";
-
 export class JsonTaskStateAccess implements TaskStateAccess {
   readonly statePath: string;
   readonly lockPath: string;
@@ -155,11 +152,13 @@ export class JsonTaskStateAccess implements TaskStateAccess {
 
   async claimQueuedLaunches(limit: number, startedAt: string): Promise<Task[]> {
     if (limit <= 0) return [];
-    if (!(await this.readShared()).tasks.some(isQueuedLaunch)) return [];
     return withFileLock(this.lockPath, async () => {
       const state = await this.readValidated();
       const queued = state.tasks
-        .filter(isQueuedLaunch)
+        .filter(
+          (task) =>
+            task.phase === "in-progress" && task.launch?.status === "queued",
+        )
         .sort((a, b) =>
           (a.launch?.requestedAt ?? "").localeCompare(
             b.launch?.requestedAt ?? "",

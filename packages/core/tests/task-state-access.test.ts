@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   JsonTaskStateAccess,
   legacyFieldsFor,
@@ -9,7 +9,6 @@ import {
   migrateLegacyTaskFields,
 } from "../src/access/json-task-state-access.js";
 import type { Task } from "../src/contracts/model.js";
-import * as fileLock from "../src/utilities/file-lock.js";
 import { captureLogger } from "./fixtures/capture-logger.js";
 
 describe("JsonTaskStateAccess", () => {
@@ -22,7 +21,6 @@ describe("JsonTaskStateAccess", () => {
   });
 
   afterEach(async () => {
-    vi.restoreAllMocks();
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -122,31 +120,6 @@ describe("JsonTaskStateAccess", () => {
     await access.removeTask(task.id);
 
     expect(await access.listTasks()).toEqual([]);
-  });
-
-  it("polls an idle launch queue without locking and claims new work only once", async () => {
-    const task = makeTask();
-    await access.createTask(task);
-    const lock = vi.spyOn(fileLock, "withFileLock");
-    const claim = (store: JsonTaskStateAccess) =>
-      store.claimQueuedLaunches(1, task.createdAt);
-    expect(await claim(access)).toEqual([]);
-    expect(lock).not.toHaveBeenCalled();
-
-    const other = new JsonTaskStateAccess(access.statePath);
-    await other.replaceTask({
-      ...task,
-      phase: "in-progress",
-      stage: "in-progress",
-      launch: { status: "queued", requestedAt: task.createdAt },
-    });
-    lock.mockClear();
-    const claims = await Promise.all([claim(access), claim(other)]);
-    expect(lock).toHaveBeenCalled();
-    expect(claims.flat().map((item) => item.id)).toEqual([task.id]);
-    lock.mockClear();
-    expect(await claim(access)).toEqual([]);
-    expect(lock).not.toHaveBeenCalled();
   });
 
   /** A task record as every release before the phase rename wrote it. */
