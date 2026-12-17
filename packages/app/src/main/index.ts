@@ -2296,9 +2296,11 @@ function registerPtyIpc(): void {
 
       // Only a task workspace's first ("primary") panel ever runs pi, and
       // only when the task has a workspace binding (a worktree to run it
-      // in); split panels and scratch tasks always get a plain
-      // `$SHELL` in the same cwd (see AGENTS.md: harnesses are adapters,
-      // core only ever hands back a launch spec "-" this is the one place
+      // in) that the renderer opened the pane in (`pane`: a pane opened
+      // before Start landed stays a shell; see primary-launch.ts); split
+      // panels and scratch tasks always get a plain `$SHELL` in the same
+      // cwd (see AGENTS.md: harnesses are adapters, core only ever hands
+      // back a launch spec "-" this is the one place
       // that spec is turned into a pty). Shared with the background
       // launcher (see primary-launch.ts) so a task launches identically
       // whichever path started it.
@@ -2310,7 +2312,11 @@ function registerPtyIpc(): void {
               core.commands,
               harnessForTask,
               // An interactive pane never bypasses permissions (R7).
-              { permissions: "default", ...(await openUrlLaunchOptions()) },
+              {
+                permissions: "default",
+                ...(await openUrlLaunchOptions()),
+                pane: options.cwd ? { cwd: options.cwd } : {},
+              },
             )
           : undefined;
       const launchRefused =

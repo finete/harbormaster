@@ -55,16 +55,26 @@ export interface PrimaryLaunchOptions {
   openUrlHandler?: string;
   /** Also export it as BROWSER (`captureAgentBrowser`). */
   captureBrowser?: boolean;
+  /**
+   * The renderer pane this launch is for (`pty:create`); absent for a
+   * background launch. A pane opened without a `cwd` is the task's plain
+   * shell (TaskWorkspace read no worktree: a parked task, or a Start still
+   * creating it) and never runs the agent, even if the binding has landed
+   * since: TaskWorkspace adds the agent's pane itself once it reads that
+   * worktree, so launching here too started the agent twice.
+   */
+  pane?: { cwd?: string };
 }
 
 export interface PrimaryLaunchResolution {
   /** The task's workspace binding, if any (`undefined` for a scratch task with no live binding). */
   binding: WorkspaceBinding | undefined;
   /**
-   * The launch spec to hand to a pty. `undefined` only when there is no
-   * worktree to run in. When `commandMissing` is `true` this is the
-   * *unclaimed probe spec* (the harness command isn't on PATH, so neither
-   * the session slot nor the initial prompt was claimed for it) — an
+   * The launch spec to hand to a pty. `undefined` when there is no
+   * worktree to run in, or the pane asked for none (`options.pane`). When
+   * `commandMissing` is `true` this is the *unclaimed probe spec* (the
+   * harness command isn't on PATH, so neither the session slot nor the
+   * initial prompt was claimed for it) — an
    * interactive caller still hands it to `createSession`, which itself
    * detects the missing command and falls back to a shell (`fellBackToShell`);
    * a background launch must check `commandMissing` first and never do
@@ -111,7 +121,7 @@ export async function resolvePrimaryLaunch(
   options: PrimaryLaunchOptions = {},
 ): Promise<PrimaryLaunchResolution> {
   const binding = await core.getTaskWorkspace(taskId);
-  if (!binding?.worktreePath) {
+  if (!binding?.worktreePath || (options.pane && !options.pane.cwd)) {
     return {
       binding,
       spec: undefined,
