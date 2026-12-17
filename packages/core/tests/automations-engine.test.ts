@@ -1274,6 +1274,7 @@ describe("matching and arbitration", () => {
     // Cannot work: runs (to fail with its own error), but takes no turn.
     for (const first of [
       run("bad", "task.move", ", stage: nowhere"),
+      run("bad", "task.move", ", stage: waiting-on-reply, inputs: { note: x }"),
       run("bad", "task.reopen", ""),
     ]) {
       expect(await plan(first)).toEqual([
@@ -1288,6 +1289,31 @@ describe("matching and arbitration", () => {
       ["real", "run", undefined],
       ["next", "superseded", "an earlier automation won"],
     ]);
+  });
+
+  it("a moving `run` takes the turn on a task the lookup lacks (archived) and on a type that no longer loads", async () => {
+    const both = (taskId: string, stage: string) =>
+      parse(`automations:
+  - { id: first, label: first, on: github.pr.*, do: [{ action: run, with: { command: task.move, args: { taskId: ${taskId}, stage: ${stage} } } }] }
+  - { id: second, label: second, on: github.pr.*, do: [{ action: run, with: { command: task.done, args: { taskId: ${taskId} } } }] }
+`);
+    for (const [taskId, tasks] of [
+      // Archived: not in the lookup, yet the registry can still act on it.
+      ["t9", [task({ state: "working" })]],
+      // A type that no longer loads: core still takes a phase id.
+      ["t1", [task({ state: "working", type: "gone" })]],
+    ] as const) {
+      const ctx = context([both(taskId, "waiting")], [...tasks]);
+      const matched = await matchAutomations([event()], [], ctx);
+      const plan = await planActions(matched.candidates, ctx);
+      expect(
+        plan.actions.map((a) => [a.candidate.automation.id, a.status]),
+        taskId,
+      ).toEqual([
+        ["first", "run"],
+        ["second", "superseded"],
+      ]);
+    }
   });
 
   it("a bad move target fails only that action (reason: invalid move)", async () => {

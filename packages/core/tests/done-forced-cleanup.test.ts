@@ -249,6 +249,40 @@ describe("Done from an automation or agent (task.done)", () => {
   );
 });
 
+describe("Done of a worktree Harbormaster does not own the branch of", () => {
+  it("a detached review checkout never says it deletes the author's branch, and an automation may finish it", async () => {
+    const f = await harness(async () => {});
+    f.worktrees.uncommittedChangeCount.mockResolvedValue(0);
+    const binding = await f.bindings.getBindingForTask(f.task.id);
+    await f.bindings.replaceBinding({ ...binding!, detached: true });
+    const question = await f.manager.toDone(f.task.id);
+    expect(question).toMatchObject({ requiresConfirmation: "done" });
+    expect(JSON.stringify(question)).not.toMatch(/not merged|UnmergedBranch/);
+    await expect(
+      f.manager.runCommand(
+        "task.done",
+        { taskId: f.task.id },
+        { caller: { kind: "automation", automationId: "a" }, confirmed: true },
+      ),
+    ).resolves.toMatchObject({ status: "done" });
+    expect(f.worktrees.deleteBranch).not.toHaveBeenCalled();
+  });
+
+  it("an External worktree finished by an automation keeps the folder and drops the launch files, like a manual Done", async () => {
+    const f = await harness(async () => {});
+    const binding = await f.bindings.getBindingForTask(f.task.id);
+    await f.bindings.replaceBinding({ ...binding!, external: true });
+    await f.manager.runCommand(
+      "task.done",
+      { taskId: f.task.id },
+      { caller: { kind: "automation", automationId: "a" }, confirmed: true },
+    );
+    expect((await f.reload()).phase).toBe("done");
+    expect(f.worktrees.removeWorktree).not.toHaveBeenCalled();
+    expect(await f.launchFilesLeft()).toBe(0);
+  });
+});
+
 describe("confirmed Done: forced cleanup", () => {
   it("computes the one question's lines up front, without touching anything", async () => {
     const f = await harness(async () => {});

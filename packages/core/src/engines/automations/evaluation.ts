@@ -26,7 +26,9 @@ import type {
 } from "../../contracts/stages.js";
 import { RETIRED_PHASE_NAMES } from "../../utilities/legacy-task-state.js";
 import { PRODUCTION_STAGE } from "../deployment.js";
+import { findStageBehavior } from "../stage-behaviors.js";
 import { isAllowedTransition } from "../task-transitions.js";
+import { isTaskPhase } from "../task-types.js";
 import { activeAutomations, matchesEventType } from "./automation-files.js";
 import { evaluateCondition, renderTemplate } from "./cel.js";
 import { taskIdOfSubject } from "./snapshot-diff.js";
@@ -134,20 +136,32 @@ function movedByRun(rendered: Record<string, unknown>): string | undefined {
 /**
  * Whether a moving `run` would move `task` as it is now: only then does it
  * take the task's one move of the tick. A `task.move` is judged like a
- * `move` (`refusal`: already there, or not allowed). One that cannot work
- * (bad stage, Done on a Done task) still runs, to fail with the command's
- * own error, but takes no turn.
+ * `move` (`refusal`: already there, or not allowed). One the command will
+ * refuse (bad stage, an input the stage does not take, Done on a Done task)
+ * still runs, to fail with its own error, but takes no turn. A task this
+ * lookup does not hold (archived) may still be moved, so it takes the turn.
  */
 function runMoveEffect(
   task: Task | undefined,
   rendered: Record<string, unknown>,
   context: EvaluationContext,
 ): { moves: boolean; refusal?: MoveRefusal } {
-  if (!task) return { moves: false };
+  if (!task) return { moves: true };
   const phase = taskPhaseOf(task);
   switch (rendered.command) {
     case "task.move": {
       const args = rendered.args as Record<string, unknown>;
+      const type = context.type(taskTypeOf(task));
+      if (!type) {
+        // A type that no longer loads: core still takes a phase id.
+        return {
+          moves:
+            isTaskPhase(args.stage) &&
+            args.stage !== phase &&
+            args.stage !== "done" &&
+            phase !== "done",
+        };
+      }
       let move: ResolvedMove;
       try {
         move = resolveMove(
@@ -158,7 +172,7 @@ function runMoveEffect(
             environment: args.environmentId,
           } as unknown as StageMoveActionInput,
           {
-            type: context.type(taskTypeOf(task)),
+            type,
             environments: context.environments(task.repositoryId),
           },
         );
@@ -167,6 +181,19 @@ function runMoveEffect(
       }
       // Never into or out of Done (the command refuses, and says what to use).
       if (phase === "done" || move.phase === "done") return { moves: false };
+      // The command refuses inputs the stage does not take.
+      const behavior = findStageBehavior(
+        type.stages.find((stage) => stage.id === move.stageId)?.behavior,
+      );
+      const fields = new Set(behavior?.fields.map((field) => field.id));
+      const inputs = args.inputs;
+      if (
+        inputs &&
+        typeof inputs === "object" &&
+        Object.keys(inputs).some((key) => !fields.has(key))
+      ) {
+        return { moves: false };
+      }
       const refusal = moveRefusal(task, move);
       return refusal ? { moves: false, refusal } : { moves: true };
     }

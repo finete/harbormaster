@@ -54,7 +54,9 @@ Archive ask core's question first and refuse when confirming would discard
 uncommitted changes or delete an unmerged branch (the same line an
 automation's `move: done` holds: it stays, ready to land). Theirs also never
 forces: when the cleanup fails, the command fails and the task stays where it
-is, while the user's Done retries with force. `task.delete`
+is, while the user's Done retries with force. A refused `run` of `task.done`
+is only logged as a failed command: unlike `move: done`, it is not retried
+and the task does not show as ready to land. `task.delete`
 keeps an unmerged branch, refuses a dirty worktree, and only the user may
 pass `discardChanges`.
 

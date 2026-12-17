@@ -345,7 +345,7 @@ const SPECS: readonly CommandSpec[] = [
         title: { type: "string", minLength: 1 },
         prompt: {
           type: "string",
-          minLength: 1,
+          pattern: "\\S",
           description: "Self-sufficient instructions for the agent",
         },
         repository: {
@@ -1056,6 +1056,10 @@ export function runButton(
   withArgs: Record<string, unknown> | undefined,
   caller: CommandCaller,
 ): InboxButton {
+  if (!command.trim()) {
+    // A template that rendered to nothing: say so, never a stand-in button.
+    throw new Error(`Button "${label}": run must name a command`);
+  }
   const spec = findSpec(command);
   if (caller.kind === "agent" && spec.agents === false) {
     throw new Error(
@@ -1100,6 +1104,9 @@ function describeError(error: ErrorObject): string {
     : "args";
   if (error.keyword === "additionalProperties") {
     return `${where}: unknown argument "${String(error.params.additionalProperty)}"`;
+  }
+  if (error.keyword === "pattern" && error.params.pattern === "\\S") {
+    return `${where} must not be blank`;
   }
   if (error.keyword === "dependencies") {
     return `${where}: "${String(error.params.property)}" needs "${String(error.params.missingProperty)}"`;

@@ -2146,10 +2146,17 @@ export class CoreManager implements CoreCommands {
     const objective = input?.objective?.trim() ?? "";
     const running = this.reopensInFlight.get(taskId);
     if (running) {
-      if (!objective || objective === running.objective) return running.run;
+      // Joined: the running cycle's `touch` may be an automation's false.
+      const joined = touch
+        ? running.run.then(async (result) => {
+            const task = await this.touchTask(taskId, result.task);
+            return task === result.task ? result : { ...result, task };
+          })
+        : running.run;
+      if (!objective || objective === running.objective) return joined;
       // The joined cycle already chose its first message: say this
       // objective was not sent instead of dropping it silently.
-      return running.run.then((result) => ({
+      return joined.then((result) => ({
         ...result,
         warning: [
           result.warning,
@@ -2164,6 +2171,19 @@ export class CoreManager implements CoreCommands {
     });
     this.reopensInFlight.set(taskId, { run, objective });
     return run;
+  }
+
+  /** Mark an imported task as touched by the user (no-op once it is). */
+  private async touchTask(taskId: string, current: Task): Promise<Task> {
+    if (!current.imported || current.imported.touchedAt) return current;
+    const now = this.deps.clock.now().toISOString();
+    const next = await this.deps.tasks.patchTask(taskId, (fresh) => {
+      const touched = withTouch(fresh, now);
+      return touched === fresh ? undefined : touched;
+    });
+    if (!next) return current;
+    await this.publishTaskChange(next);
+    return next;
   }
 
   private async runReopenTask(
@@ -3885,11 +3905,12 @@ export class CoreManager implements CoreCommands {
           ...(input.body !== undefined ? { body: String(input.body) } : {}),
           buttons: (input.buttons ?? []).map(
             (button, index): InboxButton =>
-              button.run
+              button.run !== undefined
                 ? runButton(
                     index,
                     String(button.label),
-                    String(button.run),
+                    // A template that rendered to null or a number names nothing.
+                    typeof button.run === "string" ? button.run : "",
                     button.with,
                     caller,
                   )
@@ -4110,7 +4131,11 @@ export class CoreManager implements CoreCommands {
       }
       const binding = await this.deps.bindings.getBindingForTask(task.id);
       // An External (imported) worktree is never removed by a rule's landing:
-      // the task just lands in Done and the folder and branch stay.
+      // the task just lands in Done and the folder and branch stay. Its
+      // launch files go, as with a manual Done.
+      if (binding?.worktreePath && !mayRemoveWorktree(binding)) {
+        await this.removeLaunchFiles(task.id);
+      }
       if (binding?.worktreePath && mayRemoveWorktree(binding)) {
         const path = binding.worktreePath;
         if (isProtectedPath(path, protectedPaths)) {
@@ -4239,7 +4264,12 @@ export class CoreManager implements CoreCommands {
       facts = {
         ...(path ? { worktreePath: path } : {}),
         uncommittedChanges,
-        ...(branchPresent && !shouldDeleteBranch(task.pr)
+        // Only a branch Done deletes: never a detached reviewer checkout's
+        // (the author's branch) nor an External worktree's.
+        ...(branchPresent &&
+        !shouldDeleteBranch(task.pr) &&
+        !binding?.detached &&
+        mayDeleteBranch(binding)
           ? { unmergedBranch: task.branch }
           : {}),
         closesPane: Boolean(path && isProtectedPath(path, protectedPaths)),

@@ -545,6 +545,29 @@ describe("command registry", () => {
       { host, caller: { kind: "user" }, protectedPaths: [], confirmed: true },
     );
     expect(byUser).toMatchObject({ status: "done" });
+
+    // A clean worktree on an unmerged branch: the branch alone blocks it.
+    const unmerged = stubHost({
+      getTask: async () => ({ id: "t", title: "Clean" }),
+      toDone: async () => ({
+        requiresConfirmation: "done",
+        detail: "Clean",
+        lines: ["Branch b is not merged; the local branch will be deleted."],
+        deletesUnmergedBranch: true,
+      }),
+    } as unknown as CoreCommands);
+    await expect(
+      runRegistryCommand(
+        "task.done",
+        { taskId: "t" },
+        {
+          host: unmerged,
+          caller: { kind: "automation", automationId: "a" },
+          protectedPaths: [],
+          confirmed: true,
+        },
+      ),
+    ).rejects.toThrow(/would delete an unmerged branch: only the user/);
   });
 
   it("deletes a task after asking, and reads or changes settings (changing is the user's)", async () => {
@@ -812,9 +835,9 @@ describe("command registry", () => {
       ...task,
       imported: {
         batchId: "b",
-        source: "pi",
+        sources: ["pi"],
         at: "2026-03-01T09:00:00.000Z",
-      } as never,
+      },
     }));
     const touchedAt = async () =>
       (await core.commands.getTask(taskId))?.imported?.touchedAt;
@@ -848,11 +871,15 @@ describe("command registry", () => {
       outcome: "completed",
       archivedAt: expect.any(String),
     });
-    await core.commands.runCommand(
-      "task.rename",
-      { taskId, title: "Mine" },
-      { caller: { kind: "user" } },
+    // The user reopening while the automation's reopen still runs joins
+    // it, and still counts as touching the task.
+    const automated = core.commands.runCommand(
+      "task.reopen",
+      { taskId },
+      automation,
     );
+    const mine = core.commands.reopenTask(taskId);
+    await Promise.all([automated, mine]);
     expect(await touchedAt()).toBeDefined();
   });
 
@@ -994,6 +1021,40 @@ describe("command registry", () => {
     expect(
       await core.commands.getTask((loose as { taskId: string }).taskId),
     ).toMatchObject({ launchedFromTaskId: parent.id });
+    // A blank objective would launch an agent with only the kickoff.
+    await expect(
+      core.commands.runCommand(
+        "task.launch",
+        { title: "Blank", prompt: "  \n", repository: "none" },
+        { caller: { kind: "user" } },
+      ),
+    ).rejects.toThrow("task.launch: prompt must not be blank");
+  });
+
+  it("an inbox button whose `run` rendered to nothing fails the action, never posting a stand-in", async () => {
+    const core = await setup(
+      {
+        "automations/general.yaml": `automations:
+  - id: ask
+    label: ask
+    on: harbormaster.task.appeared
+    do:
+      - action: inbox
+        with:
+          title: Hi
+          buttons: [{ label: Archive it, run: "\${null}" }]
+`,
+      },
+      true,
+    );
+    await core.commands.createTask({ title: "Seed", initialPrompt: "" });
+    const { warnings } = await core.commands.refresh();
+    expect(warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Button "Archive it": run must name a command'),
+      ]),
+    );
+    expect(await core.commands.listInbox()).toEqual([]);
   });
 
   it("refuses an agent approving a message through inbox resolve", async () => {

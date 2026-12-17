@@ -996,7 +996,7 @@ const commandsList: ToolDefinition = {
   name: "commands_list",
   title: "List the commands run_command can run",
   description:
-    "Every Harbormaster operation you can run with run_command (move, rename, nest, reopen, finish, archive or delete tasks, post inbox items with buttons, read settings, turn automations or sources on/off, ...), each with its arguments (* = required) and effect. `query` filters by id or title; `details: true` adds each command's full JSON Schema.",
+    "Every Harbormaster operation you can run with run_command (move, rename, nest, reopen, finish, archive or delete tasks, post inbox items with buttons, read settings, ...), each with its arguments (* = required) and effect. The user's commands (changing settings, turning automations or sources on/off, approving messages, dismissing inbox items) are not listed: agents cannot run them. `query` filters by id or title; `details: true` adds each command's full JSON Schema.",
   inputSchema: {
     type: "object",
     properties: {
