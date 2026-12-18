@@ -5,6 +5,7 @@
 // not just kill()), and a session whose process exits on its own is retired
 // (no longer reported by activeSessionCwds/activeSessionPids, later calls on
 // its id are no-ops). Real `/bin/sh` processes via node-pty, no mocks.
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   fstatSync,
@@ -228,6 +229,68 @@ describe.runIf(process.platform === "darwin")("pty fd hygiene", () => {
     expect(await settledFdCount(before - count)).toBeLessThanOrEqual(
       before - count,
     );
+  });
+});
+
+describe.runIf(process.platform === "darwin")("dispose on quit", () => {
+  // A quitting app gives dispose no further event loop turn. A child that
+  // was still starting then blocked forever opening its tty, and Electron
+  // hung at exit waiting for it (see releasePty).
+  it("ends a child that was just spawned without another event loop turn", () => {
+    const pids: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const { id, pid } = createBackgroundPrimarySession(
+        `task-${randomUUID()}`,
+        shSpec("sleep 30"),
+        () => {},
+      );
+      pids.push(pid);
+      strayPids.push(pid);
+      disposeSession(id);
+    }
+    // Blocks this thread on purpose: timers and socket events must not run.
+    const alive = spawnSync(
+      "/bin/sh",
+      ["-c", `sleep 1; ps -o pid= -p ${pids.join(",")}`],
+      { encoding: "utf8" },
+    );
+    expect(alive.stdout.trim()).toBe("");
+  });
+});
+
+describe("dispose signals once", () => {
+  it("leaves an agent's own SIGHUP cleanup undisturbed", async () => {
+    const ready = new Promise<string>((resolve) => {
+      const { id, pid } = createSession(
+        80,
+        24,
+        {
+          onData: (data) => {
+            if (data.includes("ready")) resolve(id);
+          },
+          onExit: () => {},
+        },
+        {
+          spec: shSpec("trap '' HUP; echo ready; sleep 30"),
+        },
+      );
+      strayPids.push(pid);
+    });
+    const signals: unknown[] = [];
+    const kill = process.kill;
+    const id = await ready;
+    process.kill = ((pid: number, signal?: string | number) => {
+      signals.push(signal);
+      return kill.call(process, pid, signal);
+    }) as typeof process.kill;
+    try {
+      disposeSession(id);
+      // Long enough for destroy()'s own late signal to show up.
+      await sleep(300);
+    } finally {
+      process.kill = kill;
+    }
+    expect(signals).toEqual(["SIGHUP"]);
   });
 });
 

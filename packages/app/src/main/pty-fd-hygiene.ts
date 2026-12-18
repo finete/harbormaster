@@ -121,17 +121,36 @@ export function spawnWithFdHygiene<T>(spawn: () => T): T {
 }
 
 /**
- * Releases a pty's own resources: node-pty's `destroy()` closes the master
- * read socket and write stream right away, then SIGHUPs the child once the
- * socket has closed (plain `kill()` only signals, leaving the master open
- * until the child actually dies — forever, for a child that ignores
- * SIGHUP). Falls back to `kill()` where `destroy` is missing or throws.
- * Safe on an already-exited pty (its socket is already closed, so no
- * signal is sent to a possibly-reused pid).
+ * Releases a pty's own resources: SIGHUPs the child, then closes the master
+ * read socket and write stream with node-pty's `destroy()` (plain `kill()`
+ * only signals, leaving the master open until the child actually dies —
+ * forever, for a child that ignores SIGHUP). Falls back to `kill()` where
+ * `destroy` is missing or throws.
+ *
+ * The signal has to go out first, synchronously. `destroy()` sends its own
+ * only once the socket has closed, on a later event loop turn that a
+ * quitting app never reaches. A child still starting (node-pty's
+ * spawn-helper, opening its tty) then finds the master gone and blocks in
+ * `open()` forever, and node-pty's exit watcher, joined when Electron tears
+ * down, waits for that child: the app never finishes quitting.
+ *
+ * `exited`: the process is known dead, so nothing is signalled (its pid may
+ * already belong to another process).
  */
-export function releasePty(ptyProcess: {
-  kill: (signal?: string) => void;
-}): void {
+export function releasePty(
+  ptyProcess: { kill: (signal?: string) => void },
+  { exited = false }: { exited?: boolean } = {},
+): void {
+  if (!exited) {
+    try {
+      ptyProcess.kill("SIGHUP");
+    } catch {
+      // Already gone.
+    }
+    // One signal only: `destroy()`'s later one would hit an agent in the
+    // middle of its own SIGHUP cleanup, or a pid reused since.
+    ptyProcess.kill = () => {};
+  }
   const destroy = (ptyProcess as { destroy?: unknown }).destroy;
   if (typeof destroy === "function") {
     try {
