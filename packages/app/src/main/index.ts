@@ -213,8 +213,10 @@ import {
   resolveCommandPath,
   sessionCounts,
   sessionSizes,
+  sessionsShutDown,
   setProgramStatusListener,
   setReadyUrlListener,
+  shutDownSessions,
   stopTaskAgent,
   tapPrimaryOutput,
   writeToPrimarySession,
@@ -1036,6 +1038,8 @@ function flattenTasks(columns: BoardColumn[]): Task[] {
  */
 async function startBackgroundLaunch(taskId: string): Promise<boolean> {
   await promptReleases.get(taskId);
+  // Before the launch resolves: that can hand out the task's prompt.
+  if (sessionsShutDown()) return false;
   // Decision R7: a launched task skips permission prompts when its launch
   // recorded that (the default); a message wake of any other task does not.
   const task = await core.commands.getTask(taskId);
@@ -3705,7 +3709,7 @@ app.on("before-quit", (event) => {
       );
     })
     .finally(() => {
-      disposeAllSessions();
+      shutDownSessions();
       app.quit();
     });
 });

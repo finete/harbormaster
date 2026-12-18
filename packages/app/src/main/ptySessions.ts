@@ -438,6 +438,7 @@ export function createSession(
       if (refusal) throw new Error(refusal);
       materializeLaunchSpecFiles(spec);
     }
+    assertNotShutDown();
     ptyProcess = spawnWithFdHygiene(() =>
       useSpec
         ? pty.spawn(spec.command, spec.args, {
@@ -589,7 +590,7 @@ export function createSession(
     } finally {
       // A dead session is retired right here, not left for a dispose that
       // may never come (see `retireSession`).
-      retireSession(id);
+      retireSession(id, { exited: true });
     }
   });
 
@@ -654,6 +655,7 @@ export function createBackgroundPrimarySession(
     const refusal = launchRefusal(spec);
     if (refusal) throw new Error(refusal);
     materializeLaunchSpecFiles(spec);
+    assertNotShutDown();
     ptyProcess = spawnWithFdHygiene(() =>
       pty.spawn(spec.command, spec.args, {
         name: "xterm-256color",
@@ -760,7 +762,7 @@ export function createBackgroundPrimarySession(
     } finally {
       // Retiring disposes the headless mirror (if still unattached), the
       // batcher (if attached) and the pty itself (see `retireSession`).
-      retireSession(id);
+      retireSession(id, { exited: true });
     }
   });
 
@@ -1088,7 +1090,7 @@ export function disposeSession(id: string): void {
  * `activeSessionPids()`. Idempotent: a second call (or a later
  * write/resize/dispose on the id) finds nothing and is a no-op.
  */
-function retireSession(id: string): void {
+function retireSession(id: string, options?: { exited: boolean }): void {
   const session = sessions.get(id);
   if (!session) return;
   // Remove from the map first: disposing/killing can synchronously trigger
@@ -1112,7 +1114,7 @@ function retireSession(id: string): void {
   session.io.batcher?.dispose();
   session.headless?.terminal.dispose();
   session.headless = undefined;
-  releasePty(session.process);
+  releasePty(session.process, options);
 }
 
 /**
@@ -1138,6 +1140,29 @@ export function disposeAllSessions(): void {
   for (const id of [...sessions.keys()]) {
     disposeSession(id);
   }
+}
+
+let shutDown = false;
+
+/**
+ * The quit path's `disposeAllSessions`: also refuses every later spawn. A
+ * launcher pass still under way otherwise starts an agent nothing disposes
+ * any more (a disposed pane makes its task look wakeable), and Electron
+ * hangs at exit waiting for it. Not for closing the last window on macOS,
+ * where the app lives on and starts sessions again.
+ */
+export function shutDownSessions(): void {
+  shutDown = true;
+  disposeAllSessions();
+}
+
+/** Whether `shutDownSessions` ran: the app is quitting, start nothing. */
+export function sessionsShutDown(): boolean {
+  return shutDown;
+}
+
+function assertNotShutDown(): void {
+  if (shutDown) throw new Error("Harbormaster is quitting");
 }
 
 /**
