@@ -934,6 +934,11 @@ export function Sidebar({
         separatorBefore: true,
         onSelect: () => void window.harbormaster.shell.openExternal(prUrl),
       });
+      items.push({
+        key: "copy-github-link",
+        label: "Copy GitHub link",
+        onSelect: () => void window.harbormaster.app.copyText(prUrl),
+      });
     }
     if (canArchive(task)) {
       // Off the board and the rail; a task not yet Done asks the Done
