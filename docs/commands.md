@@ -80,7 +80,8 @@ post itself a "Done" button and press it. Nor can an agent post a button that
 runs an `agents: false` command, and every `run` button an agent posts asks
 the user first, naming the command and its arguments: the label is the
 agent's words, the command is what runs. A button that runs `inbox.post` has
-the buttons it would post checked the same way, so it cannot carry one.
+the buttons it would post checked the same way, so it cannot carry one, and
+the item it posts stays the agent's: its buttons ask before they run too.
 
 **A templated `null` is refused.** An automation's arguments are coerced
 (templates render to strings), but a `null` is refused first, so

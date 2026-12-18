@@ -6102,7 +6102,21 @@ export class CoreManager implements CoreCommands {
         ...(confirmed ? { confirmed: true } : {}),
       });
     const confirmed = options?.confirmed === true;
-    if (item.kind !== "agent" || caller.kind !== "user" || confirmed) {
+    if (item.kind === "agent" && id === "inbox.post") {
+      // The item it posts stays the agent's, so its buttons still ask.
+      const forAgent: CommandCaller = {
+        kind: "agent",
+        ...(item.taskId ? { taskId: item.taskId } : {}),
+      };
+      const post = (yes: boolean) =>
+        this.runCommandWith(
+          id,
+          args,
+          { caller, ...(yes ? { confirmed: true } : {}) },
+          forAgent,
+        );
+      if (caller.kind !== "user" || confirmed) return post(confirmed);
+    } else if (item.kind !== "agent" || caller.kind !== "user" || confirmed) {
       return run(confirmed);
     }
     const posted = `Posted by an agent: runs ${id}${Object.keys(args).length ? ` ${JSON.stringify(args)}` : ""}`;
@@ -6126,10 +6140,20 @@ export class CoreManager implements CoreCommands {
     return listRegistryCommands();
   }
 
-  async runCommand(
+  runCommand(
     id: string,
     args: Record<string, unknown>,
     options: RunCommandOptions,
+  ): Promise<RunCommandResult> {
+    return this.runCommandWith(id, args, options, undefined);
+  }
+
+  /** `runCommand`; `forAgent` when it runs from a button on an agent's item. */
+  private async runCommandWith(
+    id: string,
+    args: Record<string, unknown>,
+    options: RunCommandOptions,
+    forAgent: CommandCaller | undefined,
   ): Promise<RunCommandResult> {
     const effect = commandEffect(id);
     const record = async (
@@ -6174,6 +6198,7 @@ export class CoreManager implements CoreCommands {
         caller: options.caller,
         protectedPaths: options.protectedPaths ?? [],
         confirmed: options.confirmed === true,
+        ...(forAgent ? { forAgent } : {}),
       });
       if (result.status === "done") {
         await record("applied", result.summary, argTaskId ?? result.taskId);

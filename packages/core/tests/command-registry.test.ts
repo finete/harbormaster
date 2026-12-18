@@ -314,6 +314,70 @@ describe("command registry", () => {
     });
   });
 
+  it("an item an agent's button posts stays the agent's, so its buttons still ask", async () => {
+    const core = await setup();
+    const task = await core.commands.createTask({
+      title: "Feature",
+      initialPrompt: "",
+      start: true,
+    });
+    await core.commands.runCommand(
+      "inbox.post",
+      {
+        title: "Next step?",
+        buttons: [
+          {
+            label: "Show options",
+            run: "inbox.post",
+            with: {
+              title: "Pick one",
+              buttons: [
+                {
+                  label: "Rename",
+                  run: "task.rename",
+                  with: { taskId: task.id, title: "Renamed" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { caller: { kind: "agent", taskId: task.id } },
+    );
+    const [outer] = await core.commands.listInbox();
+    if (!outer) throw new Error("no item");
+    // The outer button asks first like any agent button, then posts.
+    expect(
+      (await core.commands.resolveInboxItem(outer.id, { buttonId: "b0" }))
+        .command,
+    ).toMatchObject({ status: "needs-confirmation" });
+    await core.commands.resolveInboxItem(outer.id, {
+      buttonId: "b0",
+      confirmed: true,
+    });
+    const inner = (await core.commands.listInbox()).find(
+      (item) => item.title === "Pick one",
+    );
+    expect(inner).toMatchObject({ kind: "agent", taskId: task.id });
+    if (!inner) throw new Error("no inner item");
+    const asked = await core.commands.resolveInboxItem(inner.id, {
+      buttonId: "b0",
+    });
+    expect(asked.command).toMatchObject({
+      status: "needs-confirmation",
+      lines: [
+        `Posted by an agent: runs task.rename {"taskId":"${task.id}","title":"Renamed"}`,
+      ],
+    });
+    expect((await core.commands.getTask(task.id))?.title).toBe("Feature");
+    // Pressed by the user: the audit records the user posting it.
+    const audit = commandEntries(await core.commands.listEvents());
+    expect(audit.at(-1)).toMatchObject({
+      command: "inbox.post",
+      caller: { kind: "user" },
+    });
+  });
+
   it("keeps an agent an agent when it presses a run button itself", async () => {
     const core = await setup();
     const task = await core.commands.createTask({

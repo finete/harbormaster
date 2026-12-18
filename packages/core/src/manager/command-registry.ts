@@ -79,6 +79,12 @@ export interface CommandRunContext {
   protectedPaths: readonly string[];
   /** The caller said yes to the question (the automation executor always does). */
   confirmed: boolean;
+  /**
+   * The user pressed a button on an agent's item: an `inbox.post` it runs
+   * posts an agent's item (that agent's buttons, asking before they run),
+   * never a plain one whose buttons run on press.
+   */
+  forAgent?: CommandCaller;
 }
 
 interface CommandSpec extends CommandInfo {
@@ -763,7 +769,8 @@ const SPECS: readonly CommandSpec[] = [
       required: ["title"],
       additionalProperties: false,
     },
-    async run(args, { host, caller }) {
+    async run(args, { host, caller: runner, forAgent }) {
+      const caller = forAgent ?? runner;
       const raw = Array.isArray(args.buttons)
         ? (args.buttons as Array<Record<string, unknown>>)
         : [];
@@ -1100,8 +1107,8 @@ export function runButton(
     coerce: caller.kind === "automation",
   });
   if (command === "inbox.post" && Array.isArray(args.buttons)) {
-    // The buttons it will post are checked as this caller's too: pressing
-    // an agent's button posts them as the user's, with no agent prompt.
+    // The buttons it will post are checked as this caller's too, at post
+    // time (the press posts them as an agent's item: `forAgent`).
     (args.buttons as Array<Record<string, unknown>>).forEach((nested, at) => {
       inboxButtonFrom(nested, at, caller);
     });
