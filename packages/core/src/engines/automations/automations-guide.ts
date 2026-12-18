@@ -11,6 +11,7 @@ import type {
   CreateTaskActionInput,
   InboxActionInput,
   MessageActionInput,
+  RunActionInput,
   StageMoveActionInput,
 } from "../../contracts/automations.js";
 import { pullRequestFacts } from "../sources/github-source.js";
@@ -64,7 +65,13 @@ const INBOX_FIELDS: Record<keyof InboxActionInput, string> = {
   body: "markdown body",
   priority: "`false` files it under Other instead of Priority (default `true`)",
   buttons:
-    "list of `{ label, action: openTask | createTask | dismiss | snooze, with? }` (`createTask`'s `with` = the createTask fields)",
+    "list of `{ label, action: openTask | createTask | dismiss | snooze, with? }` (`createTask`'s `with` = the createTask fields), or `{ label, run: <command id>, with? }` to run any registry command (`harbormaster commands_list`) with `with` as its arguments when pressed",
+};
+
+const RUN_FIELDS: Record<keyof RunActionInput, string> = {
+  command:
+    "registry command id (`task.move`, `task.done`, `inbox.post`, ...; list them with `harbormaster commands_list`)",
+  args: "the command's arguments (templated)",
 };
 
 const CREATE_TASK_FIELDS: Record<keyof CreateTaskActionInput, string> = {
@@ -88,6 +95,7 @@ const ACTION_FIELDS: Record<string, Record<string, string>> = {
   inbox: INBOX_FIELDS,
   createTask: CREATE_TASK_FIELDS,
   message: MESSAGE_FIELDS,
+  run: RUN_FIELDS,
 };
 
 const ACTION_SUMMARY: Record<string, string> = {
@@ -95,6 +103,7 @@ const ACTION_SUMMARY: Record<string, string> = {
   inbox: "add an item to the inbox",
   createTask: "create a task",
   message: "send a message to a task's agent session",
+  run: "run any registry command (docs/commands.md) as the automation",
 };
 
 /** Built-in action names, from the schema's `action` enum. */

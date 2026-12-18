@@ -100,7 +100,13 @@ export interface EvaluationContext {
   callJs(reference: string, argument: unknown): Promise<unknown>;
 }
 
-const BUILTIN_ACTIONS = new Set(["move", "inbox", "createTask", "message"]);
+const BUILTIN_ACTIONS = new Set([
+  "move",
+  "inbox",
+  "createTask",
+  "message",
+  "run",
+]);
 
 /**
  * Every (automation, event) pair whose `on` matches and whose condition
@@ -212,7 +218,9 @@ async function conditionHolds(
 /**
  * Render every candidate's actions and arbitrate moves: candidates run in
  * list order (type file first, then General); per task the first legal,
- * non-no-op move wins and later ones are `superseded`.
+ * non-no-op move wins and later ones are `superseded`. A `run` is not judged
+ * here: whether its command moved a task is known only once it ran, so the
+ * runtime supersedes what comes after one that did (`movedTaskOf`).
  */
 export async function planActions(
   candidates: readonly AutomationCandidate[],
@@ -232,6 +240,9 @@ export async function planActions(
   for (const candidate of ordered) {
     const specs = await expandActions(candidate, context, actions);
     for (const { spec, source } of specs) {
+      // A retry is for the move that did not apply: the other actions ran
+      // when the event fired (a second launch, message or inbox item).
+      if (candidate.retry && spec.action !== "move") continue;
       const line = spec.line ?? candidate.automation.line;
       const base = {
         candidate,
@@ -370,7 +381,7 @@ function toActionSpecs(result: unknown): AutomationActionSpec[] {
       !BUILTIN_ACTIONS.has((entry as { action: string }).action)
     ) {
       throw new Error(
-        "a JS action must return { action: move|inbox|createTask|message, with } (or a list of them)",
+        "a JS action must return { action: move|inbox|createTask|message|run, with } (or a list of them)",
       );
     }
     const { action, with: input } = entry as {

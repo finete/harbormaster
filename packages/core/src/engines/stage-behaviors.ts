@@ -413,6 +413,16 @@ export function describeStageOption(
         ? { description: behavior.description }
         : {}),
     fields: (behavior?.fields ?? []).map((field) => ({ ...field })),
+    ...(behavior?.id === "deploy"
+      ? {
+          environments: [
+            ...new Set([
+              ...env.environments.map((item) => item.id),
+              PRODUCTION_STAGE.id,
+            ]),
+          ],
+        }
+      : {}),
     available: assessment.available,
     ...(assessment.reason ? { unavailableReason: assessment.reason } : {}),
     ...(assessment.notice ? { notice: assessment.notice } : {}),

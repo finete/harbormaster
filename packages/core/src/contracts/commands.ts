@@ -11,6 +11,11 @@ import type {
   CreateTaskActionInput,
   ListEventsFilter,
 } from "./automations.js";
+import type {
+  CommandInfo,
+  RunCommandOptions,
+  RunCommandResult,
+} from "./command-registry.js";
 import type { DoctorInput, DoctorReport } from "./doctor.js";
 import type { PullRequestPreview } from "./github.js";
 import type {
@@ -948,7 +953,10 @@ export interface CoreCommands extends StageCommandsContract {
    * Resolve an inbox item, optionally by pressing one of its buttons:
    * `createTask` creates the pre-filled task, `openTask` returns the task to
    * open, `snooze` hides it (`with.until`, default 1 hour) without
-   * resolving, `dismiss`/none just resolves. Emits `inbox-changed`.
+   * resolving, `run` runs its registry command as the user (`command` in
+   * the result; a `needs-confirmation` answer leaves the item open until
+   * pressed again with `confirmed`), `dismiss`/none just resolves. Emits
+   * `inbox-changed`.
    */
   resolveInboxItem(
     itemId: string,
@@ -961,6 +969,23 @@ export interface CoreCommands extends StageCommandsContract {
    * default for that item. Shared so the app and `harbormaster inbox` agree.
    */
   evaluateInboxPriority(items: InboxPriorityInput[]): Promise<boolean[]>;
+
+  // --- Command registry (docs/commands.md) --------------------------------
+
+  /** Every registry command agents, automations and inbox buttons can run. */
+  listCommands(): CommandInfo[];
+  /**
+   * Run one registry command (`task.move`, `inbox.post`, ...): validates
+   * `args` against its schema, applies the caller rules (agents never finish
+   * their own task, never run `agents: false` commands), asks first for a
+   * destructive one unless `confirmed`, and records a non-read run in the
+   * audit log with who ran it. Rejects an unknown id or bad arguments.
+   */
+  runCommand(
+    id: string,
+    args: Record<string, unknown>,
+    options: RunCommandOptions,
+  ): Promise<RunCommandResult>;
   /**
    * Tasks a rule tried to land (`move: done`) but could not (dirty
    * worktree, live pane): "deployed and ready to land, mark it Done".

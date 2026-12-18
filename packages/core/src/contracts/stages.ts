@@ -157,6 +157,8 @@ export interface StageOption {
   phase: TaskPhase;
   description?: string;
   fields: StageInputField[];
+  /** A deploy stage: the environment ids `StageMoveOptions.environmentId` accepts (absent: the stage takes none). */
+  environments?: string[];
   /** Whether `moveTask(taskId, stageId)` can currently succeed. */
   available: boolean;
   unavailableReason?: string;

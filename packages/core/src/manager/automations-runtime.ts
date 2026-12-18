@@ -12,7 +12,8 @@
 // Moves that did not apply (superseded by an earlier automation, refused, or
 // failed) are kept in a persisted pending queue and re-evaluated against
 // fresh state on the next tick — the level-triggered behavior the retired
-// movers had ("deployed and ready to land" retries until it lands).
+// movers had ("deployed and ready to land" retries until it lands). Only the
+// move: the automation's other actions ran with the event and never repeat.
 
 import type {
   AddonAccess,
@@ -36,6 +37,7 @@ import type {
   ListEventsFilter,
   MessageActionInput,
   PendingAutomationMove,
+  RunActionInput,
   Snapshot,
   Source,
   SourceContext,
@@ -103,6 +105,7 @@ import {
 } from "../engines/sources/index.js";
 import { UuidGenerator } from "../utilities/defaults.js";
 import { legacyFieldsFor } from "../utilities/legacy-task-state.js";
+import { movingTaskOf } from "./command-registry.js";
 
 /** What executing one action did. */
 export interface ActionResult {
@@ -110,12 +113,16 @@ export interface ActionResult {
   detail?: string;
   /** Short plain-words cause when not applied (AuditActionEntry.reason). */
   reason?: string;
+  /** A `run` whose command changed where this task is (its one move this tick). */
+  moved?: string;
 }
 
 /** Provenance handed to every executed action. */
 export interface ActionProvenance {
   /** The automation's id (named `ruleId` as stored on inbox items and messages). */
   ruleId: string;
+  /** The automations file it is in (ids are unique per file only). */
+  file: string;
   eventId: string;
   /** The event's source (`github`, an addon id). */
   source?: string;
@@ -141,6 +148,12 @@ export interface AutomationActionExecutor {
   message(
     input: MessageActionInput,
     provenance: ActionProvenance,
+  ): Promise<ActionResult>;
+  /** `run`: one registry command as the automation (docs/commands.md). */
+  run(
+    input: RunActionInput,
+    provenance: ActionProvenance,
+    protectedPaths: readonly string[],
   ): Promise<ActionResult>;
 }
 
@@ -346,6 +359,9 @@ export class AutomationsRuntime {
     // 3. Execute.
     let changed = false;
     const nextPending = new Map<string, PendingAutomationMove>();
+    // One move per task per tick: the planner arbitrates `move`s; a `run`
+    // counts once its command actually moved the task.
+    const movedBy = new Map<string, string>();
     for (const action of planned.actions) {
       // Where a move starts, read before it runs (the audit's "In review → In progress").
       const before =
@@ -353,7 +369,27 @@ export class AutomationsRuntime {
           ? tasksById.get(action.candidate.taskId)
           : undefined;
       const from = before ? movedFrom(before) : undefined;
-      const result = await this.execute(action, tasksById, input, warnings);
+      const contested =
+        action.status !== "run"
+          ? undefined
+          : action.action === "move"
+            ? action.candidate.taskId
+            : action.action === "run"
+              ? movingTaskOf(action.with)
+              : undefined;
+      const winner = contested ? movedBy.get(contested) : undefined;
+      const result: Awaited<ReturnType<AutomationsRuntime["execute"]>> = winner
+        ? {
+            outcome: "superseded",
+            detail: `automation ${winner} moved this task this tick`,
+            reason: "an earlier automation won",
+          }
+        : await this.execute(action, tasksById, input, warnings);
+      const moved =
+        action.action === "move" && result.outcome === "applied"
+          ? contested
+          : result.moved;
+      if (moved) movedBy.set(moved, action.candidate.automation.id);
       if (result.outcome === "applied" && action.action !== "inbox") {
         changed = true;
       }
@@ -398,10 +434,13 @@ export class AutomationsRuntime {
     input: AutomationsCheckInput,
     tasks: readonly Task[],
     config: GlobalConfig,
+    /** Whether a `run` names a registry command (CoreManager passes the registry's check). */
+    isCommand?: (id: string) => boolean,
   ): Promise<AutomationsCheckResult> {
     const warnings: string[] = [];
     await this.prepareFolder();
     const files = await this.loadFiles(warnings, true);
+    if (isCommand) warnings.push(...unknownCommands(files, isCommand));
     const sources = await this.activeSources(config, warnings, true);
     const known = new Set(sources.all.map((source) => source.id));
     const states = new Map<string, SourceState>();
@@ -468,9 +507,14 @@ export class AutomationsRuntime {
           (entry.kind === "event" &&
             entry.event.subject === `task/${filter.taskId}`)) &&
         (!filter.automationId ||
-          (entry.kind !== "event" && entry.ruleId === filter.automationId)) &&
+          (entry.kind === "command"
+            ? entry.caller.automationId === filter.automationId
+            : entry.kind !== "event" &&
+              entry.ruleId === filter.automationId)) &&
         (!filter.file ||
-          (entry.kind !== "event" && entry.file === filter.file)),
+          (entry.kind === "command"
+            ? entry.caller.automationFile === filter.file
+            : entry.kind !== "event" && entry.file === filter.file)),
     );
     const limit = filter.limit ?? 500;
     return entries.slice(Math.max(0, entries.length - limit));
@@ -991,6 +1035,7 @@ export class AutomationsRuntime {
     outcome: AuditActionEntry["outcome"];
     detail?: string;
     reason?: string;
+    moved?: string;
   }> {
     if (action.status !== "run") {
       return {
@@ -1001,6 +1046,7 @@ export class AutomationsRuntime {
     }
     const provenance: ActionProvenance = {
       ruleId: action.candidate.automation.id,
+      file: action.candidate.automation.file,
       eventId: action.candidate.event.id,
       source: action.candidate.event.source,
       ...(action.candidate.taskId ? { taskId: action.candidate.taskId } : {}),
@@ -1047,6 +1093,12 @@ export class AutomationsRuntime {
           return await input.executor.message(
             action.with as unknown as MessageActionInput,
             provenance,
+          );
+        case "run":
+          return await input.executor.run(
+            action.with as unknown as RunActionInput,
+            provenance,
+            input.protectedPaths,
           );
         default:
           return {
@@ -1105,6 +1157,51 @@ export class AutomationsRuntime {
       warnings.push(problem);
     }
   }
+}
+
+/**
+ * `run` actions and `run` buttons (an `inbox` action's, or those a
+ * `run: inbox.post` posts) naming no registry command: the schema
+ * takes any string, so a typo would otherwise fail only when the event
+ * fires. A templated id (`${...}`) is left to run time.
+ */
+function unknownCommands(
+  files: readonly ParsedAutomationFile[],
+  isCommand: (id: string) => boolean,
+): string[] {
+  const problems: string[] = [];
+  for (const file of files) {
+    for (const automation of file.automations) {
+      for (const action of automation.do) {
+        const ids: unknown[] = [];
+        let buttons: unknown;
+        if (action.action === "run") {
+          ids.push(action.with?.command);
+          if (action.with?.command === "inbox.post") {
+            buttons = (action.with.args as { buttons?: unknown } | undefined)
+              ?.buttons;
+          }
+        }
+        if (action.action === "inbox") buttons = action.with?.buttons;
+        if (Array.isArray(buttons)) {
+          for (const button of buttons as unknown[]) {
+            if (button && typeof button === "object" && "run" in button) {
+              ids.push((button as { run: unknown }).run);
+            }
+          }
+        }
+        for (const id of ids) {
+          if (typeof id !== "string" || id.includes("${") || isCommand(id)) {
+            continue;
+          }
+          problems.push(
+            `${file.file}:${action.line ?? automation.line}: automation ${automation.id}: unknown command "${id}" (harbormaster commands_list lists them)`,
+          );
+        }
+      }
+    }
+  }
+  return problems;
 }
 
 /** The file the audit log named before the rename (activity of old entries folds under it). */

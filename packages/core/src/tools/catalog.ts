@@ -10,6 +10,11 @@
 // `HARBORMASTER_SESSION_ID`, set by the harness adapter's launch spec) and
 // travels as `ToolCaller` next to the arguments.
 
+import type {
+  CommandCaller,
+  CommandInfo,
+  RunCommandResult,
+} from "../contracts/command-registry.js";
 import type { CoreCommands, LaunchTaskInput } from "../contracts/commands.js";
 import type { ImportItemSelection } from "../contracts/import.js";
 import {
@@ -72,6 +77,8 @@ export interface ToolResult {
 export interface ToolContext {
   commands: CoreCommands;
   caller: ToolCaller;
+  /** The host's live pane cwds (`RunCommandOptions.protectedPaths`); empty when it has none. */
+  protectedPaths?: readonly string[];
 }
 
 export interface ToolDefinition {
@@ -942,6 +949,130 @@ const importUndo: ToolDefinition = {
   },
 };
 
+// --- command registry (docs/commands.md) -------------------------------------
+
+/** Who a socket caller is for the registry: a task session is an agent, anything else the user. */
+export function commandCallerOf(caller: ToolCaller): CommandCaller {
+  return caller.taskId
+    ? { kind: "agent", taskId: caller.taskId }
+    : { kind: "user" };
+}
+
+/** `run_command`'s answer as text: what happened, or the question and how to answer it. */
+export function formatRunCommandText(
+  result: RunCommandResult,
+  retry = "Run it again with confirmed: true",
+): string {
+  if (result.status === "done") {
+    // MCP clients see only this text: the result itself (items, the new
+    // task's id) must be in it, not just the summary.
+    return [
+      result.summary,
+      ...(result.taskId ? [`taskId: ${result.taskId}`] : []),
+      ...(result.result !== undefined
+        ? [`result: ${JSON.stringify(result.result)}`]
+        : []),
+    ].join("\n");
+  }
+  return [
+    `Needs confirmation: ${result.title}`,
+    result.message,
+    ...result.lines.map((line) => `- ${line}`),
+    `Nothing happened yet. ${retry} to go ahead.`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function argumentNames(info: CommandInfo): string {
+  const required = new Set(info.inputSchema.required ?? []);
+  const names = Object.keys(info.inputSchema.properties).map((name) =>
+    required.has(name) ? `${name}*` : name,
+  );
+  return names.length ? names.join(", ") : "none";
+}
+
+const commandsList: ToolDefinition = {
+  name: "commands_list",
+  title: "List the commands run_command can run",
+  description:
+    "Every Harbormaster operation you can run with run_command (move, rename, nest, reopen, finish, archive or delete tasks, post inbox items with buttons, read settings, ...), each with its arguments (* = required) and effect. The user's commands (changing settings, turning automations or sources on/off, approving messages, dismissing inbox items) are not listed: agents cannot run them. `query` filters by id or title; `details: true` adds each command's full JSON Schema.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: { type: "string", description: "Substring of an id or title" },
+      details: {
+        type: "boolean",
+        description: "Include each command's JSON Schema",
+      },
+    },
+    additionalProperties: false,
+  },
+  async handler(args, { commands, caller }) {
+    const query = readString(args, "query")?.toLowerCase();
+    const details = readBoolean(args, "details") === true;
+    const agent = Boolean(caller.taskId);
+    const infos = commands
+      .listCommands()
+      .filter(
+        (info) =>
+          (!agent || info.agents !== false) &&
+          (!query ||
+            info.id.toLowerCase().includes(query) ||
+            info.title.toLowerCase().includes(query)),
+      );
+    const text = infos.length
+      ? infos
+          .map(
+            (info) =>
+              `${info.id} (${info.effect}): ${info.description}\n    args: ${argumentNames(info)}${details ? `\n    schema: ${JSON.stringify(info.inputSchema)}` : ""}`,
+          )
+          .join("\n")
+      : "No matching commands.";
+    return { text, details: { commands: infos } };
+  },
+};
+
+const runCommand: ToolDefinition = {
+  name: "run_command",
+  title: "Run a Harbormaster command",
+  description:
+    'Run one command from commands_list by id, e.g. { command: "task.move", args: { taskId, stage: "waiting" } }. Destructive commands (task.done, task.drop, task.archive, task.delete) first answer with what they would do; run again with confirmed: true to go ahead. They never discard uncommitted changes for you (that is left to the user), and keep an unmerged branch. You may move your own task between stages (without enter: a stage\'s on-entry action, like merging, is the user\'s), but never finish, drop, archive or delete it: report with report_status instead.',
+  inputSchema: {
+    type: "object",
+    properties: {
+      command: { type: "string", description: "Command id from commands_list" },
+      args: { type: "object", description: "The command's arguments" },
+      confirmed: {
+        type: "boolean",
+        description: "Go ahead after a needs-confirmation answer",
+      },
+    },
+    required: ["command"],
+    additionalProperties: false,
+  },
+  async handler(args, { commands, caller, protectedPaths }) {
+    const id = readString(args, "command", true);
+    const raw = args.args;
+    if (
+      raw !== undefined &&
+      (raw === null || typeof raw !== "object" || Array.isArray(raw))
+    ) {
+      throw new Error("args must be an object");
+    }
+    const result = await commands.runCommand(
+      id,
+      (raw ?? {}) as Record<string, unknown>,
+      {
+        caller: commandCallerOf(caller),
+        ...(protectedPaths ? { protectedPaths } : {}),
+        ...(readBoolean(args, "confirmed") ? { confirmed: true } : {}),
+      },
+    );
+    return { text: formatRunCommandText(result), details: result };
+  },
+};
+
 /** Every tool, in display order. The MCP server and the CLI enumerate exactly this. */
 export const TOOL_CATALOG: readonly ToolDefinition[] = [
   reportStatus,
@@ -957,6 +1088,8 @@ export const TOOL_CATALOG: readonly ToolDefinition[] = [
   importUndo,
   resumeList,
   resumeSession,
+  commandsList,
+  runCommand,
 ];
 
 export function findTool(name: string): ToolDefinition | undefined {
@@ -969,6 +1102,7 @@ export async function dispatchToolCall(
   name: string,
   args: unknown,
   caller: ToolCaller,
+  protectedPaths?: readonly string[],
 ): Promise<ToolResult> {
   const tool = findTool(name);
   if (!tool) {
@@ -980,5 +1114,9 @@ export async function dispatchToolCall(
     args && typeof args === "object" && !Array.isArray(args)
       ? (args as Record<string, unknown>)
       : {};
-  return tool.handler(record, { commands, caller });
+  return tool.handler(record, {
+    commands,
+    caller,
+    ...(protectedPaths ? { protectedPaths } : {}),
+  });
 }

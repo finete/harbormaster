@@ -165,7 +165,7 @@ export const AUTOMATIONS_SCHEMA = {
       properties: {
         action: {
           anyOf: [
-            { enum: ["move", "inbox", "createTask", "message"] },
+            { enum: ["move", "inbox", "createTask", "message", "run"] },
             { $ref: "#/definitions/jsRef" },
           ],
         },
@@ -202,6 +202,14 @@ export const AUTOMATIONS_SCHEMA = {
           then: {
             required: ["with"],
             properties: { with: { $ref: "#/definitions/messageInput" } },
+          },
+        },
+        {
+          if: { properties: { action: { const: "run" } } },
+          // biome-ignore lint/suspicious/noThenProperty: JSON Schema's if/then keyword.
+          then: {
+            required: ["with"],
+            properties: { with: { $ref: "#/definitions/runInput" } },
           },
         },
       ],
@@ -252,14 +260,35 @@ export const AUTOMATIONS_SCHEMA = {
           items: {
             type: "object",
             additionalProperties: false,
-            required: ["label", "action"],
+            required: ["label"],
             properties: {
               label: { type: "string", minLength: 1 },
               action: { enum: ["openTask", "createTask", "dismiss", "snooze"] },
+              run: {
+                type: "string",
+                minLength: 1,
+                description:
+                  "A registry command id (`task.move`, docs/commands.md); `with` = its arguments.",
+              },
               with: { type: "object" },
             },
+            oneOf: [{ required: ["action"] }, { required: ["run"] }],
           },
         },
+      },
+    },
+    runInput: {
+      type: "object",
+      additionalProperties: false,
+      required: ["command"],
+      properties: {
+        command: {
+          type: "string",
+          minLength: 1,
+          description:
+            "A registry command id (`task.move`, `inbox.post`, ...; docs/commands.md).",
+        },
+        args: { type: "object", description: "The command's arguments." },
       },
     },
     createTaskInput: {

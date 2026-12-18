@@ -497,6 +497,39 @@ describe("activity", () => {
     ]);
     expect(activityEntries(all, { outcome: "failed" }, true)).toEqual([other]);
   });
+  it("matches a `run` action's commands by automation, file and outcome", () => {
+    const command = (
+      file: string,
+      outcome: "applied" | "failed",
+    ): AuditEntry => ({
+      kind: "command",
+      at: "2026-11-15T08:00:00.000Z",
+      command: "task.move",
+      caller: {
+        kind: "automation",
+        automationId: "pr-merged",
+        automationFile: file,
+      },
+      outcome,
+      detail: "",
+    });
+    const here = command("general.yaml", "applied");
+    const elsewhere = command("types/development.yaml", "applied");
+    const failed = command("general.yaml", "failed");
+    const entries = [here, elsewhere, failed];
+    const general = { file: "general.yaml", automationId: "pr-merged" };
+    expect(activityEntries(entries, { automation: general }, false)).toEqual([
+      failed,
+      here,
+    ]);
+    expect(
+      activityEntries(
+        entries,
+        { automation: general, outcome: "failed" },
+        false,
+      ),
+    ).toEqual([failed]);
+  });
   it("finds the triggering event by id", () => {
     expect(triggeringEvent(action as never, all)).toBe(event);
     expect(

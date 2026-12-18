@@ -21,7 +21,13 @@ import type { TaskUsageQuery, TaskUsageRow } from "../contracts/usage.js";
 import { formatDoctorReport } from "../engines/doctor.js";
 import { totalTokens } from "../engines/usage.js";
 import { formatTokenCount } from "../utilities/format-token-count.js";
-import type { ToolCaller, ToolInputSchema, ToolResult } from "./catalog.js";
+import {
+  commandCallerOf,
+  formatRunCommandText,
+  type ToolCaller,
+  type ToolInputSchema,
+  type ToolResult,
+} from "./catalog.js";
 
 export interface OpDefinition {
   /** Stable snake_case name (`inbox_list`); the CLI maps its verbs onto it. */
@@ -33,6 +39,8 @@ export interface OpDefinition {
     commands: CoreCommands,
     /** The calling session (from its launch env); task-scoped ops read `taskId` here, never from `args`. */
     caller: ToolCaller,
+    /** The host's live pane cwds (`RunCommandOptions.protectedPaths`). */
+    protectedPaths?: readonly string[],
   ): Promise<ToolResult>;
 }
 
@@ -230,6 +238,16 @@ export function formatAuditLine(entry: AuditEntry): string {
       const label = entry.ruleLabel ? ` [${entry.ruleLabel}]` : "";
       return `${entry.at} ${entry.outcome} ${entry.action}${input}${from}${task} because ${entry.eventType} matched automation ${entry.ruleId}${label} (${entry.file}:${entry.line})${detail}`;
     }
+    case "command": {
+      const by =
+        entry.caller.kind === "agent"
+          ? `agent${entry.caller.taskId ? ` (task/${entry.caller.taskId})` : ""}`
+          : entry.caller.kind === "automation"
+            ? `automation ${entry.caller.automationId ?? "?"}`
+            : "user";
+      const detail = entry.detail ? `: ${entry.detail}` : "";
+      return `${entry.at} ${entry.outcome} command ${entry.command}${task} by ${by}${detail}`;
+    }
     case "warning": {
       const where = entry.ruleId
         ? ` [automation ${entry.ruleId}${entry.file ? ` ${entry.file}:${entry.line ?? "?"}` : ""}]`
@@ -270,53 +288,50 @@ const inboxResolve: OpDefinition = {
     properties: {
       id: { type: "string" },
       button: { type: "string" },
+      confirmed: { type: "boolean" },
     },
     required: ["id"],
     additionalProperties: false,
   },
-  async handler(args, commands) {
+  async handler(args, commands, caller, protectedPaths) {
     const id = str(args, "id");
     if (!id) throw new Error("id is required");
     const pressed = str(args, "button")?.trim();
     if (id.startsWith(APPROVAL_ITEM_PREFIX)) {
+      // Through the registry as the real caller: an agent is refused
+      // (`message.approve` / `message.reject` are the user's gate).
       const messageId = id.slice(APPROVAL_ITEM_PREFIX.length);
       const verb = pressed?.toLowerCase();
-      if (verb === "approve") {
-        const message = await commands.approveMessage(messageId);
-        return {
-          text:
-            message.status === "failed"
-              ? `Not delivered: ${message.failureReason ?? "the target can no longer receive it"}`
-              : `Approved (${message.status})`,
-          details: { message },
-        };
-      }
-      if (
+      const bothWays =
         verb === APPROVE_BOTH_WAYS_BUTTON ||
-        verb === "approve and allow both ways"
-      ) {
-        const message = await commands.approveMessage(messageId, {
-          allowBothWays: true,
-        });
-        return {
-          text:
-            message.status === "failed"
-              ? `Not delivered: ${message.failureReason ?? "the target can no longer receive it"}. No direct messages were allowed.`
-              : `Approved (${message.status}); the two tasks may now message each other directly${
-                  message.releasedCount
-                    ? `; also released ${message.releasedCount} waiting message${message.releasedCount === 1 ? "" : "s"} between them`
-                    : ""
-                }`,
-          details: { message },
-        };
+        verb === "approve and allow both ways";
+      if (verb !== "approve" && verb !== "reject" && !bothWays) {
+        throw new Error(
+          `an approval resolves with approve, ${APPROVE_BOTH_WAYS_BUTTON} (task messages only) or reject`,
+        );
       }
-      if (verb === "reject") {
-        const message = await commands.rejectMessage(messageId);
+      // A failed delivery throws.
+      const result = await commands.runCommand(
+        verb === "reject" ? "message.reject" : "message.approve",
+        { messageId, ...(bothWays ? { allowBothWays: true } : {}) },
+        { caller: commandCallerOf(caller) },
+      );
+      const message = (result.status === "done" ? result.result : undefined) as
+        | (TaskMessage & { releasedCount?: number })
+        | undefined;
+      if (verb === "reject" || !message) {
         return { text: "Rejected", details: { message } };
       }
-      throw new Error(
-        `an approval resolves with approve, ${APPROVE_BOTH_WAYS_BUTTON} (task messages only) or reject`,
-      );
+      return {
+        text: bothWays
+          ? `Approved (${message.status}); the two tasks may now message each other directly${
+              message.releasedCount
+                ? `; also released ${message.releasedCount} waiting message${message.releasedCount === 1 ? "" : "s"} between them`
+                : ""
+            }`
+          : `Approved (${message.status})`,
+        details: { message },
+      };
     }
     const item = (
       await commands.listInbox({ includeSnoozed: true, includeResolved: true })
@@ -334,11 +349,36 @@ const inboxResolve: OpDefinition = {
         `Inbox item ${id} has no button "${pressed}" (buttons: ${item.buttons.map((b) => `${b.id} ${b.label}`).join(", ") || "none"}; or dismiss)`,
       );
     }
-    const result = await commands.resolveInboxItem(
-      id,
-      button ? { buttonId: button.id } : {},
-    );
-    const what = button ? button.label : "Dismissed";
+    if (!button || button.action === "dismiss") {
+      // As the real caller: the user's inbox, so an agent is refused.
+      const dismissed = await commands.runCommand(
+        "inbox.dismiss",
+        { itemId: id, ...(button ? { buttonId: button.id } : {}) },
+        { caller: commandCallerOf(caller) },
+      );
+      return { text: button?.label ?? "Dismissed", details: dismissed };
+    }
+    const result = await commands.resolveInboxItem(id, {
+      buttonId: button.id,
+      caller: commandCallerOf(caller),
+      ...(protectedPaths ? { protectedPaths } : {}),
+      ...(args.confirmed === true || args.confirmed === "true"
+        ? { confirmed: true }
+        : {}),
+    });
+    if (result.command?.status === "needs-confirmation") {
+      return {
+        text: formatRunCommandText(
+          result.command,
+          "Press it again with --confirmed",
+        ),
+        details: result,
+      };
+    }
+    const what =
+      result.command?.status === "done"
+        ? `${button.label}: ${result.command.summary}`
+        : button.label;
     return {
       text: result.taskId ? `${what}: task ${result.taskId}` : what,
       details: result,
@@ -462,7 +502,7 @@ const automationsEnable: OpDefinition = {
     required: ["enabled"],
     additionalProperties: false,
   },
-  async handler(args, commands) {
+  async handler(args, commands, caller) {
     const value = args.enabled;
     const enabled =
       value === true || value === "true"
@@ -471,7 +511,12 @@ const automationsEnable: OpDefinition = {
           ? false
           : undefined;
     if (enabled === undefined) throw new Error("enabled must be true or false");
-    await commands.setAutomationsEnabled(enabled);
+    // As the real caller: a setting, so an agent's shell is refused.
+    await commands.runCommand(
+      "automations.enable",
+      { enabled },
+      { caller: commandCallerOf(caller) },
+    );
     return {
       text: enabled ? "Automations are on." : "Automations are off.",
       details: { enabled },
@@ -912,6 +957,7 @@ export async function dispatchOpCall(
   name: string,
   args: unknown,
   caller: ToolCaller = {},
+  protectedPaths?: readonly string[],
 ): Promise<ToolResult> {
   const resolved = Object.hasOwn(OP_ALIASES, name)
     ? (OP_ALIASES[name] ?? name)
@@ -926,5 +972,5 @@ export async function dispatchOpCall(
     args && typeof args === "object" && !Array.isArray(args)
       ? (args as Record<string, unknown>)
       : {};
-  return op.handler(record, commands, caller);
+  return op.handler(record, commands, caller, protectedPaths);
 }

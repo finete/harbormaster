@@ -18,7 +18,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { type Core, createCore } from "@harbormaster/core";
+import {
+  type Core,
+  callTool,
+  createCore,
+  resolveSocketPath,
+} from "@harbormaster/core";
 import {
   type ElectronApplication,
   _electron as electron,
@@ -390,4 +395,56 @@ test("Priority / Other, badge, keys (J/K, A, R, D, C, H, Tab, Esc), Create revie
   await expect(window.getByTestId("inbox-tab-other-count")).toHaveText("0");
   await expect(row("done")).toHaveCount(0);
   await expect(row("asked", "Which cache?")).toBeVisible();
+});
+
+test("a run button posted over the socket asks first, then runs its command as the user (docs/commands.md)", async () => {
+  // As an agent or script would: run_command over the app's own socket.
+  const socket = resolveSocketPath(stateDir);
+  const created = await callTool(
+    socket,
+    "run_command",
+    { command: "task.create", args: { title: "Throwaway" } },
+    {},
+  );
+  const taskId = (created.details as { taskId: string }).taskId;
+  await callTool(
+    socket,
+    "run_command",
+    {
+      command: "inbox.post",
+      args: {
+        title: "Archive Throwaway?",
+        taskId,
+        buttons: [
+          { label: "Archive it", run: "task.archive", with: { taskId } },
+        ],
+      },
+    },
+    {},
+  );
+  if (!(await window.getByTestId("inbox-view").isVisible())) {
+    await window.keyboard.press(`${MOD}+i`);
+  }
+  await window.getByTestId("inbox-tab-priority").click();
+  const item = row("rule", "Archive Throwaway?");
+  await item.click({ position: { x: 12, y: 12 } });
+  const archive = window.getByTestId("inbox-action-button:b0");
+
+  // Cancel: nothing happened, the item stays.
+  await archive.click();
+  await expect(window.getByTestId("confirm-dialog-confirm")).toBeVisible();
+  await window.getByTestId("confirm-dialog-cancel").click();
+  await expect(window.getByTestId("confirm-dialog-confirm")).toHaveCount(0);
+  await expect(item).toBeVisible();
+  expect((await external.commands.getTask(taskId))?.archivedAt).toBeUndefined();
+
+  // Confirm: the command runs and the item resolves.
+  await archive.click();
+  await window.getByTestId("confirm-dialog-confirm").click();
+  await expect(item).toHaveCount(0);
+  await expect
+    .poll(async () =>
+      Boolean((await external.commands.getTask(taskId))?.archivedAt),
+    )
+    .toBe(true);
 });

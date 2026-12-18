@@ -354,7 +354,11 @@ const api: HarbormasterApi = {
     }): Promise<InboxItem[]> => ipcRenderer.invoke("core:listInbox", options),
     resolveInboxItem: (
       itemId: string,
-      options?: { buttonId?: string; snoozeUntil?: string },
+      options?: {
+        buttonId?: string;
+        snoozeUntil?: string;
+        confirmed?: boolean;
+      },
     ): Promise<ResolveInboxItemResult> =>
       ipcRenderer.invoke("core:resolveInboxItem", itemId, options),
     evaluateInboxPriority: (items: InboxPriorityInput[]): Promise<boolean[]> =>

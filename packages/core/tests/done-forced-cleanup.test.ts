@@ -211,6 +211,106 @@ async function confirmDone(manager: CoreManager, taskId: string) {
   return manager.toDone(taskId, { force: { confirmed: true } });
 }
 
+describe("Done from an automation or agent (task.done)", () => {
+  it.each([
+    { kind: "automation" as const, automationId: "a" },
+    { kind: "agent" as const, taskId: "other" },
+  ])(
+    "$kind: a failed removal leaves the task in place, never a forced retry",
+    async (caller) => {
+      let busy = true;
+      const f = await harness(async () => {
+        if (busy) throw new Error("Device or resource busy");
+      });
+      // Clean, and no local branch to lose: nothing to refuse up front.
+      f.worktrees.uncommittedChangeCount.mockResolvedValue(0);
+      f.worktrees.branchExists = async () => false;
+      const finish = () =>
+        f.manager.runCommand(
+          "task.done",
+          { taskId: f.task.id },
+          { caller, confirmed: true },
+        );
+      await expect(finish()).rejects.toThrow(
+        'Done of "Feature": worktree left in place: Device or resource busy',
+      );
+      expect((await f.reload()).phase).toBe("in-progress");
+      expect((await f.reload()).cleanup).toBeUndefined();
+      // The user's Done would force-remove the worktree here (+1 min).
+      f.at(minutes(10));
+      await f.manager.refresh();
+      busy = false;
+      await expect(finish()).resolves.toMatchObject({ status: "done" });
+      expect((await f.reload()).phase).toBe("done");
+      expect(
+        f.worktrees.removeWorktree.mock.calls.map(([, , force]) => force),
+      ).toEqual([false, false]);
+    },
+  );
+});
+
+describe("Done of a worktree Harbormaster does not own the branch of", () => {
+  it("an automation drops a clean task on an unmerged branch, keeping the branch", async () => {
+    const f = await harness(async () => {});
+    f.worktrees.uncommittedChangeCount.mockResolvedValue(0);
+    await expect(
+      f.manager.runCommand(
+        "task.drop",
+        { taskId: f.task.id },
+        { caller: { kind: "automation", automationId: "a" }, confirmed: true },
+      ),
+    ).resolves.toMatchObject({ status: "done" });
+    expect(await f.reload()).toMatchObject({
+      phase: "done",
+      outcome: "dropped",
+    });
+    expect(f.worktrees.removeWorktree).toHaveBeenCalledWith(
+      REPO,
+      WORKTREE,
+      false,
+    );
+    expect(f.worktrees.deleteBranch).not.toHaveBeenCalled();
+  });
+
+  it("a detached review checkout never says it deletes the author's branch, and an automation may finish it", async () => {
+    const f = await harness(async () => {});
+    f.worktrees.uncommittedChangeCount.mockResolvedValue(0);
+    const binding = await f.bindings.getBindingForTask(f.task.id);
+    await f.bindings.replaceBinding({ ...binding!, detached: true });
+    const question = await f.manager.toDone(f.task.id);
+    expect(question).toMatchObject({ requiresConfirmation: "done" });
+    expect(JSON.stringify(question)).not.toMatch(/not merged|UnmergedBranch/);
+    await expect(
+      f.manager.runCommand(
+        "task.done",
+        { taskId: f.task.id },
+        { caller: { kind: "automation", automationId: "a" }, confirmed: true },
+      ),
+    ).resolves.toMatchObject({ status: "done" });
+    expect(f.worktrees.deleteBranch).not.toHaveBeenCalled();
+  });
+
+  it("an External worktree finished by an automation keeps the folder and drops the launch files, like a manual Done", async () => {
+    const f = await harness(async () => {});
+    const binding = await f.bindings.getBindingForTask(f.task.id);
+    // On a detached HEAD: no branch on record.
+    await f.bindings.replaceBinding({
+      ...binding!,
+      external: true,
+      detached: true,
+    });
+    await f.tasks.patchTask(f.task.id, ({ branch: _none, ...rest }) => rest);
+    await f.manager.runCommand(
+      "task.done",
+      { taskId: f.task.id },
+      { caller: { kind: "automation", automationId: "a" }, confirmed: true },
+    );
+    expect((await f.reload()).phase).toBe("done");
+    expect(f.worktrees.removeWorktree).not.toHaveBeenCalled();
+    expect(await f.launchFilesLeft()).toBe(0);
+  });
+});
+
 describe("confirmed Done: forced cleanup", () => {
   it("computes the one question's lines up front, without touching anything", async () => {
     const f = await harness(async () => {});

@@ -421,8 +421,8 @@ export interface ActivityFilter {
 /**
  * Activity rows, newest first: actions and warnings, plus raw events when
  * `showEvents`. Filters (automation, task, outcome) are client-side; an
- * outcome filter keeps actions only, an automation filter keeps that
- * automation's actions and warnings.
+ * outcome filter keeps actions and commands with that outcome, an
+ * automation filter keeps that automation's actions, commands and warnings.
  */
 export function activityEntries(
   entries: readonly AuditEntry[],
@@ -441,14 +441,22 @@ export function activityEntries(
       }
       if (filter.automation) {
         if (entry.kind === "event") return false;
+        // A `run` action's command names the automation (and its file) as caller.
         // Audit entries keep their stored `ruleId` field (docs/automations.md "Commands").
-        if (entry.ruleId !== filter.automation.automationId) return false;
-        if (entry.file !== undefined && entry.file !== filter.automation.file) {
+        const [automationId, file] =
+          entry.kind === "command"
+            ? [entry.caller.automationId, entry.caller.automationFile]
+            : [entry.ruleId, entry.file];
+        if (automationId !== filter.automation.automationId) return false;
+        if (file !== undefined && file !== filter.automation.file) {
           return false;
         }
       }
       if (filter.outcome) {
-        if (entry.kind !== "action" || entry.outcome !== filter.outcome) {
+        if (
+          (entry.kind !== "action" && entry.kind !== "command") ||
+          entry.outcome !== filter.outcome
+        ) {
           return false;
         }
       }

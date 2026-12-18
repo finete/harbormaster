@@ -968,6 +968,9 @@ async function startToolSocket(): Promise<void> {
       commands: core.commands,
       // Answered on `ping`: lets another starting build name this one.
       host: { version: app.getVersion(), pid: process.pid },
+      // Registry commands (`run_command`, `run` buttons) never remove a
+      // worktree a live pane still runs in.
+      protectedPaths: () => activeSessionCwds(),
       // Never logs call arguments (could carry prompt/message text) — only
       // the tool name and, on failure, the error message.
       onCall: (tool, outcome) => {
@@ -1660,7 +1663,15 @@ function registerCoreIpc(): void {
   ipcMain.handle(
     "core:resolveInboxItem",
     async (_event, itemId: string, options?: ResolveInboxItemOptions) => {
-      const result = await core.commands.resolveInboxItem(itemId, options);
+      // A press in the app is the user's; a `run` button's command never
+      // removes a worktree a live pane still runs in.
+      const result = await core.commands.resolveInboxItem(itemId, {
+        ...(options?.buttonId ? { buttonId: options.buttonId } : {}),
+        ...(options?.snoozeUntil ? { snoozeUntil: options.snoozeUntil } : {}),
+        ...(options?.confirmed ? { confirmed: true } : {}),
+        caller: { kind: "user" },
+        protectedPaths: activeSessionCwds(),
+      });
       // A created task may be a background launch to start.
       void backgroundLauncher.runPass();
       return result;

@@ -82,6 +82,12 @@ IPC channels follow the command names (`core:moveTask`, `core:listStageOptions`,
 
 ## CLI / MCP
 
+**Command registry (2026-12-13, `docs/commands.md`):** a `run` action runs
+any registry command (`with: { command, args }`), and an `inbox` button may
+`run: <command id>` with `with` as its arguments instead of a built-in
+`action`. Agents reach the same commands through `commands_list` /
+`run_command`.
+
 `harbormaster automations list|on|off|check` (ops `automations_list`, `automations_enable`, `automations_check`), `events --automation`, `launch_task` / `review_pull_request` / `createTask` take `type`; `find_tasks` and `subtask_status` report `type`, `stage` (label) and `phase` instead of the column + awaiting reason; aliases per A16. Tool descriptions say "stage" / "phase", never "column" / "awaiting".
 
 ## Tests
