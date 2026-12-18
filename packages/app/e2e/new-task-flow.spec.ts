@@ -29,7 +29,10 @@ import { selectCard } from "./board-gestures";
 import { chooseParent, chooseWhere, openOptions, submitAs } from "./composer";
 import { ghGraphqlShimLine } from "./fake-gh";
 import { writeListModelsPi } from "./fake-pi";
-import { writeTestClipboardImage } from "./test-clipboard";
+import {
+  readTestClipboardText,
+  writeTestClipboardImage,
+} from "./test-clipboard";
 
 const mainEntry = path.join(__dirname, "..", "out", "main", "index.js");
 const REPO_ID = "github.com/test/fixture";
@@ -1076,6 +1079,15 @@ test("Review type: a pasted PR URL resolves into a PR card, Repository / Base / 
   await expect(window.getByTestId("sidebar")).toHaveCSS("width", "220px");
   await expect(chip).toBeInViewport({ ratio: 1 });
   await resize.dblclick();
+
+  await expect(chip).toHaveAttribute("data-pr-url", REVIEW_PR_URL);
+  await chip.click({ button: "right" });
+  const menu = window.getByTestId("sidebar-row-context-menu");
+  await expect(menu).toBeVisible();
+  await menu
+    .getByTestId("sidebar-row-context-menu-item-copy-github-link")
+    .click();
+  await expect.poll(() => readTestClipboardText(app)).toBe(REVIEW_PR_URL);
 });
 
 // Last in this file on purpose: it walks "Started Work" through the board.
