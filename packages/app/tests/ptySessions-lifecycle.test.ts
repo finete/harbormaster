@@ -258,6 +258,42 @@ describe.runIf(process.platform === "darwin")("dispose on quit", () => {
   });
 });
 
+describe("dispose signals once", () => {
+  it("leaves an agent's own SIGHUP cleanup undisturbed", async () => {
+    const ready = new Promise<string>((resolve) => {
+      const { id, pid } = createSession(
+        80,
+        24,
+        {
+          onData: (data) => {
+            if (data.includes("ready")) resolve(id);
+          },
+          onExit: () => {},
+        },
+        {
+          spec: shSpec("trap '' HUP; echo ready; sleep 30"),
+        },
+      );
+      strayPids.push(pid);
+    });
+    const signals: unknown[] = [];
+    const kill = process.kill;
+    const id = await ready;
+    process.kill = ((pid: number, signal?: string | number) => {
+      signals.push(signal);
+      return kill.call(process, pid, signal);
+    }) as typeof process.kill;
+    try {
+      disposeSession(id);
+      // Long enough for destroy()'s own late signal to show up.
+      await sleep(300);
+    } finally {
+      process.kill = kill;
+    }
+    expect(signals).toEqual(["SIGHUP"]);
+  });
+});
+
 describe("exited sessions are retired", () => {
   it("a renderer session that exits drops out of every live-session view", async () => {
     const cwd = tmpCwd();

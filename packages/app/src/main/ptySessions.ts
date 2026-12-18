@@ -1156,11 +1156,6 @@ export function shutDownSessions(): void {
   disposeAllSessions();
 }
 
-/** Whether `shutDownSessions` ran: the app is quitting, start nothing. */
-export function sessionsShutDown(): boolean {
-  return shutDown;
-}
-
 function assertNotShutDown(): void {
   if (shutDown) throw new Error("Harbormaster is quitting");
 }

@@ -147,6 +147,9 @@ export function releasePty(
     } catch {
       // Already gone.
     }
+    // One signal only: `destroy()`'s later one would hit an agent in the
+    // middle of its own SIGHUP cleanup, or a pid reused since.
+    ptyProcess.kill = () => {};
   }
   const destroy = (ptyProcess as { destroy?: unknown }).destroy;
   if (typeof destroy === "function") {

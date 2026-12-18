@@ -213,7 +213,6 @@ import {
   resolveCommandPath,
   sessionCounts,
   sessionSizes,
-  sessionsShutDown,
   setProgramStatusListener,
   setReadyUrlListener,
   shutDownSessions,
@@ -1026,6 +1025,22 @@ function flattenTasks(columns: BoardColumn[]): Task[] {
 }
 
 /**
+ * Set when a real quit begins, never unset. From here on no launch starts:
+ * the quit disposes every session, and an agent started after that would
+ * have nothing left to end it.
+ */
+let quitting = false;
+
+/** Takes back the prompt a launch claimed but never started an agent for, so the next launch delivers it. */
+async function releaseUnstartedPrompt(
+  taskId: string,
+  resolution: { carriesInitialPrompt?: boolean },
+): Promise<void> {
+  if (!resolution.carriesInitialPrompt) return;
+  await core.commands.releaseInitialPrompt(taskId).catch(() => false);
+}
+
+/**
  * Actually starts one claimed launch's background pty (wave-2 task brief
  * point 1): shares the exact launch-spec resolution the renderer-driven
  * `pty:create` primary path uses (`resolvePrimaryLaunch`), so a background
@@ -1039,7 +1054,7 @@ function flattenTasks(columns: BoardColumn[]): Task[] {
 async function startBackgroundLaunch(taskId: string): Promise<boolean> {
   await promptReleases.get(taskId);
   // Before the launch resolves: that can hand out the task's prompt.
-  if (sessionsShutDown()) return false;
+  if (quitting) return false;
   // Decision R7: a launched task skips permission prompts when its launch
   // recorded that (the default); a message wake of any other task does not.
   const task = await core.commands.getTask(taskId);
@@ -1107,6 +1122,11 @@ async function startBackgroundLaunch(taskId: string): Promise<boolean> {
   console.log(
     `[background-launcher] primary-launch resolved for ${taskId}: harness=${resolution.harnessId ?? "-"} sessionMode=${resolution.sessionMode ?? "-"}`,
   );
+  // The quit began while this launch resolved.
+  if (quitting) {
+    await releaseUnstartedPrompt(taskId, resolution);
+    return false;
+  }
   const spawnedAtMs = Date.now();
   createBackgroundPrimarySession(
     taskId,
@@ -1194,6 +1214,7 @@ const untimedBackgroundLauncher = createBackgroundLauncher({
     };
   },
   listPendingMessageTargets: async () => {
+    if (quitting) return [];
     const [ids, columns] = await Promise.all([
       core.commands.listTasksWithPendingMessages(),
       core.commands.listBoard(),
@@ -1204,9 +1225,13 @@ const untimedBackgroundLauncher = createBackgroundLauncher({
       return task ? [task] : [];
     });
   },
-  claimPendingLaunches: (limit) => core.commands.claimPendingLaunches(limit),
+  // Quitting: what is still queued stays queued for the next run.
+  claimPendingLaunches: async (limit) =>
+    quitting ? [] : core.commands.claimPendingLaunches(limit),
   startSession: async (task) => {
     if (await startBackgroundLaunch(task.id)) broadcastTaskLaunched(task.id);
+    // Claimed, then the quit began: the inbox offers Retry on the next run.
+    else if (quitting) await core.commands.markLaunchesInterrupted([task.id]);
   },
   // A message target with no live session resumes through the very same
   // path a launch uses (task-messaging decision 5). A wake is not a launch:
@@ -1705,6 +1730,7 @@ function registerCoreIpc(): void {
     const task = await core.commands.getTask(taskId);
     if (!task) throw new Error(`Task not found: ${taskId}`);
     if (lookupPanePid(taskId)) return true;
+    if (quitting) return false;
     if (task.lastError) {
       await core.commands.updateTaskState(taskId, { lastError: "" });
     }
@@ -2308,6 +2334,7 @@ function registerPtyIpc(): void {
       if (options.primary && options.taskId) {
         await promptReleases.get(options.taskId);
       }
+      if (quitting) throw new Error("Harbormaster is quitting");
 
       // Only a task workspace's first ("primary") panel ever runs pi, and
       // only when the task has a workspace binding (a worktree to run it
@@ -2362,6 +2389,13 @@ function registerPtyIpc(): void {
         }
       }
 
+      // The quit began while this launch resolved.
+      if (quitting) {
+        if (options.taskId && resolution) {
+          await releaseUnstartedPrompt(options.taskId, resolution);
+        }
+        throw new Error("Harbormaster is quitting");
+      }
       const spawnedAtMs = Date.now();
       const { id, fellBackToShell } = createSession(
         options.cols,
@@ -2581,6 +2615,11 @@ function createWindow(): void {
   );
   win.on("focus", () => {
     checkInstalledUpdate();
+  });
+  // A page in a URL pane must not cancel a quit that already ended every
+  // session (preventDefault here means "close anyway").
+  win.webContents.on("will-prevent-unload", (event) => {
+    if (quitting) event.preventDefault();
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   installSpellingMenu(win.webContents);
@@ -3694,7 +3733,6 @@ async function interruptMidTurnLaunches(): Promise<void> {
   );
 }
 
-let quitting = false;
 app.on("before-quit", (event) => {
   // `app.quit()` below re-fires this same event; let that second pass
   // through once the interrupt sweep (and the ptys it depends on) is done.
