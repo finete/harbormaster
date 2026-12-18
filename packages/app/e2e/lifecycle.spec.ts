@@ -543,12 +543,19 @@ test.describe("moveTask and toDone drive the board through the real core command
     await expect
       .poll(() => existsSync(worktreePath as string), { timeout: 15_000 })
       .toBe(false);
-    const binding = await window.evaluate(
-      (id) => window.harbormaster.core.getTaskWorkspace(id),
-      taskId,
-    );
-    expect(binding).toBeDefined();
-    expect(binding?.worktreePath).toBeUndefined();
+    await expect
+      .poll(
+        async () => {
+          const binding = await window.evaluate(
+            (id) => window.harbormaster.core.getTaskWorkspace(id),
+            taskId,
+          );
+          if (!binding) return "no binding";
+          return binding.worktreePath ?? "parked";
+        },
+        { timeout: 15_000 },
+      )
+      .toBe("parked");
     await expect(window.getByTestId("toast-error")).toHaveCount(0);
   });
 
