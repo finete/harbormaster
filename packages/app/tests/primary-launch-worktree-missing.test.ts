@@ -208,3 +208,32 @@ describe("resolvePrimaryLaunch: an imported session held outside Harbormaster (d
     expect(claims.session).toBe(1);
   });
 });
+
+describe("resolvePrimaryLaunch: a pane opened without a worktree", () => {
+  // The flake in e2e/terminal-resize-hidden.spec.ts: a task opened while its
+  // Start was still creating the worktree read no binding, so its first pane
+  // was a plain shell (no cwd). Its `pty:create` then found the binding and
+  // launched the agent there, and TaskWorkspace, seeing the worktree a moment
+  // later, added the agent's pane and launched it a second time.
+  it("stays a shell even when the binding landed since, claiming nothing", async () => {
+    const live = mkdtempSync(join(tmpdir(), "harbormaster-live-"));
+    tempDirs.push(live);
+    const { core, claims } = fakeCore(live);
+
+    const shell = await resolvePrimaryLaunch("t1", "/state", core, harness, {
+      pane: {},
+    });
+
+    expect(shell.spec).toBeUndefined();
+    expect(shell.worktreeMissing).toBe(false);
+    expect(shell.commandMissing).toBe(false);
+    expect(claims).toEqual({ session: 0, prompt: 0 });
+
+    // The agent's pane, opened in the worktree, launches it (once).
+    const agent = await resolvePrimaryLaunch("t1", "/state", core, harness, {
+      pane: { cwd: live },
+    });
+    expect(agent.spec?.cwd).toBe(live);
+    expect(claims).toEqual({ session: 1, prompt: 1 });
+  });
+});
