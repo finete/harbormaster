@@ -431,7 +431,8 @@ async function screenText(taskId: string): Promise<string> {
  * Opens the task's workspace and waits until its agent has drawn its UI.
  * Claude Code in a never-trusted folder (every fresh worktree outside a
  * trusted parent) first shows its folder-trust dialog; answer it like a
- * user would ("Yes, I trust this folder") before going on.
+ * user would before going on: "Yes, I trust this folder", or "this
+ * repository" as 2.1.353 words it.
  */
 async function openAndSettle(
   taskId: string,
@@ -456,7 +457,7 @@ async function openAndSettle(
           await window.keyboard.press("Enter");
           return false;
         }
-        if (/Yes, I trust this folder/.test(text)) {
+        if (/Yes, I trust this (folder|repository)/.test(text)) {
           trustDialog = true;
           const selected = text
             .split("\n")
@@ -478,13 +479,25 @@ async function openAndSettle(
   return { trustDialog };
 }
 
-async function reviewShowsRealPlannotator(taskId: string): Promise<void> {
+async function reviewShowsRealPlannotator(
+  taskId: string,
+  whileWaiting?: () => Promise<void>,
+): Promise<void> {
   const workspace = window.getByTestId(`task-workspace-${taskId}`);
   await window.getByTestId(`review-button-main-${taskId}`).click();
   await expect(workspace.getByTestId("url-tab-title")).toHaveText("Review");
   const frame = workspace.getByTestId("url-pane-frame");
   try {
-    await expect(frame).toBeVisible({ timeout: 120_000 });
+    await expect
+      .poll(
+        async () => {
+          if (await frame.isVisible()) return true;
+          await whileWaiting?.();
+          return false;
+        },
+        { timeout: 120_000, intervals: [1_000] },
+      )
+      .toBe(true);
   } catch (error) {
     const states0 = await workspace
       .locator('[data-testid^="url-pane-"]')
@@ -726,10 +739,39 @@ test("Codex: a turn leaving `sleep 120` in the background ends at your move, nev
   expect(binding?.sessionPath).toContain(`-${binding?.sessionId}.jsonl`);
 });
 
+/**
+ * Codex's model decides per run whether to ask before running
+ * `plannotator review` outside its sandbox (approval policy on-request).
+ * Answers that one prompt like a user ("y" = Yes, proceed), then returns to
+ * the Review tab; any other command's prompt is left alone and fails the test.
+ */
+async function approveCodexPlannotatorReview(taskId: string): Promise<void> {
+  const presence = await createCore({ stateDir }).commands.getPresence(taskId);
+  if (presence.record?.status?.state !== "blocked") return;
+  const workspace = window.getByTestId(`task-workspace-${taskId}`);
+  await workspace.getByTestId("terminal-tab").first().click();
+  await window.waitForTimeout(1_000); // let the pane repaint before reading it
+  if (
+    /Would you like to run the following command\?[\s\S]*\$ plannotator review\s*\n[\s\S]*Yes, proceed \(y\)/.test(
+      await screenText(taskId),
+    )
+  ) {
+    await workspace.locator(".xterm").first().click();
+    await window.keyboard.press("y");
+    test.info().annotations.push({
+      type: "codex-approval-prompt",
+      description: "answered the approval for `plannotator review`",
+    });
+  }
+  await workspace.getByTestId("url-tab-title").click();
+}
+
 test("Codex: Review queues $plannotator-review and opens the real Plannotator page", async () => {
   test.skip(!CODEX, CODEX_SKIP);
   const taskId = tasks.codex;
-  await reviewShowsRealPlannotator(taskId);
+  await reviewShowsRealPlannotator(taskId, () =>
+    approveCodexPlannotatorReview(taskId),
+  );
   // Through `codex queue` (X5), not keystrokes.
   expect(mainLog.join("")).toMatch(
     new RegExp(`\\[delivery\\] queued \\{"taskId":"${taskId}"`),
