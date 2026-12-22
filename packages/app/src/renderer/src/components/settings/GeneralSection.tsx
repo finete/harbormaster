@@ -70,6 +70,18 @@ export function GeneralSection({
         snapshot={snapshot}
         settingKey="notifications.enabled"
       />
+      <DescribedSetting
+        model={model}
+        snapshot={snapshot}
+        settingKey="catchUp.enabled"
+      />
+      {snapshot.values["catchUp.enabled"] !== false && (
+        <DescribedSetting
+          model={model}
+          snapshot={snapshot}
+          settingKey="catchUp.afterMinutes"
+        />
+      )}
       <SettingRow
         testId="setting-row-import"
         title="Import existing work"

@@ -76,6 +76,8 @@ export const DEFAULT_TERMINAL_SCREEN_READER = false;
 
 /** `notifications.enabled` default (S11). */
 export const DEFAULT_NOTIFICATIONS_ENABLED = true;
+export const DEFAULT_CATCH_UP_ENABLED = true;
+export const DEFAULT_CATCH_UP_AFTER_MINUTES = 120;
 /**
  * The github source's settings defaults (`sources.github.settings.*`).
  * engines/sources/github-source.ts applies exactly these, so the Settings
@@ -129,6 +131,25 @@ export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
     default: DEFAULT_NOTIFICATIONS_ENABLED,
     title: "Desktop notifications",
     help: "Show a system notification when a task needs you.",
+    section: "general",
+  },
+  {
+    key: "catchUp.enabled",
+    type: "boolean",
+    default: DEFAULT_CATCH_UP_ENABLED,
+    title: "Catch-up card",
+    help: "When you return to a task after a break, show what it is about and what is next.",
+    section: "general",
+  },
+  {
+    key: "catchUp.afterMinutes",
+    type: "integer",
+    default: DEFAULT_CATCH_UP_AFTER_MINUTES,
+    min: 5,
+    max: 7 * 24 * 60,
+    unit: "minutes",
+    title: "Show the catch-up card after",
+    help: "How long you must be away from a task before the card appears.",
     section: "general",
   },
   {

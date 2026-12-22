@@ -10,6 +10,7 @@ import type {
   BoardChangedPayload,
   BoardColumn,
   BoardView,
+  CatchUp,
   ChangeTaskTypeOptions,
   ChangeTaskTypeRefusal,
   ConfigChangedPayload,
@@ -371,6 +372,10 @@ const api: HarbormasterApi = {
       ipcRenderer.invoke("core:parsePullRequestUrl", url),
     previewPullRequest: (url: string): Promise<PullRequestPreview> =>
       ipcRenderer.invoke("core:previewPullRequest", url),
+    getCatchUp: (taskId: string): Promise<CatchUp | undefined> =>
+      ipcRenderer.invoke("core:getCatchUp", taskId),
+    markTaskViewed: (taskId: string): Promise<void> =>
+      ipcRenderer.invoke("core:markTaskViewed", taskId),
     listEvents: (filter?: ListEventsFilter): Promise<AuditEntry[]> =>
       ipcRenderer.invoke("core:listEvents", filter),
     automationsCheck: (input?: { taskId?: string; replayFrom?: string }) =>

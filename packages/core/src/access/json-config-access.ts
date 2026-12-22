@@ -255,6 +255,7 @@ export class JsonConfigAccess implements ConfigAccess {
       const inbox = normalizeInbox(raw.inbox);
       const terminal = normalizeTerminal(raw.terminal);
       const notifications = normalizeNotifications(raw.notifications);
+      const catchUp = normalizeCatchUp(raw.catchUp);
       const onboardingCompletedAt = normalizeOptionalText(
         "onboardingCompletedAt",
         raw.onboardingCompletedAt,
@@ -274,6 +275,7 @@ export class JsonConfigAccess implements ConfigAccess {
         ...(inbox ? { inbox } : {}),
         ...(terminal ? { terminal } : {}),
         ...(notifications ? { notifications } : {}),
+        ...(catchUp ? { catchUp } : {}),
         ...(onboardingCompletedAt ? { onboardingCompletedAt } : {}),
       };
     } catch (error) {
@@ -546,6 +548,30 @@ function normalizeNotifications(
     );
   }
   return notifications;
+}
+
+function normalizeCatchUp(value: unknown): GlobalConfig["catchUp"] | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw new Error("catchUp must be an object");
+  const catchUp: NonNullable<GlobalConfig["catchUp"]> = {};
+  if (value.enabled !== undefined) {
+    catchUp.enabled = normalizeBoolean("catchUp.enabled", value.enabled);
+  }
+  if (value.afterMinutes !== undefined) {
+    const { min, max } = describedBounds("catchUp.afterMinutes");
+    if (
+      typeof value.afterMinutes !== "number" ||
+      !Number.isInteger(value.afterMinutes) ||
+      value.afterMinutes < min ||
+      value.afterMinutes > max
+    ) {
+      throw new Error(
+        `catchUp.afterMinutes must be a whole number from ${min} to ${max}`,
+      );
+    }
+    catchUp.afterMinutes = value.afterMinutes;
+  }
+  return catchUp;
 }
 
 function normalizeOptionalText(at: string, value: unknown): string | undefined {

@@ -17,6 +17,7 @@ import type {
   BoardView,
   InboxItem,
   MessagingChangedPayload,
+  PresenceBadge,
   PresenceChangedPayload,
   ReadyToLandEntry,
   Task,
@@ -261,6 +262,11 @@ export function usePresenceMap(): PresenceChangedPayload {
     presenceStore.subscribe,
     presenceStore.getSnapshot,
   );
+}
+
+/** One task's last pushed presence, without subscribing. */
+export function presenceNow(taskId: string): PresenceBadge | undefined {
+  return presenceStore.getSnapshot()[taskId];
 }
 
 /** Messages awaiting the user's approval, oldest first (shared across every caller). */

@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   CommitLogEntry,
   PullRequestAccess,
@@ -165,6 +165,25 @@ describe("refresh() follows the worktree's current branch", () => {
       "other",
     );
     expect(prs.heads).toEqual(["other"]);
+  });
+
+  it("records a CI result without counting it as activity on the task", async () => {
+    const prs = new RecordingPullRequests();
+    const { core, task } = await fixture(prs);
+    const branch = task.branch ?? "";
+    prs.byHead[branch] = { ...openPr(42), checks: "pending" };
+    await core.commands.refresh();
+    const before = await core.commands.getTask(task.id);
+    expect(before?.pr?.checks).toBe("pending");
+
+    prs.byHead[branch] = { ...openPr(42), checks: "failure" };
+    const board = vi.fn();
+    core.events.on("board-changed", board);
+    await core.commands.refresh();
+    expect(board).toHaveBeenCalled();
+    const after = await core.commands.getTask(task.id);
+    expect(after?.pr?.checks).toBe("failure");
+    expect(after?.updatedAt).toBe(before?.updatedAt);
   });
 
   it("does not adopt the target branch an agent is temporarily on", async () => {

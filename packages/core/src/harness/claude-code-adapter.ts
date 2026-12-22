@@ -52,6 +52,7 @@ import {
   type ProgramStatusReading,
   PTY_TYPING_CHANNEL,
   type SessionLaunch,
+  type SessionRecap,
   type SessionTitle,
   type SessionTitleQuery,
   type SlashCommand,
@@ -153,6 +154,7 @@ export const CLAUDE_CODE_CAPABILITIES: HarnessCapabilities = {
   fork: true,
   review: true,
   sessionTitle: "generated",
+  sessionRecap: "generated",
 };
 
 /** Hooks deliver text: steer (PostToolUse), followUp (Stop block), catch-up (UserPromptSubmit). No inline images: the text names the copied file. */
@@ -428,6 +430,13 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
     sessionPath,
   }: SessionTitleQuery): Promise<SessionTitle | undefined> {
     return sessionPath ? this.titles.read(sessionPath) : undefined;
+  }
+
+  /** The recap Claude Code writes about 3 minutes after it stops (`away_summary`). */
+  async readSessionRecap({
+    sessionPath,
+  }: SessionTitleQuery): Promise<SessionRecap | undefined> {
+    return sessionPath ? this.titles.readRecap(sessionPath) : undefined;
   }
 
   /** The subagent transcripts `readSessionUsage` also counts. */

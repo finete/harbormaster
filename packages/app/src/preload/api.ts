@@ -17,6 +17,7 @@ import type {
   BoardChangedPayload,
   BoardColumn,
   BoardView,
+  CatchUp,
   ChangeTaskTypeOptions,
   ChangeTaskTypeRefusal,
   CodeRootScan,
@@ -102,6 +103,7 @@ export type {
   BoardColumn,
   BoardGroup,
   BoardView,
+  CatchUp,
   CelOutline,
   ChangeTaskTypeOptions,
   ChangeTaskTypeRefusal,
@@ -690,6 +692,10 @@ export interface HarbormasterApi {
     parsePullRequestUrl(url: string): Promise<PullRequestReference | null>;
     /** The composer's PR card: number, title, author, head → base. See `CoreCommands.previewPullRequest`. */
     previewPullRequest(url: string): Promise<PullRequestPreview>;
+    /** See `CoreCommands.getCatchUp`. */
+    getCatchUp(taskId: string): Promise<CatchUp | undefined>;
+    /** See `CoreCommands.markTaskViewed`. */
+    markTaskViewed(taskId: string): Promise<void>;
     /** The automations audit log. See `CoreCommands.listEvents`. */
     listEvents(filter?: ListEventsFilter): Promise<AuditEntry[]>;
     /** Dry run of the current automations. See `CoreCommands.automationsCheck`. */

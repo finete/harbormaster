@@ -79,6 +79,7 @@ import { startTaskUrlListener } from "./lib/task-urls";
 import { useInbox } from "./lib/use-inbox";
 import { useSidebarOrder } from "./lib/use-sidebar-order";
 import { cn } from "./lib/utils";
+import { trackWindowInput } from "./lib/window-input";
 import {
   readFocusedTaskId,
   readOpenedTaskIds,
@@ -207,6 +208,11 @@ export function App({
   }, []);
   const [settingsSection, setSettingsSection] =
     useState<SettingSectionId>("general");
+  useEffect(() => trackWindowInput(), []);
+  const openCatchUpSettings = useCallback(() => {
+    setSettingsSection("general");
+    openSettings();
+  }, [openSettings]);
   const leavePage = useCallback(() => {
     setView((current) => (isPage(current) ? viewBeforePage.current : current));
   }, []);
@@ -946,6 +952,7 @@ export function App({
                 visible={view === "workspace" && takeover === null}
                 openedTaskIds={openedTaskIds}
                 onCloseTask={requestCloseTask}
+                onOpenCatchUpSettings={openCatchUpSettings}
                 composer={
                   draft && draftFocused ? (
                     <NewTaskComposer

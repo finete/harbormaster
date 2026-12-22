@@ -251,7 +251,8 @@ function launchFailure(
   return undefined;
 }
 
-function presenceItem(
+/** The inbox entry for what the agent last said, if it is at rest. */
+export function presenceItem(
   task: Task,
   presence: PresenceChangedPayload[string] | undefined,
   waitingOnParent: boolean,

@@ -271,6 +271,13 @@ describe.each(REGISTERED.map((adapter) => ({ name: adapter.id, adapter })))(
       );
     });
 
+    it("reads session recaps exactly when it has them (docs/catch-me-up.md)", () => {
+      expect(["generated", "none"]).toContain(capabilities.sessionRecap);
+      expect(typeof adapter.readSessionRecap === "function").toBe(
+        capabilities.sessionRecap !== "none",
+      );
+    });
+
     it("declares capabilities consistent with its messaging", () => {
       expect(["preassign", "learned"]).toContain(capabilities.sessionId);
       expect(typeof capabilities.fork).toBe("boolean");

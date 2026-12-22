@@ -385,6 +385,11 @@ export interface HarnessCapabilities {
    * session titles and no Harbormaster tools to set one.
    */
   sessionTitle: "generated" | "named" | "none";
+  /**
+   * Whether the agent writes a recap of where its session got to
+   * (docs/catch-me-up.md), read by `HarnessAdapter.readSessionRecap`.
+   */
+  sessionRecap: "generated" | "none";
 }
 
 /** A session's own title; `byUser` when a person gave it (Claude Code's `/rename`), not the agent. */
@@ -393,7 +398,14 @@ export interface SessionTitle {
   byUser: boolean;
 }
 
-/** Which session `HarnessAdapter.readSessionTitle` reads: whatever the harness needs to find it. */
+/** The agent's own recap of a session; `stale` when the agent did more after writing it. */
+export interface SessionRecap {
+  text: string;
+  at: string;
+  stale: boolean;
+}
+
+/** Which session `readSessionTitle` / `readSessionRecap` read: whatever the harness needs to find it. */
 export interface SessionTitleQuery {
   /** The folder the session runs in. */
   cwd: string;
@@ -506,6 +518,14 @@ export interface HarnessAdapter {
   readSessionTitle?(
     query: SessionTitleQuery,
   ): Promise<SessionTitle | undefined>;
+
+  /**
+   * The session's latest recap (see `HarnessCapabilities.sessionRecap`);
+   * `undefined` when it has none. Never throws. Absent = `sessionRecap: "none"`.
+   */
+  readSessionRecap?(
+    query: SessionTitleQuery,
+  ): Promise<SessionRecap | undefined>;
 
   /**
    * The files besides `sessionPath` whose changes move its usage (Claude

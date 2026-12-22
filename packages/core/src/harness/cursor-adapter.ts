@@ -165,6 +165,7 @@ export const CURSOR_CAPABILITIES: HarnessCapabilities = {
   fork: false,
   review: false,
   sessionTitle: "generated",
+  sessionRecap: "none",
 };
 
 /** Text only: attachments travel as the copies' paths in the text. */

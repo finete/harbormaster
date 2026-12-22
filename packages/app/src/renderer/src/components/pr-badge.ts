@@ -59,8 +59,13 @@ export function showsRereviewBadge(pr: NonNullable<Task["pr"]>): boolean {
 
 /** "PR #12 · open[ · reviewing][ · approved]": a reviewer task (someone else's PR) says so. */
 export function prBadgeLabel(pr: NonNullable<Task["pr"]>): string {
+  return `PR ${prSummary(pr)}`;
+}
+
+/** `prBadgeLabel` for a place that already says "PR". */
+export function prSummary(pr: NonNullable<Task["pr"]>): string {
   const role = pr.role === "reviewer" ? " \u00b7 reviewing" : "";
-  const base = `PR #${pr.number} \u00b7 ${pr.state}${role}`;
+  const base = `#${pr.number} \u00b7 ${pr.state}${role}`;
   if (!pr.reviewDecision) return base;
   return `${base} \u00b7 ${REVIEW_DECISION_LABEL[pr.reviewDecision]}`;
 }

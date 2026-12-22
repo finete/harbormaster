@@ -1738,6 +1738,12 @@ function registerCoreIpc(): void {
     if (started) broadcastTaskLaunched(taskId);
     return started;
   });
+  ipcMain.handle("core:getCatchUp", (_event, taskId: string) =>
+    core.commands.getCatchUp(taskId),
+  );
+  ipcMain.handle("core:markTaskViewed", (_event, taskId: string) =>
+    core.commands.markTaskViewed(taskId),
+  );
   ipcMain.handle("core:listEvents", (_event, filter?: ListEventsFilter) =>
     core.commands.listEvents(filter),
   );

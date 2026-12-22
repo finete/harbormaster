@@ -16,6 +16,7 @@ import type {
   ListEventsFilter,
   SourceStateAccess,
 } from "../contracts/automations.js";
+import type { CatchUp } from "../contracts/catch-up.js";
 import type {
   CommandCaller,
   CommandInfo,
@@ -143,6 +144,7 @@ import type {
   SetDefaultAgentInput,
 } from "../contracts/onboarding.js";
 import type {
+  CatchUpAccess,
   Clock,
   ConfigAccess,
   ConfigSettingsPatch,
@@ -330,6 +332,7 @@ import {
   type AutomationActionExecutor,
   AutomationsRuntime,
 } from "./automations-runtime.js";
+import { CatchUpRuntime } from "./catch-up-runtime.js";
 import {
   commandEffect,
   type FinishTaskOptions,
@@ -364,6 +367,8 @@ export interface CoreManagerDependencies {
   scratch: ScratchWorkspaceAccess;
   /** Prompt files and plugin dirs launches leave for the agent; removed on Done and delete (`createCore` supplies it). */
   launchFiles?: LaunchFilesAccess;
+  /** When each task was last looked at (docs/catch-me-up.md); without it there is never a catch-up. */
+  catchUp?: CatchUpAccess;
   pullRequests: PullRequestAccess;
   versions: VersionAccess;
   /**
@@ -596,6 +601,8 @@ export class CoreManager implements CoreCommands {
   private readonly usage: UsageRuntime;
   /** Tasks named by their agent session's own title (see title-runtime.ts, docs/task-titles.md). */
   private readonly titles: TitleRuntime;
+  /** "What was this task about?" after a break (see catch-up-runtime.ts, docs/catch-me-up.md). */
+  private readonly catchUps: CatchUpRuntime;
   /** Settings reads/writes and config change reactions (see settings-runtime.ts). */
   private readonly settings: SettingsRuntime;
   /** Import existing work (see import-runtime.ts, docs/import.md). */
@@ -647,6 +654,20 @@ export class CoreManager implements CoreCommands {
       bindingFor: (taskId) => deps.bindings.getBindingForTask(taskId),
       publish: (task) => this.publishTaskChange(task),
     });
+    this.catchUps = new CatchUpRuntime({
+      ...(deps.catchUp ? { marks: deps.catchUp } : {}),
+      ...(deps.presence ? { presence: deps.presence } : {}),
+      config: deps.config,
+      tasks: deps.tasks,
+      sessions: deps.sessions,
+      clock: deps.clock,
+      logger: this.log,
+      adapterFor: async (task) => {
+        const adapter = await this.usageAdapterFor(task);
+        return adapter === "unsupported" ? undefined : adapter;
+      },
+      bindingFor: (taskId) => deps.bindings.getBindingForTask(taskId),
+    });
     this.settings = new SettingsRuntime({
       config: deps.config,
       events: deps.events,
@@ -654,6 +675,7 @@ export class CoreManager implements CoreCommands {
       harnesses: (config) => this.harnessOptions(config),
       rediscover: (config) => this.allRepositories(config),
       sources: () => this.settingsSources(),
+      catchUpToggled: () => this.catchUps.forgetAll(),
       ...(deps.onboarding ? { folders: deps.onboarding } : {}),
     });
     this.importer = new ImportRuntime({
@@ -3830,15 +3852,18 @@ export class CoreManager implements CoreCommands {
               snapshot.targetBranch ?? repo?.defaultBranch,
               fresh.pr?.role ?? roleFromViewer(found.viewerIsAuthor),
             );
-            if (!pushedBranch && !dropPushedBranch && prEquals(fresh.pr, pr)) {
-              return undefined;
-            }
+            const samePr =
+              !pushedBranch && !dropPushedBranch && prEquals(fresh.pr, pr);
+            if (samePr && fresh.pr?.checks === pr.checks) return undefined;
             changed = true;
             const next: Task = {
               ...fresh,
               ...(pushedBranch ? { pushedBranch } : {}),
               pr,
-              updatedAt: this.deps.clock.now().toISOString(),
+              // CI finishing is not activity on the task: its age must not jump to "now".
+              updatedAt: samePr
+                ? fresh.updatedAt
+                : this.deps.clock.now().toISOString(),
             };
             if (dropPushedBranch) delete next.pushedBranch;
             return next;
@@ -4966,6 +4991,7 @@ export class CoreManager implements CoreCommands {
     await this.deps.tasks.removeTask(taskId);
     await this.endPairGrants(taskId);
     await this.removeLaunchFiles(taskId);
+    await this.catchUps.forget(taskId);
     await this.publishBoard();
   }
 
@@ -6725,6 +6751,16 @@ export class CoreManager implements CoreCommands {
     await this.applySettings({ captureAgentBrowser: enabled });
   }
 
+  // --- Catch-up (docs/catch-me-up.md; see manager/catch-up-runtime.ts) ---
+
+  async getCatchUp(taskId: string): Promise<CatchUp | undefined> {
+    return this.catchUps.get(taskId);
+  }
+
+  async markTaskViewed(taskId: string): Promise<void> {
+    await this.catchUps.markViewed(taskId);
+  }
+
   // --- Settings (docs/settings.md; see manager/settings-runtime.ts) -----
 
   async getSettings(): Promise<SettingsSnapshot> {
@@ -6958,6 +6994,7 @@ function toTaskPullRequest(
     reviewSubmitted: status.reviewSubmitted,
     ...(status.rereviewRequested ? { rereviewRequested: true } : {}),
     ...(status.headRefOid ? { headRefOid: status.headRefOid } : {}),
+    ...(status.checks ? { checks: status.checks } : {}),
     ...(status.mergeCommit
       ? {
           mergeCommit: {

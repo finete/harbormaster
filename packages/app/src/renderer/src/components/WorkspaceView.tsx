@@ -18,6 +18,7 @@ export function WorkspaceView({
   visible = true,
   openedTaskIds,
   onCloseTask,
+  onOpenCatchUpSettings,
   composer = null,
 }: {
   focusedTaskId: string;
@@ -25,6 +26,7 @@ export function WorkspaceView({
   visible?: boolean;
   openedTaskIds: ReadonlySet<string>;
   onCloseTask: (taskId: string) => void;
+  onOpenCatchUpSettings: () => void;
   /**
    * The new-task composer while the draft row is focused. It takes the whole
    * pane (flat, no overlay); `focusedTaskId` is "" then, so every task
@@ -72,6 +74,7 @@ export function WorkspaceView({
             taskId={taskId}
             active={visible && taskId === focusedTaskId}
             onCloseTask={onCloseTask}
+            onOpenCatchUpSettings={onOpenCatchUpSettings}
           />
         </div>
       ))}

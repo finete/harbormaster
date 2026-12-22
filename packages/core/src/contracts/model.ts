@@ -90,6 +90,8 @@ export interface TaskPullRequest {
   /** The viewer already submitted a review, and GitHub has a new pending review request for them. */
   rereviewRequested?: boolean;
   headRefOid?: string;
+  /** Head commit's check rollup (`PullRequestStatus.checks`). */
+  checks?: string;
   /** The exact squash/merge commit that entered the destination branch, once merged. */
   mergeCommit?: { oid: string; targetBranch: string };
   /**
@@ -609,6 +611,8 @@ export interface GlobalConfig {
   terminal?: { fontSize?: number; screenReader?: boolean };
   /** Desktop notifications (S11); `enabled` absent = on. `HARBORMASTER_NOTIFICATIONS=off` still wins. */
   notifications?: { enabled?: boolean };
+  /** Catch-up card (docs/catch-me-up.md); absent = `DEFAULT_CATCH_UP_ENABLED` / `DEFAULT_CATCH_UP_AFTER_MINUTES`. */
+  catchUp?: { enabled?: boolean; afterMinutes?: number };
 }
 
 /** `launch.maxConcurrent` default when unset: launched tasks whose agent is *running* (see `GlobalConfig.launch`). */

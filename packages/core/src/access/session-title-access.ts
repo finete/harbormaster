@@ -12,7 +12,7 @@
 
 import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { SessionTitle } from "../contracts/harness.js";
+import type { SessionRecap, SessionTitle } from "../contracts/harness.js";
 import { listDir, statOrUndefined } from "./import-reader-common.js";
 
 const CHUNK_BYTES = 1024 * 1024;
@@ -123,17 +123,40 @@ function titled(
 
 const AI_TITLE = Buffer.from('"ai-title"');
 const CUSTOM_TITLE = Buffer.from('"custom-title"');
+const AWAY_SUMMARY = Buffer.from('"away_summary"');
+const ASSISTANT = '"type":"assistant"';
+const ASSISTANT_BYTES = Buffer.from(ASSISTANT);
+const RECAP_HINT = /\s*\(turn off recaps in \/config\)\s*$/;
 
-/** Claude Code: the transcript's `/rename` title (a person's), else its latest AI title. */
+/** Claude Code: the transcript's `/rename` title (a person's), else its latest AI title; and its latest recap. */
 export class ClaudeSessionTitleAccess {
   private readonly scanner = new AppendedLinesScanner<{
     custom: string | undefined;
     ai: string | undefined;
+    recap: SessionRecap | undefined;
   }>(
-    () => ({ custom: undefined, ai: undefined }),
-    (line) => line.includes(AI_TITLE) || line.includes(CUSTOM_TITLE),
+    () => ({ custom: undefined, ai: undefined, recap: undefined }),
+    (line) =>
+      line.includes(AI_TITLE) ||
+      line.includes(CUSTOM_TITLE) ||
+      line.includes(AWAY_SUMMARY) ||
+      line.includes(ASSISTANT_BYTES),
     (state, line) => {
+      if (line.includes(ASSISTANT)) {
+        if (state.recap) state.recap = { ...state.recap, stale: true };
+        return;
+      }
       const entry = parseLine(line);
+      if (entry?.type === "system" && entry.subtype === "away_summary") {
+        const text = nonEmpty(
+          typeof entry.content === "string"
+            ? entry.content.replace(RECAP_HINT, "")
+            : undefined,
+        );
+        const at = nonEmpty(entry.timestamp);
+        if (text && at) state.recap = { text, at, stale: false };
+        return;
+      }
       if (entry?.type === "custom-title") {
         state.custom = nonEmpty(entry.customTitle) ?? state.custom;
       } else if (entry?.type === "ai-title") {
@@ -147,6 +170,13 @@ export class ClaudeSessionTitleAccess {
       .scan(transcriptPath)
       .catch(() => undefined);
     return titled(state?.custom, true) ?? titled(state?.ai, false);
+  }
+
+  async readRecap(transcriptPath: string): Promise<SessionRecap | undefined> {
+    const state = await this.scanner
+      .scan(transcriptPath)
+      .catch(() => undefined);
+    return state?.recap;
   }
 }
 

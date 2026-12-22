@@ -158,6 +158,14 @@ export interface LaunchFilesAccess {
   removeTaskLaunchFiles(taskId: string): Promise<void>;
 }
 
+/** When each task was last looked at (`<stateDir>/catch-up/`; docs/catch-me-up.md). */
+export interface CatchUpAccess {
+  lastViewed(taskId: string): Promise<string | undefined>;
+  recordViewed(taskId: string, at: string): Promise<void>;
+  remove(taskId: string): Promise<void>;
+  removeAll(): Promise<void>;
+}
+
 /**
  * Resource Access for user folders registered outside `codeRoot` (the
  * composer's `Open folder…`; see `/docs/new-task-composer.md` "Where"). The

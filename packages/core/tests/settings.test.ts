@@ -59,6 +59,8 @@ describe("settings description", () => {
         "terminal.fontSize",
         "terminal.screenReader",
         "notifications.enabled",
+        "catchUp.enabled",
+        "catchUp.afterMinutes",
         "automation",
         "launch.defaultHarness",
         "launch.defaultModel",
