@@ -35,7 +35,7 @@ on one Mac.
 | They say what the task is about and what is next | `splitRecap` tells the two apart in 246 of 265 (93%) |
 | They cover long breaks | After a break of 2 hours or more, 80% had a recap newer than the user's last message |
 | Many end with `(turn off recaps in /config)` | Stripped. The user can turn recaps off |
-| Codex, Pi and Cursor write no recap | Nothing found in their session files |
+| No recap was found for Codex and Pi | 18 Codex and 4 Pi session files searched. Cursor was not checked: this Mac has no Cursor chats |
 | The user's last message is a poor reminder | Half are under 20 characters ("review again") |
 | So is the task's first prompt | Often a link or one word |
 | How often a card would show | About 9 per active day at 30 minutes away, 4 at 2 hours, 3 at 4 hours (from gaps between messages, so an upper bound) |
@@ -51,7 +51,7 @@ on one Mac.
 | D5 | **The recap is adopted, never requested**, like session titles (`docs/task-titles.md` T3): no model call from core, no prompt text. `HarnessAdapter.readSessionRecap`, capability `sessionRecap: "generated" \| "none"`. Without a recap, About is the agent's last `report_status` note, if it left one. The newer of the two wins when the recap is out of date. |
 | D6 | **It is read when the card opens**, not at turn end: it is written about 3 minutes later. The card names its source and time, and says "before the latest turn" when the agent did more afterwards. |
 | D7 | **"Needs you" uses the Inbox's rule and words** (`presenceItem` in `lib/inbox-items.ts`), for an open question or a blocked report only. A finished turn is not a question. Claude Code reports that it asks, not what, so its line reads "Waiting for your answer". |
-| D8 | **An overlay over the middle of the panes; the keyboard stays with the terminal.** Changing the terminal's height would make a fullscreen agent redraw twice. When the card opens and no text field has focus, the terminal gets it: a task opened from the sidebar otherwise leaves focus on its row, where typing goes nowhere. Esc and Enter only close the card: passed on, Esc would interrupt the agent and Enter could accept a prompt the card covers. Any other key closes it and still reaches the terminal. |
+| D8 | **An overlay over the middle of the panes; the keyboard stays with the terminal.** Changing the terminal's height would make a fullscreen agent redraw twice. When the card opens and no text field has focus, the terminal gets it: a task opened from the sidebar otherwise leaves focus on its row, where typing goes nowhere. Esc and Enter only close the card: passed on, Esc would interrupt the agent and Enter could accept a prompt the card covers. Any other key, or a paste, closes it and still reaches the terminal, except while the agent is asking: then the first key only closes the card, because prompts take single-key answers ("1", "y"). |
 | D9 | **It never interrupts typing.** If you were typing before it was ready, only the header's **Catch up** button appears. The same button brings a closed card back until you leave the task. A card left open survives 10 minutes elsewhere (the Settings page, another task); after that its text is old and it goes. |
 | D10 | **Checks are part of the task's PR record** (`TaskPullRequest.checks`), from the status the refresh already fetches. The card mentions them only once they passed or failed, on a PR that is still open. |
 
@@ -67,7 +67,7 @@ on one Mac.
   costs only its new lines.
 - **Manager** `manager/catch-up-runtime.ts`, behind `getCatchUp` and
   `markTaskViewed`.
-- **App**: `lib/task-view-tracker.ts` (D2, D3), `lib/use-catch-up.ts`,
+- **App**: `lib/task-view-tracker.ts` and `lib/window-input.ts` (D2, D3), `lib/use-catch-up.ts`,
   `lib/catch-up-lines.ts` (wording, keys), `components/CatchUpCard.tsx`.
 
 ## Known limits
@@ -76,6 +76,7 @@ on one Mac.
   record goes away with the session.
 - Time spent only inside a Review or preview tab counts as time away: the page
   is a separate frame, so its input is not seen.
+- A Done task showing the Resume screen has no card.
 - Codex, Pi and Cursor tasks without a report show only "Needs you" and the PR.
 
 ## Not in scope

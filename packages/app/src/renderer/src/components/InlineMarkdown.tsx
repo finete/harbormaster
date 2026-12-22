@@ -1,7 +1,6 @@
 import type { JSX } from "react";
 import type { InlineToken } from "../lib/inbox-markdown";
 
-/** `parseInline` tokens as React elements; links open in the browser. */
 export function InlineMarkdown({
   tokens,
 }: {

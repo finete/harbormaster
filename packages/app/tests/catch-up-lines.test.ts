@@ -150,18 +150,36 @@ describe("shortenPullRequestUrls", () => {
 });
 
 describe("catchUpKey", () => {
-  const key = (name: string, metaKey = false) => ({ key: name, metaKey });
+  const press = (
+    key: string,
+    state: { metaKey?: boolean; focusInCard?: boolean; asking?: boolean } = {},
+  ) =>
+    catchUpKey(
+      { key, metaKey: state.metaKey ?? false },
+      {
+        focusInCard: state.focusInCard ?? false,
+        asking: state.asking ?? false,
+      },
+    );
 
-  it("Esc and Enter close without reaching the agent; text closes and passes", () => {
-    expect(catchUpKey(key("Escape"), false)).toBe("close");
-    expect(catchUpKey(key("Enter"), false)).toBe("close");
-    expect(catchUpKey(key("a"), false)).toBe("close-and-pass");
+  it("Esc and Enter close without reaching the agent; text and a paste close and pass", () => {
+    expect(press("Escape")).toBe("close");
+    expect(press("Enter")).toBe("close");
+    expect(press("a")).toBe("close-and-pass");
+    expect(press("v", { metaKey: true })).toBe("close-and-pass");
+  });
+
+  it("no key answers a prompt hidden under the card", () => {
+    for (const key of ["1", "y", " ", "ArrowDown"]) {
+      expect(press(key, { asking: true })).toBe("close");
+    }
+    expect(press("v", { metaKey: true, asking: true })).toBe("close");
   });
 
   it("ignores modifiers, app shortcuts and keys pressed on the card itself", () => {
-    expect(catchUpKey(key("Shift"), false)).toBe("ignore");
-    expect(catchUpKey(key("c", true), false)).toBe("ignore");
-    expect(catchUpKey(key("Enter"), true)).toBe("ignore");
-    expect(catchUpKey(key("Escape"), true)).toBe("close");
+    expect(press("Shift")).toBe("ignore");
+    expect(press("c", { metaKey: true })).toBe("ignore");
+    expect(press("Enter", { focusInCard: true })).toBe("ignore");
+    expect(press("Escape", { focusInCard: true })).toBe("close");
   });
 });

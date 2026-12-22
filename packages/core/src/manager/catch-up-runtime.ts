@@ -1,7 +1,3 @@
-// Manager helper: the catch-up card's data (docs/catch-me-up.md). Remembers
-// when a task was last looked at and, after a long enough break, gathers
-// what the agent itself wrote about it. Never touches the task record.
-
 import type { CatchUp } from "../contracts/catch-up.js";
 import type { HarnessAdapter, SessionRecap } from "../contracts/harness.js";
 import type { CoreLogger } from "../contracts/logger.js";

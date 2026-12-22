@@ -47,14 +47,13 @@ export function useCatchUp(input: {
       new TaskViewTracker({
         getCatchUp: () => window.harbormaster.core.getCatchUp(taskId),
         markViewed: () => markViewed(taskId),
-        onArrival: (catchUp, typed) => {
-          const now = Date.now();
+        onArrival: ({ catchUp, typed, awayMs }) => {
           if (catchUp && hasContent(catchUp, taskRef.current)) {
-            setHeld({ catchUp, at: now, open: !typed });
+            setHeld({ catchUp, at: Date.now(), open: !typed });
             return;
           }
           setHeld((current) =>
-            current && now - current.at < KEEP_OPEN_MS ? current : undefined,
+            current?.open && awayMs >= KEEP_OPEN_MS ? undefined : current,
           );
         },
       }),

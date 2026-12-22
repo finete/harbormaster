@@ -63,7 +63,10 @@ describe("TaskViewTracker", () => {
     tracker.input(true);
     await pass(0);
     expect(reads()).toBe(2);
-    expect(onArrival).toHaveBeenLastCalledWith(CATCH_UP, true);
+    expect(onArrival.mock.lastCall?.[0]).toMatchObject({
+      catchUp: CATCH_UP,
+      typed: true,
+    });
     await pass(10);
     expect(marks()).toBe(3);
   });
@@ -78,6 +81,23 @@ describe("TaskViewTracker", () => {
     expect(marks()).toBe(1);
   });
 
+  it("says how long the task went unlooked at, by leaving or by going quiet", async () => {
+    const away = (): number => onArrival.mock.lastCall?.[0].awayMs / 60_000;
+    tracker.setLooking(true);
+    await pass(90);
+    tracker.input(false);
+    await pass(30);
+    tracker.setLooking(false);
+    await pass(5 * 60);
+    tracker.setLooking(true);
+    await pass(0);
+    expect(away()).toBe(5);
+    await pass(20 * 60);
+    tracker.input(false);
+    await pass(0);
+    expect(away()).toBe(20);
+  });
+
   it("a task that comes on screen by itself waits for the user's next input", async () => {
     result = CATCH_UP;
     tracker.setLooking(true, Date.now() - 60 * 60 * 1000);
@@ -86,7 +106,10 @@ describe("TaskViewTracker", () => {
     tracker.input(false);
     await pass(0);
     expect(calls).toEqual(["read"]);
-    expect(onArrival).toHaveBeenLastCalledWith(CATCH_UP, false);
+    expect(onArrival.mock.lastCall?.[0]).toMatchObject({
+      catchUp: CATCH_UP,
+      typed: false,
+    });
   });
 
   it("says when the user was already typing, and drops an answer that arrives after leaving", async () => {
@@ -94,7 +117,10 @@ describe("TaskViewTracker", () => {
     tracker.setLooking(true);
     tracker.input(true);
     await pass(0);
-    expect(onArrival).toHaveBeenLastCalledWith(CATCH_UP, true);
+    expect(onArrival.mock.lastCall?.[0]).toMatchObject({
+      catchUp: CATCH_UP,
+      typed: true,
+    });
     tracker.setLooking(false);
     onArrival.mockClear();
     tracker.setLooking(true);

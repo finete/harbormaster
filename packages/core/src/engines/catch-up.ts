@@ -10,7 +10,6 @@ export function catchUpEnabled(config: Pick<GlobalConfig, "catchUp">): boolean {
   return config.catchUp?.enabled ?? DEFAULT_CATCH_UP_ENABLED;
 }
 
-/** Whether a task last looked at `viewedAt` has been left long enough. */
 export function awayLongEnough(
   viewedAt: string,
   now: Date,
@@ -36,7 +35,6 @@ export function splitRecap(recap: string): { about: string; next?: string } {
   };
 }
 
-/** The agent's last `report_status` note, live or left behind by an ended session. */
 export function reportedNote(
   record: Pick<PresenceRecord, "outcome" | "ended"> | undefined,
 ): { text: string; at: string } | undefined {

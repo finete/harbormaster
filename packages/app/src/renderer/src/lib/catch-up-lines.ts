@@ -1,5 +1,3 @@
-// The catch-up card's wording and key rules (docs/catch-me-up.md D6-D8, D10).
-// Free of React and the DOM (tests/catch-up-lines.test.ts).
 import type { CatchUp, PresenceBadge, Task } from "../../../preload/api";
 import { prSummary } from "../components/pr-badge";
 import { presenceItem } from "./inbox-items";
@@ -35,7 +33,6 @@ export function catchUpLines(input: {
   return lines;
 }
 
-/** What the agent is stopped on, in the Inbox's words; a finished turn is not a question. */
 function openQuestion(
   task: Task,
   presence: PresenceBadge | undefined,
@@ -56,7 +53,6 @@ function checksText(pr: NonNullable<Task["pr"]>): string | undefined {
   return undefined;
 }
 
-/** "Away 2 days · recap from Tue 4:20 PM, before the latest turn". */
 export function catchUpSubtitle(
   catchUp: CatchUp,
   now: number,
@@ -104,7 +100,6 @@ function momentText(iso: string, now: number, locale?: string): string {
 const PULL_REQUEST_URL =
   /(?<!\]\()https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/#?][\w\-./#?=&%]*[\w/])?/g;
 
-/** Full pull request URLs outside code become short markdown links (`owner/repo#12`). */
 export function shortenPullRequestUrls(text: string): string {
   return text
     .split(/(`[^`]*`)/)
@@ -125,22 +120,25 @@ const MODIFIER_KEYS = new Set([
   "Fn",
 ]);
 
-/** Whether a keydown is text or a terminal key, not a bare modifier or an app shortcut. */
-export function isTyping(event: Pick<KeyboardEvent, "key" | "metaKey">) {
-  return !event.metaKey && !MODIFIER_KEYS.has(event.key);
+/** Text, a terminal key or a paste; not a bare modifier or an app shortcut. */
+export function isTyping(
+  event: Pick<KeyboardEvent, "key" | "metaKey">,
+): boolean {
+  if (event.metaKey) return event.key.toLowerCase() === "v";
+  return !MODIFIER_KEYS.has(event.key);
 }
 
 /**
- * What a keydown does to an open card. Esc and Enter only close it: passed
- * on, Esc would interrupt the agent and Enter could accept a prompt the card
- * is covering. Anything else typed closes it and still reaches the terminal.
+ * What a keydown does to an open card. `close` keeps it from the terminal:
+ * Esc would interrupt the agent, and Enter, or any single key while the
+ * agent is `asking` ("1", "y"), could answer a prompt the card covers.
  */
 export function catchUpKey(
   event: Pick<KeyboardEvent, "key" | "metaKey">,
-  focusInCard: boolean,
+  state: { focusInCard: boolean; asking: boolean },
 ): "close" | "close-and-pass" | "ignore" {
   if (!isTyping(event)) return "ignore";
   if (event.key === "Escape") return "close";
-  if (focusInCard) return "ignore";
-  return event.key === "Enter" ? "close" : "close-and-pass";
+  if (state.focusInCard) return "ignore";
+  return event.key === "Enter" || state.asking ? "close" : "close-and-pass";
 }

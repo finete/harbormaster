@@ -452,7 +452,7 @@ export const TaskWorkspace = memo(function TaskWorkspace({
         data-testid="dockview-host"
       >
         <DockviewReact
-          className="dockview-theme-harbormaster h-full w-full"
+          className="dockview-theme-harbormaster isolate h-full w-full"
           onReady={onReady}
           components={components}
           tabComponents={tabComponents}

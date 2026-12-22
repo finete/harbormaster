@@ -38,6 +38,7 @@ export function toAutomationTaskView(task: Task): AutomationTaskView {
         reviewRequested: null,
         reviewSubmitted: null,
         headRefOid: null,
+        checks: null,
         mergeCommit: null,
         url: null,
         ...task.pr,

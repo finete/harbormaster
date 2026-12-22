@@ -1,7 +1,3 @@
-// The catch-up card (docs/catch-me-up.md) through the real app: a mark from
-// three days ago and Claude Code's own recap on disk become a card over the
-// task's panes. Esc closes it without reaching the agent, typing closes it
-// and does, and its link leads to the settings that turn it off.
 import {
   existsSync,
   mkdirSync,
@@ -22,6 +18,7 @@ import {
   test,
 } from "@playwright/test";
 import {
+  controlFakeClaude,
   readFakeClaude,
   waitForFakeClaude,
   writeFakeClaude,
@@ -145,7 +142,43 @@ test("returning after three days shows the card; Esc stays out of the terminal, 
     .poll(() => readFakeClaude(stateDir, taskId)?.typed)
     .toEqual(["hello"]);
 
+  // Eleven minutes on, back from another app: the closed card is still offered.
+  await window.evaluate(async (id) => {
+    const now = Date.now;
+    Date.now = () => now() + 11 * 60_000;
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    await window.harbormaster.core.getCatchUp(id);
+  }, taskId);
+  await expect(reopen).toBeVisible();
+
+  // The agent asks: the key that closes the card must not answer it.
+  controlFakeClaude(stateDir, taskId, "blocked");
   await reopen.click();
+  await expect(window.getByTestId("catch-up-needs-you")).toBeVisible();
+  await window.keyboard.press("1");
+  await expect(card).toHaveCount(0);
+  await window.keyboard.type("two");
+  await window.keyboard.press("Enter");
+  await expect
+    .poll(() => readFakeClaude(stateDir, taskId)?.typed)
+    .toEqual(["hello", "two"]);
+
+  // Over split panes too: the divider in the middle stays under the card.
+  await window.getByTestId("split-right-button").first().click();
+  await expect(window.getByTestId("terminal-panel")).toHaveCount(2);
+  await reopen.click();
+  await expect(card).toBeVisible();
+  expect(
+    await card.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const top = document.elementFromPoint(
+        box.x + box.width / 2,
+        box.y + box.height / 2,
+      );
+      return element.contains(top);
+    }),
+  ).toBe(true);
   await window.getByTestId("catch-up-settings").click();
   await expect(window.getByTestId("settings-view")).toHaveAttribute(
     "data-section",

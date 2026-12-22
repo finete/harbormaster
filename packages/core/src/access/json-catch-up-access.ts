@@ -1,7 +1,3 @@
-// Resource Access: when each task was last looked at, one small file per
-// task (docs/catch-me-up.md). Not a field on the task: a write every
-// minute would take `tasks.lock`, move `updatedAt` and push the board.
-
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { CatchUpAccess } from "../contracts/services.js";

@@ -17,12 +17,7 @@ import { cn } from "../lib/utils";
 import { InlineMarkdown } from "./InlineMarkdown";
 import { Button } from "./ui/button";
 
-/**
- * "What was this about?" over the middle of a task's panes
- * (docs/catch-me-up.md). An overlay: resizing the terminal instead would
- * make a fullscreen agent redraw. The keyboard belongs to the terminal
- * under it, never to the card.
- */
+/** "What was this about?" over the middle of a task's panes (docs/catch-me-up.md D8). */
 export function CatchUpCard({
   held,
   task,
@@ -33,10 +28,8 @@ export function CatchUpCard({
 }: {
   held: HeldCatchUp;
   task: Task;
-  /** The panes the card covers; keys aimed elsewhere leave it alone. */
   hostRef: RefObject<HTMLElement | null>;
   onClose(): void;
-  /** Its only line went away (the agent stopped asking). */
   onNothingToSay(): void;
   onOpenSettings(): void;
 }): JSX.Element | null {
@@ -51,6 +44,7 @@ export function CatchUpCard({
       .suppressAttention,
   });
   const showing = lines.length > 0;
+  const asking = lines[0]?.label === "Needs you";
 
   useEffect(() => {
     if (!showing) {
@@ -63,7 +57,7 @@ export function CatchUpCard({
       const focusInCard =
         event.target instanceof Node &&
         cardRef.current?.contains(event.target) === true;
-      const action = catchUpKey(event, focusInCard);
+      const action = catchUpKey(event, { focusInCard, asking });
       if (action === "ignore") return;
       if (action === "close") {
         event.preventDefault();
@@ -73,7 +67,7 @@ export function CatchUpCard({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [showing, hostRef, onClose, onNothingToSay]);
+  }, [showing, asking, hostRef, onClose, onNothingToSay]);
 
   if (!showing) return null;
   return (
