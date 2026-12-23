@@ -32,3 +32,26 @@ export function firstPane(input: {
   // keep the Resume empty state, never a shell from the Done read.
   return !cwd && readFor === "done" ? "resume" : "wait";
 }
+
+/**
+ * Whether the workspace should read the binding again on the next board
+ * change: a task already working (In progress or Waiting) was read with no
+ * worktree. Core's Start writes the task's new phase before its binding, so
+ * a read between the two finds none; the phase does not change again, and
+ * the board push Start sends once the binding exists is the only signal
+ * left. Without that read the task keeps its plain shell and its agent
+ * never starts. A task whose worktree was removed matches too and simply
+ * keeps reading.
+ */
+export function awaitsWorktree(input: {
+  taskState: TaskPhase | undefined;
+  readFor: TaskPhase | undefined | null;
+  cwd: string | undefined;
+}): boolean {
+  const { taskState, readFor, cwd } = input;
+  return (
+    !cwd &&
+    readFor === taskState &&
+    (taskState === "in-progress" || taskState === "waiting")
+  );
+}

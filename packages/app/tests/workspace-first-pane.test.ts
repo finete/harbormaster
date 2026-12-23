@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { TaskState } from "../src/preload/api";
+import type { TaskPhase, TaskState } from "../src/preload/api";
 import {
+  awaitsWorktree,
   type FirstPane,
   firstPane,
 } from "../src/renderer/src/lib/workspace-first-pane";
@@ -72,5 +73,53 @@ describe("firstPane", () => {
 
   it.each(cases)("%s", (_name, taskState, readFor, cwd, expected) => {
     expect(firstPane({ taskState, readFor, cwd })).toBe(expected);
+  });
+});
+
+describe("awaitsWorktree", () => {
+  const cases: [
+    string,
+    TaskPhase | undefined,
+    TaskPhase | undefined | null,
+    string | undefined,
+    boolean,
+  ][] = [
+    // Start wrote the phase, its binding not yet: the read found none.
+    [
+      "started task read between Start's two writes",
+      "in-progress",
+      "in-progress",
+      undefined,
+      true,
+    ],
+    [
+      "waiting task read with no worktree",
+      "waiting",
+      "waiting",
+      undefined,
+      true,
+    ],
+    ["working task with its worktree", "in-progress", "in-progress", WT, false],
+    [
+      "parked backlog task: its shell is all it gets",
+      "backlog",
+      "backlog",
+      undefined,
+      false,
+    ],
+    ["done task, worktree cleaned up", "done", "done", undefined, false],
+    // The phase change itself triggers the next read.
+    [
+      "read still for the old phase",
+      "in-progress",
+      "backlog",
+      undefined,
+      false,
+    ],
+    ["binding not read yet", "in-progress", null, undefined, false],
+  ];
+
+  it.each(cases)("%s", (_name, taskState, readFor, cwd, expected) => {
+    expect(awaitsWorktree({ taskState, readFor, cwd })).toBe(expected);
   });
 });

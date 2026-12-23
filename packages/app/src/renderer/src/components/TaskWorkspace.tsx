@@ -23,7 +23,7 @@ import {
 } from "../lib/task-urls";
 import { defaultTerminalTitle, sessionTabTitle } from "../lib/terminal-title";
 import { cn } from "../lib/utils";
-import { firstPane } from "../lib/workspace-first-pane";
+import { awaitsWorktree, firstPane } from "../lib/workspace-first-pane";
 import {
   readWorkspaceLayout,
   storeWorkspaceLayout,
@@ -132,6 +132,9 @@ export const TaskWorkspace = memo(function TaskWorkspace({
   // Re-resolved whenever the task changes column: a parked backlog task
   // has no binding yet, and Start creates one as it moves to In progress.
   const taskState = task ? taskPhase(task) : undefined;
+  // Bumped to read the binding again without a phase change (below).
+  const [bindingReads, setBindingReads] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: bindingReads only triggers a re-read
   useEffect(() => {
     let cancelled = false;
     void window.harbormaster.core.getTaskWorkspace(taskId).then((binding) => {
@@ -142,7 +145,23 @@ export const TaskWorkspace = memo(function TaskWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [taskId, taskState]);
+  }, [taskId, taskState, bindingReads]);
+  // A working task read with no worktree (Start writes the phase before the
+  // binding) reads again on every board push until it has one, and once
+  // right away for a push that came before this subscription. The raw
+  // channel, not `useBoard`: Start's push once the binding exists can carry
+  // a board identical to the last one, which the shared store drops.
+  const waitingForWorktree = awaitsWorktree({
+    taskState,
+    readFor: cwdReadFor,
+    cwd,
+  });
+  useEffect(() => {
+    if (!waitingForWorktree) return;
+    const reread = () => setBindingReads((count) => count + 1);
+    reread();
+    return window.harbormaster.core.onBoardChanged(reread);
+  }, [waitingForWorktree]);
   // Decided before the first pane only: panes a task already has stay when
   // it goes Done.
   const first = firstPane({ taskState, readFor: cwdReadFor, cwd });
