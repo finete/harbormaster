@@ -45,7 +45,7 @@ const UNOWNED_STALE_MS = 5_000;
 interface LockOwner {
   pid: number;
   at: number;
-  /** Absent in locks written by versions up to 0.12.0. */
+  /** Absent in locks written by older versions (0.13.0 and earlier). */
   host?: string;
 }
 
@@ -62,11 +62,12 @@ export async function withFileLock<T>(
   const deadline = Date.now() + WAIT_MS;
   let ownerFile = await tryAcquire(lockPath);
   while (!ownerFile) {
-    if (!(await removeIfAbandoned(lockPath, staleMs))) {
-      if (Date.now() >= deadline)
-        throw new Error(`Timed out waiting for state lock: ${lockPath}`);
+    // Checked on every pass: under contention a takeover can keep "freeing"
+    // the lock for somebody else, so the waiter never reaches the sleep.
+    if (Date.now() >= deadline)
+      throw new Error(`Timed out waiting for state lock: ${lockPath}`);
+    if (!(await removeIfAbandoned(lockPath, staleMs)))
       await sleep(20 + Math.floor(Math.random() * 30));
-    }
     ownerFile = await tryAcquire(lockPath);
   }
   try {
@@ -116,7 +117,9 @@ async function removeIfAbandoned(
   staleMs: number,
 ): Promise<boolean> {
   try {
-    const [name] = await readdir(lockPath);
+    // An owner file first: anything else (a stray .DS_Store) says nothing.
+    const names = await readdir(lockPath);
+    const name = names.find((entry) => entry.startsWith("owner")) ?? names[0];
     const ownerFile = name === undefined ? undefined : join(lockPath, name);
     const owner = ownerFile ? await readOwner(ownerFile) : undefined;
     const ageMs = Date.now() - (await stat(lockPath)).mtimeMs;
