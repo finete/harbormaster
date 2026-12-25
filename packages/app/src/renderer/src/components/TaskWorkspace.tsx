@@ -22,6 +22,7 @@ import {
   useTaskUrls,
 } from "../lib/task-urls";
 import { defaultTerminalTitle, sessionTabTitle } from "../lib/terminal-title";
+import { useCatchUp } from "../lib/use-catch-up";
 import { cn } from "../lib/utils";
 import { firstPane } from "../lib/workspace-first-pane";
 import {
@@ -29,6 +30,7 @@ import {
   storeWorkspaceLayout,
   withLivePrimaryCwd,
 } from "../lib/workspace-persistence";
+import { CatchUpCard } from "./CatchUpCard";
 import { makeGroupHeaderActions } from "./GroupHeaderActions";
 import { OpenInButton } from "./OpenInButton";
 import { ResumeEmptyState } from "./ResumeEmptyState";
@@ -73,6 +75,7 @@ export const TaskWorkspace = memo(function TaskWorkspace({
   taskId,
   active = false,
   onCloseTask,
+  onOpenCatchUpSettings,
 }: {
   taskId: string;
   /** On screen: the focused task of the visible workspace view, no dialog over it. */
@@ -83,6 +86,7 @@ export const TaskWorkspace = memo(function TaskWorkspace({
    * stable callback and `memo` keeps hidden workspaces from re-rendering.
    */
   onCloseTask?: (taskId: string) => void;
+  onOpenCatchUpSettings: () => void;
 }): JSX.Element {
   // Dockview's own api is state (not a ref): the initial-panel effect below
   // needs to re-run once it becomes available, same as it re-runs once the
@@ -126,6 +130,9 @@ export const TaskWorkspace = memo(function TaskWorkspace({
     () => flattenBoard(columns).find((row) => row.task.id === taskId)?.task,
     [columns, taskId],
   );
+  const hostRef = useRef<HTMLDivElement>(null);
+  const onScreen = active && bootstrapped;
+  const catchUp = useCatchUp({ task, taskId, active: onScreen, hostRef });
   const taskTitleRef = useRef(task?.title);
   taskTitleRef.current = task?.title;
 
@@ -392,6 +399,18 @@ export const TaskWorkspace = memo(function TaskWorkspace({
           {task && <TaskAudit taskId={task.id} revision={task.updatedAt} />}
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {catchUp.held && !catchUp.held.open && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={catchUp.reopen}
+              data-testid="catch-up-button"
+              title="Show what this task is about again"
+            >
+              Catch up
+            </Button>
+          )}
           <OpenInButton path={cwd} />
           {task && <TaskActions task={task} />}
           <Button
@@ -427,9 +446,13 @@ export const TaskWorkspace = memo(function TaskWorkspace({
           )}
         </div>
       </div>
-      <div className="relative min-h-0 flex-1" data-testid="dockview-host">
+      <div
+        ref={hostRef}
+        className="relative min-h-0 flex-1"
+        data-testid="dockview-host"
+      >
         <DockviewReact
-          className="dockview-theme-harbormaster h-full w-full"
+          className="dockview-theme-harbormaster isolate h-full w-full"
           onReady={onReady}
           components={components}
           tabComponents={tabComponents}
@@ -441,6 +464,16 @@ export const TaskWorkspace = memo(function TaskWorkspace({
           <div className="absolute inset-0 z-10">
             <ResumeEmptyState task={task} active={active} />
           </div>
+        )}
+        {onScreen && catchUp.held?.open && task && (
+          <CatchUpCard
+            held={catchUp.held}
+            task={task}
+            hostRef={hostRef}
+            onClose={catchUp.close}
+            onNothingToSay={catchUp.drop}
+            onOpenSettings={onOpenCatchUpSettings}
+          />
         )}
       </div>
     </div>

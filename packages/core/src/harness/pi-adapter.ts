@@ -336,6 +336,7 @@ export const PI_CAPABILITIES: HarnessCapabilities = {
   fork: true,
   review: true,
   sessionTitle: "named",
+  sessionRecap: "none",
 };
 
 export class PiHarnessAdapter implements HarnessAdapter {

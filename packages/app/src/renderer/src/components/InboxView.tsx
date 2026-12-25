@@ -44,7 +44,7 @@ import {
   selectionAfterRemoval,
   snoozePresets,
 } from "../lib/inbox-items";
-import { type InlineToken, parseMarkdown } from "../lib/inbox-markdown";
+import { parseMarkdown } from "../lib/inbox-markdown";
 import { isTypingTarget } from "../lib/keyboard-guard";
 import { modKeyLabel } from "../lib/platform";
 import { toDoneMutation } from "../lib/task-mutations";
@@ -60,6 +60,7 @@ import {
   approvalDraftOf,
   decideApproval,
 } from "./ApprovalDetail";
+import { InlineMarkdown } from "./InlineMarkdown";
 import { SidebarRevealButton } from "./SidebarReveal";
 import { pullRequestUrl, stateChipLabel } from "./sidebar-model";
 import { Button } from "./ui/button";
@@ -910,45 +911,6 @@ function SnoozeKeyMenu({
   );
 }
 
-function Inline({ tokens }: { tokens: InlineToken[] }): JSX.Element {
-  return (
-    <>
-      {tokens.map((token, index) => {
-        const key = `${index}-${token.type}`;
-        switch (token.type) {
-          case "bold":
-            return <strong key={key}>{token.text}</strong>;
-          case "code":
-            return (
-              <code
-                key={key}
-                className="rounded bg-muted px-1 font-mono text-[12px]"
-              >
-                {token.text}
-              </code>
-            );
-          case "link":
-            return (
-              <a
-                key={key}
-                href={token.href}
-                className="text-foreground underline decoration-border underline-offset-2 hover:text-primary hover:decoration-primary"
-                onClick={(event) => {
-                  event.preventDefault();
-                  void window.harbormaster.shell.openExternal(token.href);
-                }}
-              >
-                {token.text}
-              </a>
-            );
-          default:
-            return <span key={key}>{token.text}</span>;
-        }
-      })}
-    </>
-  );
-}
-
 function Markdown({ text }: { text: string }): JSX.Element {
   const blocks = parseMarkdown(text);
   return (
@@ -962,7 +924,7 @@ function Markdown({ text }: { text: string }): JSX.Element {
           case "heading":
             return (
               <p key={key} className="font-semibold">
-                <Inline tokens={block.inline} />
+                <InlineMarkdown tokens={block.inline} />
               </p>
             );
           case "list":
@@ -971,7 +933,7 @@ function Markdown({ text }: { text: string }): JSX.Element {
                 {block.items.map((item, itemIndex) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: static parsed text.
                   <li key={itemIndex}>
-                    <Inline tokens={item} />
+                    <InlineMarkdown tokens={item} />
                   </li>
                 ))}
               </ul>
@@ -988,7 +950,7 @@ function Markdown({ text }: { text: string }): JSX.Element {
           default:
             return (
               <p key={key}>
-                <Inline tokens={block.inline} />
+                <InlineMarkdown tokens={block.inline} />
               </p>
             );
         }

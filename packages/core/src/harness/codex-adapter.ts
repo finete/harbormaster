@@ -159,6 +159,7 @@ export const CODEX_CAPABILITIES: HarnessCapabilities = {
   fork: true,
   review: true,
   sessionTitle: "generated",
+  sessionRecap: "none",
 };
 
 /** Text only: attachments travel as the copies' paths in the text (`codex queue` takes no files). */

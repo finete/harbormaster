@@ -19,6 +19,7 @@ import {
   type SettingsSource,
 } from "../contracts/settings.js";
 import { sourceSettingsProblems } from "../engines/automations/source-settings.js";
+import { catchUpEnabled } from "../engines/catch-up.js";
 import { expandHome } from "../engines/onboarding.js";
 import {
   affectsConfiguration,
@@ -52,6 +53,8 @@ export interface SettingsRuntimeDeps {
    * no source list (described `sources.github.*` keys still validate).
    */
   sources?(): Promise<SettingsSourceListing[]>;
+  /** The catch-up card was turned on or off (docs/catch-me-up.md D4). */
+  catchUpToggled?(): Promise<void>;
   /** Folder checks for `codeRoot`; absent = no existence check. */
   folders?: {
     homeDir(): string;
@@ -189,11 +192,13 @@ export class SettingsRuntime {
       );
       return;
     }
-    void this.react(change.config, changedKeys).catch((error: unknown) => {
-      this.deps.logger.warn("config", "config change reaction failed", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    });
+    void this.react(change.previous, change.config, changedKeys).catch(
+      (error: unknown) => {
+        this.deps.logger.warn("config", "config change reaction failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      },
+    );
   }
 
   /**
@@ -202,6 +207,7 @@ export class SettingsRuntime {
    * each pass (as `setRulesEnabled` / `setSourceEnabled` always relied on).
    */
   private async react(
+    previous: GlobalConfig,
     config: GlobalConfig,
     changedKeys: readonly string[],
   ): Promise<void> {
@@ -210,6 +216,9 @@ export class SettingsRuntime {
       "config",
       `config changed: ${changedKeys.join(", ")}`,
     );
+    if (catchUpEnabled(previous) !== catchUpEnabled(config)) {
+      await this.deps.catchUpToggled?.();
+    }
     if (
       affectsConfiguration(changedKeys, "codeRoot") ||
       affectsConfiguration(changedKeys, "repositories")

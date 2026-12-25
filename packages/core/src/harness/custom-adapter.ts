@@ -81,6 +81,7 @@ export function customAgentCapabilities(
     fork: false,
     review: Boolean(config.reviewCommand?.trim()),
     sessionTitle: "none",
+    sessionRecap: "none",
   };
 }
 

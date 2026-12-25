@@ -53,6 +53,8 @@ export interface StatePaths {
   readonly cursorPluginsDir: string;
   /** `<stateDir>/prompts/<taskId>.md`: a long initial prompt, written by the launcher (never on argv). */
   readonly promptsDir: string;
+  /** `<stateDir>/catch-up/<taskId>.json`: when each task was last looked at (docs/catch-me-up.md). */
+  readonly catchUpDir: string;
 }
 
 /** Unix socket paths are capped (104 bytes on macOS); stay safely under it. */
@@ -106,5 +108,6 @@ export function resolveStatePaths(
     harnessUsageDir: join(stateDir, "harness-usage"),
     cursorPluginsDir: join(stateDir, "cursor-plugins"),
     promptsDir: join(stateDir, "prompts"),
+    catchUpDir: join(stateDir, "catch-up"),
   };
 }

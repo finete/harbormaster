@@ -40,6 +40,8 @@ inherited or locked.
 | General | Branch prefix | `branchPrefix` | e.g. `alice/`, may be empty |
 | General | Terminal font size | new (e.g. `terminal.fontSize`) | default 13, live |
 | General | Screen-reader support for terminals | `terminal.screenReader` | default **off**, live (2026-11-19): xterm's screen-reader mirror froze busy panes for 26 s, and Electron's accessibility signal also fires for non-screen-reader apps, so it no longer turns itself on |
+| General | Catch-up card | `catchUp.enabled` | default on; turning it on or off forgets when every task was last looked at (docs/catch-me-up.md D4) |
+| General | Show the catch-up card after | `catchUp.afterMinutes` | default 120 minutes, 5 to 10080; hidden while the card is off |
 | General | Confirmation questions | none (renderer `localStorage`, `harbormaster.confirm.skipped`) | every in-app confirm question has "Don't ask again", which remembers that confirm (and the question's own checkbox) per question kind: Done, Drop and Archive (and their active-tasks-below questions) apart, Continue as per type, and each combination of what confirming loses (uncommitted changes, unsent review comments, an unmerged branch; core's `discardsChanges` / `deletesUnmergedBranch` plus the app's own unsent-comment count) apart, so skipping one never skips a question that loses more (Archive's active-tasks question by what the tasks below lose together). Merge PR has no "Don't ask again": it acts on GitHub and can't be undone. The row counts them, "Ask again" forgets them all |
 | General | Automations | `automation` | read-only state + link to the Automations page (S13) |
 | Agents | Default agent | `launch.defaultHarness` | built-ins + custom agents; "overridden in N repos" |

@@ -1,6 +1,7 @@
 export * from "./automations/index.js";
 export * from "./board-grouping.js";
 export * from "./branch-adoption.js";
+export * from "./catch-up.js";
 export * from "./cleanup.js";
 export * from "./connectivity.js";
 export * from "./deployment.js";

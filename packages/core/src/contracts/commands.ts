@@ -11,6 +11,7 @@ import type {
   CreateTaskActionInput,
   ListEventsFilter,
 } from "./automations.js";
+import type { CatchUp } from "./catch-up.js";
 import type {
   CommandInfo,
   RunCommandOptions,
@@ -1082,6 +1083,17 @@ export interface CoreCommands extends StageCommandsContract {
   reviewSupport(options?: { refresh?: boolean }): Promise<ReviewSupport>;
   /** Flip `config.captureAgentBrowser` (applies to sessions launched afterwards). */
   setCaptureAgentBrowser(enabled: boolean): Promise<void>;
+
+  // --- Catch-up (docs/catch-me-up.md) ------------------------------------
+
+  /**
+   * What a returning user needs to pick the task up again; `undefined`
+   * when it was never looked at, was looked at within
+   * `catchUp.afterMinutes`, or the feature is off.
+   */
+  getCatchUp(taskId: string): Promise<CatchUp | undefined>;
+  /** The user is looking at the task now. Never touches the task record. */
+  markTaskViewed(taskId: string): Promise<void>;
 
   // --- Settings (docs/settings.md) ---------------------------------------
 

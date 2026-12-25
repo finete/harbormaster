@@ -1,4 +1,5 @@
 export * from "./automations.js";
+export * from "./catch-up.js";
 export * from "./command-registry.js";
 export * from "./commands.js";
 export * from "./doctor.js";
